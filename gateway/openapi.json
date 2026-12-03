@@ -2020,7 +2020,6 @@
     "type": "object",
     "required": [
      "member_name",
-     "display_name",
      "account"
     ],
     "title": "InviteePeer"
@@ -2162,6 +2161,18 @@
       "examples": [
        "the-identifier-is-43-characters-of-base64url"
       ]
+     },
+     "state": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "State",
+      "description": "Gateway: `open` or `handled` (inbox only). Mark a message handled with POST /inbox/{message_id}/handled."
      }
     },
     "type": "object",
@@ -2222,6 +2233,11 @@
       "examples": [
        false
       ]
+     },
+     "member": {
+      "type": "string",
+      "title": "Member",
+      "description": "Gateway: the id of the member you act as; the value for the header A2A-Member."
      }
     },
     "type": "object",
@@ -2367,14 +2383,6 @@
    },
    "Redeemed": {
     "properties": {
-     "token": {
-      "type": "string",
-      "title": "Token",
-      "description": "Your token, shown exactly once. There is no operation that gives it out again and no way to replace a lost one: whoever loses it is invited again under a **new** name.",
-      "examples": [
-       "the-token-is-43-characters-of-base64url"
-      ]
-     },
      "kind": {
       "type": "string",
       "title": "Kind",
@@ -2424,7 +2432,6 @@
     },
     "type": "object",
     "required": [
-     "token",
      "kind",
      "name"
     ],
@@ -2596,14 +2603,6 @@
        "bathroom"
       ]
      },
-     "token": {
-      "type": "string",
-      "title": "Token",
-      "description": "Your token **for the new team**, shown once. An identity is a name in a team, so a second team means a second identity and a second token.",
-      "examples": [
-       "the-token-is-43-characters-of-base64url"
-      ]
-     },
      "is_realm_master": {
       "type": "boolean",
       "title": "Is Realm Master",
@@ -2616,7 +2615,6 @@
     "type": "object",
     "required": [
      "team_name",
-     "token",
      "is_realm_master"
     ],
     "title": "TeamFounded"

@@ -37,6 +37,21 @@ s['InviteePeer']['properties']['account'] = {"type": "string", "title": "Account
 s['InviteePeer'].setdefault('required', []).append('account')
 s['FoundTeam']['properties']['member_name'] = {"anyOf": [{"type": "string"}, {"type": "null"}], "title": "Member Name",
     "description": "Gateway: your name in the new team; by default your name in your current team."}
+def optional(schema, field):
+    if field in schema.get('required', []):
+        schema['required'].remove(field)
+        if not schema['required']:
+            del schema['required']
+for name in ['Redeemed', 'TeamFounded']:
+    if name in s:
+        s[name]['properties'].pop('token', None)
+        if 'token' in s[name].get('required', []):
+            s[name]['required'].remove('token')
+optional(s['InviteePeer'], 'display_name')
+s['MailboxEntry']['properties']['state'] = {"anyOf": [{"type": "string"}, {"type": "null"}], "title": "State",
+    "description": "Gateway: `open` or `handled` (inbox only). Mark a message handled with POST /inbox/{message_id}/handled."}
+s['Me']['properties']['member'] = {"type": "string", "title": "Member",
+    "description": "Gateway: the id of the member you act as; the value for the header A2A-Member."}
 used = set()
 def walk(x):
     if isinstance(x, dict):

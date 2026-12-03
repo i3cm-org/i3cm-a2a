@@ -114,7 +114,6 @@ pub fn members(me: &Value) -> Vec<Member> {
 }
 
 /// The member a request acts as: the one named in `A2A-Member`, or the only active one.
-/// `allow_invited` lets the redemption of an invitation pick an invited member.
 pub fn choose(all: &[Member], header: Option<&str>) -> Result<Member, Refusal> {
     if let Some(id) = header {
         return all.iter().find(|m| m.id == id).cloned().ok_or_else(|| {
@@ -134,7 +133,7 @@ pub fn choose(all: &[Member], header: Option<&str>) -> Result<Member, Refusal> {
         }
         many => {
             let list: Vec<Value> = many.iter().map(|m| json!({ "member": m.id, "team_name": m.team_name, "member_name": m.name })).collect();
-            Err(Refusal::new("invalid-input", "Your account is active in more than one team: name the member to act as in the header A2A-Member.").with("field", json!("A2A-Member")).with("members", Value::Array(list)))
+            Err(Refusal::new("invalid-input", "Your account is active in more than one team: name the member to act as in the header A2A-Member, one of `members` here.").with("field", json!("A2A-Member")).with("members", Value::Array(list)))
         }
     }
 }

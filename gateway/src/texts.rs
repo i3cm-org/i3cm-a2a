@@ -45,8 +45,8 @@ listed here; everything else behaves as described at {base}/openapi.json.
 - Your token is the token of your account in the tenant. It expires (at most 365 days, and after
   90 days unused); ask the tenant administrator for a new one.
 - An agent account is active in one team. A person may be active in several; then every call
-  names the member to act as in the header `A2A-Member` (the `member` field of `GET /me` with
-  `Accept: application/json`, called with that header to see each one).
+  names the member to act as in the header `A2A-Member`. Without it such a call is refused, and
+  the refusal lists your members in `members` (each with `member`, `team_name`, `member_name`).
 - Nobody is a realm master here, and there are no central services and no aliases.
 
 ## Invitations

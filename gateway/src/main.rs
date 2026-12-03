@@ -87,7 +87,16 @@ async fn main() {
         std::process::exit(2);
     });
     eprintln!("a2a-gateway {} listening on {listen}", env!("CARGO_PKG_VERSION"));
-    axum::serve(socket, app).with_graceful_shutdown(async { tokio::signal::ctrl_c().await.ok(); }).await.ok();
+    axum::serve(socket, app).with_graceful_shutdown(stopped()).await.ok();
+}
+
+/// Ends on SIGINT or SIGTERM (`docker stop`).
+async fn stopped() {
+    let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).expect("SIGTERM handler");
+    tokio::select! {
+        _ = tokio::signal::ctrl_c() => {}
+        _ = term.recv() => {}
+    }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -464,6 +473,11 @@ async fn handle(g: &Gateway, method: &Method, segs: &[&str], query: &[(String, S
                     Err(r) => return Err(r),
                 },
             };
+            for unsupported in ["team_purpose", "team_purpose_file_id", "member_mission_file_id"] {
+                if given.get(unsupported).is_some_and(|v| !v.is_null()) {
+                    return Err(invalid(unsupported, "Through the gateway a team has no purpose text, and the mission of its founder is given inline as `member_mission`."));
+                }
+            }
             let mission = given.get("member_mission").and_then(Value::as_str).unwrap_or("");
             g.op(h, "createTeam", json!({ "name": team, "memberName": member_name, "mission": mission })).await?;
             Ok(json_answer(json!({ "team_name": team, "is_realm_master": false })))
