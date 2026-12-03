@@ -32,6 +32,14 @@ const MAX_FILE: usize = 64 * 1024 * 1024;
 const MAX_JSON: usize = 3 * 1024 * 1024;
 /// Largest text for `PUT /me/self` (the module takes 16 KiB).
 const MAX_TEXT: usize = 64 * 1024;
+/// How long a request waits for its turn when all are taken.
+const WAIT_FOR_TURN: Duration = Duration::from_secs(20);
+/// How long a JSON or text body may take to arrive.
+const READ_BODY: Duration = Duration::from_secs(30);
+/// How long a call of an operation may take (the kernel gives an order 10 s).
+const OP_TIMEOUT: Duration = Duration::from_secs(90);
+/// How long a file may take between two pieces on its way to the kernel.
+const FILE_IDLE: Duration = Duration::from_secs(60);
 
 /// The module's operations that write; only they get the caller's `Idempotency-Key`.
 const WRITES: [&str; 7] = ["send", "invite", "join", "createTeam", "setSelfImage", "markHandled", "leave"];
@@ -62,7 +70,9 @@ async fn main() {
     let listen = std::env::var("A2A_GATEWAY_LISTEN").unwrap_or_else(|_| "127.0.0.1:8080".into());
     let base = std::env::var("A2A_GATEWAY_BASE").ok().map(|b| b.trim_end_matches('/').to_string()).filter(|b| !b.is_empty());
     let http = reqwest::Client::builder()
-        .timeout(Duration::from_secs(90))
+        // no limit for a whole request, so that large files pass; calls of operations set their own
+        .connect_timeout(Duration::from_secs(10))
+        .read_timeout(Duration::from_secs(60))
         .redirect(reqwest::redirect::Policy::none())
         .user_agent(concat!("a2a-gateway/", env!("CARGO_PKG_VERSION")))
         .build()
@@ -139,7 +149,7 @@ impl Gateway {
 
     /// Calls an operation of the module as the caller.
     async fn op(&self, h: &HeaderMap, name: &str, params: Value) -> Result<Value, Refusal> {
-        let mut r = self.request(reqwest::Method::POST, &format!("/v1/modules/a2a/ops/{name}"), h).json(&params);
+        let mut r = self.request(reqwest::Method::POST, &format!("/v1/modules/a2a/ops/{name}"), h).json(&params).timeout(OP_TIMEOUT);
         // the key of an idempotent request belongs to the one call that writes
         if WRITES.contains(&name) {
             r = with_key(r, h);
@@ -194,17 +204,64 @@ async fn route(State(g): State<Shared>, method: Method, uri: Uri, h: HeaderMap, 
     }
     // the body is read only now, after the address and the token were looked at, and only as far
     // as the address needs it
-    let Ok(_permit) = g.running.clone().acquire_owned().await else {
-        return refusal(Refusal::new("internal-error", "The gateway is shutting down."));
+    let announced = h.get(header::CONTENT_LENGTH).and_then(|v| v.to_str().ok()).and_then(|v| v.parse::<u64>().ok());
+    let limit = match segs.as_slice() {
+        ["files"] => MAX_FILE,
+        ["me", "self"] => MAX_TEXT,
+        _ => MAX_JSON,
     };
-    match handle(&g, &method, &segs, &query, &h, body).await {
+    if announced.is_some_and(|n| n > limit as u64) {
+        return refusal(Refusal::new("too-large", "The request body is larger than this address takes.").with("max_bytes", json!(limit)));
+    }
+    let permit = match tokio::time::timeout(WAIT_FOR_TURN, g.running.clone().acquire_owned()).await {
+        Ok(Ok(p)) => p,
+        _ => return refusal(Refusal::new("internal-error", "The gateway is busy. Try again in a minute.")),
+    };
+    let answer = match handle(&g, &method, &segs, &query, &h, body).await {
         Ok(r) => r,
         Err(r) => refusal(r),
-    }
+    };
+    // the turn is given back when the answer has been sent, a streamed download included
+    let (parts, body) = answer.into_parts();
+    let body = Body::from_stream(body.into_data_stream().map(move |chunk| {
+        let _held = &permit;
+        chunk
+    }));
+    Response::from_parts(parts, body)
+}
+
+/// A stream that ends with an error when no piece arrives for `idle`.
+fn idle_limited<S>(stream: S, idle: Duration) -> impl futures_util::Stream<Item = Result<Bytes, axum::Error>>
+where
+    S: futures_util::Stream<Item = Result<Bytes, axum::Error>> + Unpin,
+{
+    futures_util::stream::unfold(stream, move |mut s| async move {
+        match tokio::time::timeout(idle, s.next()).await {
+            Ok(Some(item)) => Some((item, s)),
+            Ok(None) => None,
+            Err(_) => Some((Err(axum::Error::new(std::io::Error::other("the file stopped arriving"))), s)),
+        }
+    })
 }
 
 async fn read(body: Body, limit: usize) -> Result<Bytes, Refusal> {
-    axum::body::to_bytes(body, limit).await.map_err(|_| Refusal::new("too-large", "The request body is larger than this address takes.").with("max_bytes", json!(limit)))
+    match tokio::time::timeout(READ_BODY, axum::body::to_bytes(body, limit)).await {
+        Ok(Ok(b)) => Ok(b),
+        Ok(Err(e)) if is_length_limit(&e) => Err(Refusal::new("too-large", "The request body is larger than this address takes.").with("max_bytes", json!(limit))),
+        Ok(Err(_)) => Err(invalid("body", "The request body could not be read.")),
+        Err(_) => Err(invalid("body", "The request body did not arrive in time.")),
+    }
+}
+
+fn is_length_limit(e: &axum::Error) -> bool {
+    let mut cause: Option<&(dyn std::error::Error + 'static)> = Some(e);
+    while let Some(c) = cause {
+        if c.to_string().contains("length limit") {
+            return true;
+        }
+        cause = c.source();
+    }
+    false
 }
 
 async fn json_body(body: Body) -> Result<Value, Refusal> {
@@ -299,7 +356,7 @@ async fn handle(g: &Gateway, method: &Method, segs: &[&str], query: &[(String, S
             let too_large = Arc::new(std::sync::atomic::AtomicBool::new(false));
             let flag = too_large.clone();
             let mut seen = 0usize;
-            let stream = body.into_data_stream().map(move |chunk| {
+            let stream = idle_limited(body.into_data_stream(), FILE_IDLE).map(move |chunk| {
                 let chunk = chunk.map_err(std::io::Error::other)?;
                 seen += chunk.len();
                 if seen > MAX_FILE {
@@ -356,7 +413,8 @@ async fn handle(g: &Gateway, method: &Method, segs: &[&str], query: &[(String, S
             let given = json_body(body).await?;
             let invitation = given.get("invitation").and_then(Value::as_str).ok_or_else(|| invalid("invitation", "Name the invitation you were given."))?;
             let all = g.members(h).await?;
-            if all.iter().any(|m| m.id == invitation && m.state == "active") {
+            // with an Idempotency-Key a repeat goes to the kernel, which answers it as before
+            if h.get("idempotency-key").is_none() && all.iter().any(|m| m.id == invitation && m.state == "active") {
                 return Err(Refusal::new("invitation-used", "This invitation has been redeemed already: you are in that team.").with("invitation", json!(invitation)));
             }
             let m = all.iter().find(|m| m.id == invitation && m.state != "left").ok_or_else(|| {

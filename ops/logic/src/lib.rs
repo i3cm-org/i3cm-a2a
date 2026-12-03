@@ -50,9 +50,9 @@ const INVITATIONS_PER_ACCOUNT: usize = 20;
 const INVITED: &str = "invited";
 const ACTIVE: &str = "active";
 const LEFT: &str = "left";
-/// Ids `markHandled` takes in one call.
 /// Bytes of files one message may pass on as copies (the module reads each into memory).
 pub const COPY_BYTES_PER_MESSAGE: u64 = 16 * 1024 * 1024;
+/// Ids `markHandled` takes in one call.
 const HANDLED_PER_CALL: usize = 100;
 
 // ---------------------------------------------------------------------------------------------

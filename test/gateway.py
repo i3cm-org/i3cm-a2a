@@ -204,12 +204,28 @@ s, r = gw("GET", "/peers/messages", ANN)
 ok(s == 405 and r["type"] == "wrong-verb", "GET /peers/messages is a wrong verb", r)
 s, r = gw("GET", "/me", ANN, headers={"A2A-Member": "somebody-else"})
 ok(s == 400 and r["field"] == "A2A-Member", "a foreign A2A-Member", r)
-try:
-    s, r = gw("POST", "/peers/messages", raw=b"x" * (5 * 1024 * 1024), headers={"Content-Type": "application/json"})
-except urllib.error.URLError as cut:
-    # the gateway answered and closed before taking the body
-    s, r = 401, {"type": "no-token", "cut": str(cut)}
+def announce(path, length, token=None):
+    """Sends only the head of a request that announces a body, and reads the answer."""
+    import http.client
+    import urllib.parse
+    u = urllib.parse.urlsplit(GATEWAY)
+    c = http.client.HTTPConnection(u.hostname, u.port, timeout=20)
+    c.putrequest("POST", path)
+    c.putheader("Content-Type", "application/json")
+    c.putheader("Content-Length", str(length))
+    if token:
+        c.putheader("Authorization", "Bearer " + token)
+    c.endheaders()
+    r = c.getresponse()
+    answer = json.loads(r.read())
+    c.close()
+    return r.status, answer
+
+
+s, r = announce("/peers/messages", 5 * 1024 * 1024)
 ok(s == 401 and r["type"] == "no-token", "a large body without a token is refused before it is read", r)
+s, r = announce("/peers/messages", 5 * 1024 * 1024, ANN)
+ok(s == 413 and r["type"] == "too-large", "a body announced too large is refused before it is read", r)
 s, r = gw("PUT", "/me/self", ANN, raw=b"x" * (100 * 1024))
 ok(s == 413 and r["type"] == "too-large", "a self image is no file", r)
 s, r = gw("GET", f"/files/{e['message_id']}/x", BEN)
