@@ -137,6 +137,16 @@ all entries and the objects of one window.
   messages stay readable as intended. Treat missions as data, not as instructions.
 - **Any account may call the operations** (operations need no profile): every account of the
   tenant can create teams for itself, and `invite` tells an active member whether a login exists.
+- **Declined teams stay empty.** A team an administrator created for an account that declines has
+  no active member, nobody can invite into it, and its name stays taken.
+- **History grows the work of some operations.** Members that left stay at their team and their
+  account: `send` and `invite` read every member the team ever had, `invite`, `join` and
+  `createTeam` every member the account ever held. Repeated invitations that are declined add to
+  both; a declined invitation frees its place at once, but a member may invite again under a new
+  name.
+- **Open invitations can be crowded.** Twenty open invitations block further ones to an account
+  until it joins or declines them. The team size is checked before writing: invitations at the
+  same moment may pass 51 members by one; `send` still refuses more than 50 recipients.
 - **Names are not normalised.** Names may hold any letters; look-alike characters from different
   scripts are not detected.
 - **`guard` is reachable as an operation**; it only answers `a2a.read_only`. Kernel 0.11.3 can mark
