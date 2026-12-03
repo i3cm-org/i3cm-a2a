@@ -17,7 +17,7 @@ pub struct Limits {
 
 impl Default for Limits {
     fn default() -> Self {
-        Limits { subject_chars: 256, body_bytes: 1024 * 1024, attachments: 64, attachment_name_chars: 256, recipients: 100 }
+        Limits { subject_chars: 256, body_bytes: 1024 * 1024, attachments: 64, attachment_name_chars: 256, recipients: 50 }
     }
 }
 

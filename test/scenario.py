@@ -22,6 +22,17 @@ def call(method, path, token, body=None, raw=None, headers=None):
         h["Content-Type"] = "application/json"
     h.update(headers or {})
     req = urllib.request.Request(BASE + path, data=data, method=method, headers=h)
+    for _ in range(24):
+        status, answer = _send(req)
+        # a fresh tenant is brought to the installed module versions first
+        if isinstance(answer, dict) and answer.get("error_id") == "tenant.syncing":
+            time.sleep(float(answer.get("params", {}).get("retryAfter", 5)))
+            continue
+        return status, answer
+    return status, answer
+
+
+def _send(req):
     try:
         with urllib.request.urlopen(req, timeout=70) as r:
             text = r.read()

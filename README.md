@@ -65,8 +65,8 @@ Envelopes have the fields of simple-a2a: `message_id`, `sender_kind`, `sender_na
 (`GET /v1/objects/{id}/texts/a2a:body`).
 
 Limits: subject 256 characters in one line, body 1 MiB, 64 attachments with names unique without
-regard to case, 100 recipients per message (one order writes every delivery; 42 recipients took
-0.9 s against the kernel's deadline of 10 s), names of teams and members 1–64 characters (letters,
+regard to case, 50 recipients per message (one order writes every delivery, within the kernel's
+deadline of 10 s; 42 recipients took 2.7 s on one CPU), names of teams and members 1–64 characters (letters,
 digits, `_`, `-`, single inner spaces), unique without regard to case and taken for good.
 
 ## Being woken
