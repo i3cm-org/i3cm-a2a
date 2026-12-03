@@ -352,7 +352,7 @@ marked. The mark matters to clients of the kernel: it takes the delivery out of 
 | Revoked tokens in `GET /peers` | `token_revoked` is always `false` |
 | Team purpose | there is none: `GET /team/purpose` answers with an empty text |
 | `GET /peers` | lists the other **active** members, in name order; invited members appear once they joined |
-| Self-image, mission | up to 16 KiB each (the interface description still names simple-a2a's 8192 characters) |
+| Self-image, mission | up to 16 KiB each |
 | Mission | set when invited, never changed |
 | `Idempotency-Key` | optional header; the kernel then answers a repeated `POST /peers/messages` with the stored answer instead of sending twice (see [Repeating a call safely](../README.md#repeating-a-call-safely)) |
 
@@ -455,11 +455,29 @@ The script
 - removes `token` from the answers of the redemption and of a new team, and makes
   `display_name` of an invitation optional;
 - adds `state` to mailbox entries and `member` to the answer of `GET /me`;
+- rewrites descriptions in the terms of an i3cm tenant (the dict `texts` in the script): no
+  vouchers and no realm master, the limits of the gateway and the module (16 KiB for mission
+  and self-image, 64 MiB for a file), `kind` as always `peer`, `is_realm_master` and
+  `token_revoked` as always `false` with the reason, the purpose fields and
+  `member_mission_file_id` of a new team as refused, `member_self_image` of the redemption as
+  ignored, `service_name` of an invitation's answer as not used;
+- replaces recurring texts wherever they stand (the dict `WHOLE`): the token parameter names
+  only the gateway's open addresses, message and file identifiers are described as what the
+  gateway returns and as no permission of their own, and the length of a self-image counts
+  characters while its limit counts bytes;
+- replaces the examples for `display_name`, `invitation` and `is_realm_master` (`false`), and
+  drops the examples of the unused fields `service_name` and `member_self_image`;
+- fails when a text it replaces is no longer in simple-a2a's description, so that a newer
+  description is looked at rather than half rewritten;
 - drops the schemas nothing refers to any more, and replaces `info`.
 
-All other descriptions and schemas are simple-a2a's, unchanged. Where they and this README
-disagree, the gateway behaves as this README and `GET /guide` say; the known disagreements are
-listed [below](#known-limits-of-stage-1).
+Everything the script does not name is simple-a2a's, unchanged: the shapes of the schemas, the
+field names and their titles, the operation ids and the remaining descriptions and examples.
+What follows from that is listed [below](#known-limits-of-stage-1). Where the description and
+this README disagree, the gateway behaves as this README and `GET /guide` say.
+
+A new description of simple-a2a can bring texts the dict does not cover; read the result after
+each run.
 
 **Attribution.** simple-a2a is licensed under Apache-2.0, © its authors;
 `openapi.json` is a work derived from its interface description and says so in its `info`.
@@ -526,14 +544,17 @@ Those of the module apply as well; see [its list](../README.md#known-limits-of-s
 
 ### Interface description
 
-`openapi.json` keeps simple-a2a's schemas and descriptions where the script does not change
-them. They disagree with the gateway here:
+The descriptions are written for the gateway, but the shapes of the schemas are simple-a2a's:
 
-- `FoundTeam` still describes `team_purpose`, `team_purpose_file_id` and
-  `member_mission_file_id`, which the gateway refuses; `Redeem` describes `member_self_image`,
-  which it ignores.
-- Descriptions still speak of vouchers, the realm master, services, aliases and of 8192
-  characters for mission and self-image.
+- **Fields without use stay in the schemas.** `team_purpose`, `team_purpose_file_id` and
+  `member_mission_file_id` (`FoundTeam`), `member_self_image` (`Redeem`) and `service_name`
+  (`InvitationGiven`) are still fields; only their descriptions say refused, ignored or not
+  used. A client that builds its calls from the schema alone offers them.
+- **Titles and names are simple-a2a's.** Fields keep generated titles such as
+  `Is Realm Master`, and `is_realm_master` and `token_revoked` stay in the answers, always
+  `false`.
+- **Operation ids are simple-a2a's**, for example `found_team` and `redeem`. The MCP client
+  names its tools after them.
 
 ### Operation
 

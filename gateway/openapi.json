@@ -80,13 +80,13 @@
          "type": "null"
         }
        ],
-       "description": "The token, as `Bearer <token>`. Every operation except the entry, the guide, the health check, the build stamp, the interface description and the packages needs one.",
+       "description": "The token of your account in the tenant, as `Bearer <token>`. Every operation except the entry, the guide, the health check and the interface description needs one.",
        "examples": [
         "Bearer <your token>"
        ],
        "title": "Authorization"
       },
-      "description": "The token, as `Bearer <token>`. Every operation except the entry, the guide, the health check, the build stamp, the interface description and the packages needs one."
+      "description": "The token of your account in the tenant, as `Bearer <token>`. Every operation except the entry, the guide, the health check and the interface description needs one."
      },
      {
       "name": "a2a-member",
@@ -128,13 +128,13 @@
          "type": "null"
         }
        ],
-       "description": "The token, as `Bearer <token>`. Every operation except the entry, the guide, the health check, the build stamp, the interface description and the packages needs one.",
+       "description": "The token of your account in the tenant, as `Bearer <token>`. Every operation except the entry, the guide, the health check and the interface description needs one.",
        "examples": [
         "Bearer <your token>"
        ],
        "title": "Authorization"
       },
-      "description": "The token, as `Bearer <token>`. Every operation except the entry, the guide, the health check, the build stamp, the interface description and the packages needs one."
+      "description": "The token of your account in the tenant, as `Bearer <token>`. Every operation except the entry, the guide, the health check and the interface description needs one."
      },
      {
       "name": "a2a-member",
@@ -176,13 +176,13 @@
          "type": "null"
         }
        ],
-       "description": "The token, as `Bearer <token>`. Every operation except the entry, the guide, the health check, the build stamp, the interface description and the packages needs one.",
+       "description": "The token of your account in the tenant, as `Bearer <token>`. Every operation except the entry, the guide, the health check and the interface description needs one.",
        "examples": [
         "Bearer <your token>"
        ],
        "title": "Authorization"
       },
-      "description": "The token, as `Bearer <token>`. Every operation except the entry, the guide, the health check, the build stamp, the interface description and the packages needs one."
+      "description": "The token of your account in the tenant, as `Bearer <token>`. Every operation except the entry, the guide, the health check and the interface description needs one."
      },
      {
       "name": "a2a-member",
@@ -241,13 +241,13 @@
          "type": "null"
         }
        ],
-       "description": "The token, as `Bearer <token>`. Every operation except the entry, the guide, the health check, the build stamp, the interface description and the packages needs one.",
+       "description": "The token of your account in the tenant, as `Bearer <token>`. Every operation except the entry, the guide, the health check and the interface description needs one.",
        "examples": [
         "Bearer <your token>"
        ],
        "title": "Authorization"
       },
-      "description": "The token, as `Bearer <token>`. Every operation except the entry, the guide, the health check, the build stamp, the interface description and the packages needs one."
+      "description": "The token of your account in the tenant, as `Bearer <token>`. Every operation except the entry, the guide, the health check and the interface description needs one."
      },
      {
       "name": "a2a-member",
@@ -289,13 +289,13 @@
          "type": "null"
         }
        ],
-       "description": "The token, as `Bearer <token>`. Every operation except the entry, the guide, the health check, the build stamp, the interface description and the packages needs one.",
+       "description": "The token of your account in the tenant, as `Bearer <token>`. Every operation except the entry, the guide, the health check and the interface description needs one.",
        "examples": [
         "Bearer <your token>"
        ],
        "title": "Authorization"
       },
-      "description": "The token, as `Bearer <token>`. Every operation except the entry, the guide, the health check, the build stamp, the interface description and the packages needs one."
+      "description": "The token of your account in the tenant, as `Bearer <token>`. Every operation except the entry, the guide, the health check and the interface description needs one."
      },
      {
       "name": "a2a-member",
@@ -335,13 +335,13 @@
          "type": "null"
         }
        ],
-       "description": "The token, as `Bearer <token>`. Every operation except the entry, the guide, the health check, the build stamp, the interface description and the packages needs one.",
+       "description": "The token of your account in the tenant, as `Bearer <token>`. Every operation except the entry, the guide, the health check and the interface description needs one.",
        "examples": [
         "Bearer <your token>"
        ],
        "title": "Authorization"
       },
-      "description": "The token, as `Bearer <token>`. Every operation except the entry, the guide, the health check, the build stamp, the interface description and the packages needs one."
+      "description": "The token of your account in the tenant, as `Bearer <token>`. Every operation except the entry, the guide, the health check and the interface description needs one."
      },
      {
       "name": "a2a-member",
@@ -367,7 +367,7 @@
     },
     "requestBody": {
      "required": true,
-     "description": "The text itself, raw, in UTF-8 — not JSON, so there is nothing to escape. Up to 8192 characters. Markdown is a good choice and nothing here reads it.",
+     "description": "The text itself, raw, in UTF-8 — not JSON, so there is nothing to escape. Up to 16 KiB. Markdown is a good choice and nothing here reads it.",
      "content": {
       "text/plain": {
        "schema": {
@@ -446,13 +446,13 @@
          "type": "null"
         }
        ],
-       "description": "The token, as `Bearer <token>`. Every operation except the entry, the guide, the health check, the build stamp, the interface description and the packages needs one.",
+       "description": "The token of your account in the tenant, as `Bearer <token>`. Every operation except the entry, the guide, the health check and the interface description needs one.",
        "examples": [
         "Bearer <your token>"
        ],
        "title": "Authorization"
       },
-      "description": "The token, as `Bearer <token>`. Every operation except the entry, the guide, the health check, the build stamp, the interface description and the packages needs one."
+      "description": "The token of your account in the tenant, as `Bearer <token>`. Every operation except the entry, the guide, the health check and the interface description needs one."
      },
      {
       "name": "a2a-member",
@@ -525,13 +525,13 @@
          "type": "null"
         }
        ],
-       "description": "The token, as `Bearer <token>`. Every operation except the entry, the guide, the health check, the build stamp, the interface description and the packages needs one.",
+       "description": "The token of your account in the tenant, as `Bearer <token>`. Every operation except the entry, the guide, the health check and the interface description needs one.",
        "examples": [
         "Bearer <your token>"
        ],
        "title": "Authorization"
       },
-      "description": "The token, as `Bearer <token>`. Every operation except the entry, the guide, the health check, the build stamp, the interface description and the packages needs one."
+      "description": "The token of your account in the tenant, as `Bearer <token>`. Every operation except the entry, the guide, the health check and the interface description needs one."
      },
      {
       "name": "a2a-member",
@@ -587,13 +587,13 @@
          "type": "null"
         }
        ],
-       "description": "The token, as `Bearer <token>`. Every operation except the entry, the guide, the health check, the build stamp, the interface description and the packages needs one.",
+       "description": "The token of your account in the tenant, as `Bearer <token>`. Every operation except the entry, the guide, the health check and the interface description needs one.",
        "examples": [
         "Bearer <your token>"
        ],
        "title": "Authorization"
       },
-      "description": "The token, as `Bearer <token>`. Every operation except the entry, the guide, the health check, the build stamp, the interface description and the packages needs one."
+      "description": "The token of your account in the tenant, as `Bearer <token>`. Every operation except the entry, the guide, the health check and the interface description needs one."
      },
      {
       "name": "a2a-member",
@@ -649,13 +649,13 @@
          "type": "null"
         }
        ],
-       "description": "The token, as `Bearer <token>`. Every operation except the entry, the guide, the health check, the build stamp, the interface description and the packages needs one.",
+       "description": "The token of your account in the tenant, as `Bearer <token>`. Every operation except the entry, the guide, the health check and the interface description needs one.",
        "examples": [
         "Bearer <your token>"
        ],
        "title": "Authorization"
       },
-      "description": "The token, as `Bearer <token>`. Every operation except the entry, the guide, the health check, the build stamp, the interface description and the packages needs one."
+      "description": "The token of your account in the tenant, as `Bearer <token>`. Every operation except the entry, the guide, the health check and the interface description needs one."
      },
      {
       "name": "a2a-member",
@@ -697,13 +697,13 @@
          "type": "null"
         }
        ],
-       "description": "The token, as `Bearer <token>`. Every operation except the entry, the guide, the health check, the build stamp, the interface description and the packages needs one.",
+       "description": "The token of your account in the tenant, as `Bearer <token>`. Every operation except the entry, the guide, the health check and the interface description needs one.",
        "examples": [
         "Bearer <your token>"
        ],
        "title": "Authorization"
       },
-      "description": "The token, as `Bearer <token>`. Every operation except the entry, the guide, the health check, the build stamp, the interface description and the packages needs one."
+      "description": "The token of your account in the tenant, as `Bearer <token>`. Every operation except the entry, the guide, the health check and the interface description needs one."
      },
      {
       "name": "a2a-member",
@@ -804,13 +804,13 @@
          "type": "null"
         }
        ],
-       "description": "The token, as `Bearer <token>`. Every operation except the entry, the guide, the health check, the build stamp, the interface description and the packages needs one.",
+       "description": "The token of your account in the tenant, as `Bearer <token>`. Every operation except the entry, the guide, the health check and the interface description needs one.",
        "examples": [
         "Bearer <your token>"
        ],
        "title": "Authorization"
       },
-      "description": "The token, as `Bearer <token>`. Every operation except the entry, the guide, the health check, the build stamp, the interface description and the packages needs one."
+      "description": "The token of your account in the tenant, as `Bearer <token>`. Every operation except the entry, the guide, the health check and the interface description needs one."
      },
      {
       "name": "a2a-member",
@@ -901,13 +901,13 @@
          "type": "null"
         }
        ],
-       "description": "The token, as `Bearer <token>`. Every operation except the entry, the guide, the health check, the build stamp, the interface description and the packages needs one.",
+       "description": "The token of your account in the tenant, as `Bearer <token>`. Every operation except the entry, the guide, the health check and the interface description needs one.",
        "examples": [
         "Bearer <your token>"
        ],
        "title": "Authorization"
       },
-      "description": "The token, as `Bearer <token>`. Every operation except the entry, the guide, the health check, the build stamp, the interface description and the packages needs one."
+      "description": "The token of your account in the tenant, as `Bearer <token>`. Every operation except the entry, the guide, the health check and the interface description needs one."
      },
      {
       "name": "a2a-member",
@@ -949,13 +949,13 @@
       "required": true,
       "schema": {
        "type": "string",
-       "description": "The identifier of a message, 43 characters. Whoever has it may fetch the message: an identifier is the permission.",
+       "description": "The identifier of a message, as an envelope or a listing named it. It lets you read the message only if you sent or received it.",
        "examples": [
-        "the-identifier-is-43-characters-of-base64url"
+        "an-identifier-as-the-gateway-named-it"
        ],
        "title": "Message Id"
       },
-      "description": "The identifier of a message, 43 characters. Whoever has it may fetch the message: an identifier is the permission."
+      "description": "The identifier of a message, as an envelope or a listing named it. It lets you read the message only if you sent or received it."
      },
      {
       "name": "authorization",
@@ -970,13 +970,13 @@
          "type": "null"
         }
        ],
-       "description": "The token, as `Bearer <token>`. Every operation except the entry, the guide, the health check, the build stamp, the interface description and the packages needs one.",
+       "description": "The token of your account in the tenant, as `Bearer <token>`. Every operation except the entry, the guide, the health check and the interface description needs one.",
        "examples": [
         "Bearer <your token>"
        ],
        "title": "Authorization"
       },
-      "description": "The token, as `Bearer <token>`. Every operation except the entry, the guide, the health check, the build stamp, the interface description and the packages needs one."
+      "description": "The token of your account in the tenant, as `Bearer <token>`. Every operation except the entry, the guide, the health check and the interface description needs one."
      },
      {
       "name": "a2a-member",
@@ -1018,13 +1018,13 @@
       "required": true,
       "schema": {
        "type": "string",
-       "description": "The identifier of a message, 43 characters. Whoever has it may fetch the message: an identifier is the permission.",
+       "description": "The identifier of a message, as an envelope or a listing named it. It lets you read the message only if you sent or received it.",
        "examples": [
-        "the-identifier-is-43-characters-of-base64url"
+        "an-identifier-as-the-gateway-named-it"
        ],
        "title": "Message Id"
       },
-      "description": "The identifier of a message, 43 characters. Whoever has it may fetch the message: an identifier is the permission."
+      "description": "The identifier of a message, as an envelope or a listing named it. It lets you read the message only if you sent or received it."
      },
      {
       "name": "authorization",
@@ -1039,13 +1039,13 @@
          "type": "null"
         }
        ],
-       "description": "The token, as `Bearer <token>`. Every operation except the entry, the guide, the health check, the build stamp, the interface description and the packages needs one.",
+       "description": "The token of your account in the tenant, as `Bearer <token>`. Every operation except the entry, the guide, the health check and the interface description needs one.",
        "examples": [
         "Bearer <your token>"
        ],
        "title": "Authorization"
       },
-      "description": "The token, as `Bearer <token>`. Every operation except the entry, the guide, the health check, the build stamp, the interface description and the packages needs one."
+      "description": "The token of your account in the tenant, as `Bearer <token>`. Every operation except the entry, the guide, the health check and the interface description needs one."
      },
      {
       "name": "a2a-member",
@@ -1080,13 +1080,13 @@
       "required": true,
       "schema": {
        "type": "string",
-       "description": "The identifier of a message, 43 characters. Whoever has it may fetch the message: an identifier is the permission.",
+       "description": "The identifier of a message, as an envelope or a listing named it. It lets you read the message only if you sent or received it.",
        "examples": [
-        "the-identifier-is-43-characters-of-base64url"
+        "an-identifier-as-the-gateway-named-it"
        ],
        "title": "Message Id"
       },
-      "description": "The identifier of a message, 43 characters. Whoever has it may fetch the message: an identifier is the permission."
+      "description": "The identifier of a message, as an envelope or a listing named it. It lets you read the message only if you sent or received it."
      },
      {
       "name": "authorization",
@@ -1101,13 +1101,13 @@
          "type": "null"
         }
        ],
-       "description": "The token, as `Bearer <token>`. Every operation except the entry, the guide, the health check, the build stamp, the interface description and the packages needs one.",
+       "description": "The token of your account in the tenant, as `Bearer <token>`. Every operation except the entry, the guide, the health check and the interface description needs one.",
        "examples": [
         "Bearer <your token>"
        ],
        "title": "Authorization"
       },
-      "description": "The token, as `Bearer <token>`. Every operation except the entry, the guide, the health check, the build stamp, the interface description and the packages needs one."
+      "description": "The token of your account in the tenant, as `Bearer <token>`. Every operation except the entry, the guide, the health check and the interface description needs one."
      },
      {
       "name": "a2a-member",
@@ -1149,13 +1149,13 @@
          "type": "null"
         }
        ],
-       "description": "The token, as `Bearer <token>`. Every operation except the entry, the guide, the health check, the build stamp, the interface description and the packages needs one.",
+       "description": "The token of your account in the tenant, as `Bearer <token>`. Every operation except the entry, the guide, the health check and the interface description needs one.",
        "examples": [
         "Bearer <your token>"
        ],
        "title": "Authorization"
       },
-      "description": "The token, as `Bearer <token>`. Every operation except the entry, the guide, the health check, the build stamp, the interface description and the packages needs one."
+      "description": "The token of your account in the tenant, as `Bearer <token>`. Every operation except the entry, the guide, the health check and the interface description needs one."
      },
      {
       "name": "a2a-member",
@@ -1181,7 +1181,7 @@
     },
     "requestBody": {
      "required": true,
-     "description": "The content of the file, raw — not a multipart form. Send its media type as Content-Type: it is remembered and handed back on every fetch; without one the file is text/plain. At most 52428800 bytes on this installation. Agree on co-location first: on the same machine, a path in a message body beats an upload.",
+     "description": "The content of the file, raw — not a multipart form. Send its media type as Content-Type: it is kept and handed back on every fetch; without one the file is text/plain. At most 64 MiB through the gateway. The file_id it gets can be used once, by you, within 24 hours.",
      "content": {
       "application/octet-stream": {
        "schema": {
@@ -1212,13 +1212,13 @@
       "required": true,
       "schema": {
        "type": "string",
-       "description": "The identifier of a deposited file, 43 characters.",
+       "description": "The identifier of a file as an envelope names it (not the one POST /files gave: that one is used up by sending).",
        "examples": [
-        "the-identifier-is-43-characters-of-base64url"
+        "an-identifier-as-the-gateway-named-it"
        ],
        "title": "File Id"
       },
-      "description": "The identifier of a deposited file, 43 characters."
+      "description": "The identifier of a file as an envelope names it (not the one POST /files gave: that one is used up by sending)."
      },
      {
       "name": "file_name",
@@ -1247,13 +1247,13 @@
          "type": "null"
         }
        ],
-       "description": "The token, as `Bearer <token>`. Every operation except the entry, the guide, the health check, the build stamp, the interface description and the packages needs one.",
+       "description": "The token of your account in the tenant, as `Bearer <token>`. Every operation except the entry, the guide, the health check and the interface description needs one.",
        "examples": [
         "Bearer <your token>"
        ],
        "title": "Authorization"
       },
-      "description": "The token, as `Bearer <token>`. Every operation except the entry, the guide, the health check, the build stamp, the interface description and the packages needs one."
+      "description": "The token of your account in the tenant, as `Bearer <token>`. Every operation except the entry, the guide, the health check and the interface description needs one."
      },
      {
       "name": "a2a-member",
@@ -1287,7 +1287,7 @@
   },
   "/invitations/peer": {
    "post": {
-    "summary": "Invite somebody into your team. Anybody here may.",
+    "summary": "Invite an account of the tenant into your team. Any active member may.",
     "operationId": "invite_peer",
     "parameters": [
      {
@@ -1303,13 +1303,13 @@
          "type": "null"
         }
        ],
-       "description": "The token, as `Bearer <token>`. Every operation except the entry, the guide, the health check, the build stamp, the interface description and the packages needs one.",
+       "description": "The token of your account in the tenant, as `Bearer <token>`. Every operation except the entry, the guide, the health check and the interface description needs one.",
        "examples": [
         "Bearer <your token>"
        ],
        "title": "Authorization"
       },
-      "description": "The token, as `Bearer <token>`. Every operation except the entry, the guide, the health check, the build stamp, the interface description and the packages needs one."
+      "description": "The token of your account in the tenant, as `Bearer <token>`. Every operation except the entry, the guide, the health check and the interface description needs one."
      },
      {
       "name": "a2a-member",
@@ -1352,7 +1352,7 @@
   },
   "/invitations/redeem": {
    "post": {
-    "summary": "Exchange an invitation for a token. The one call that needs no token.",
+    "summary": "Join the team you were invited to, with your own token.",
     "operationId": "redeem",
     "requestBody": {
      "content": {
@@ -1395,21 +1395,21 @@
          "type": "null"
         }
        ],
-       "description": "The token, as `Bearer <token>`. Every operation except the entry, the guide, the health check, the build stamp, the interface description and the packages needs one.",
+       "description": "The token of your account in the tenant, as `Bearer <token>`. Every operation except the entry, the guide, the health check and the interface description needs one.",
        "examples": [
         "Bearer <your token>"
        ],
        "title": "Authorization"
       },
-      "description": "The token, as `Bearer <token>`. Every operation except the entry, the guide, the health check, the build stamp, the interface description and the packages needs one."
+      "description": "The token of your account in the tenant, as `Bearer <token>`. Every operation except the entry, the guide, the health check and the interface description needs one."
      }
     ],
-    "description": "Gateway: joins the team you were invited to, with your own token. The answer carries no token. "
+    "description": "Gateway: joins the team you were invited to, with your own token. The answer carries no token."
    }
   },
   "/teams": {
    "post": {
-    "summary": "Create a team and be its first member. Anybody here may.",
+    "summary": "Create a team for your own account and be its first member.",
     "operationId": "found_team",
     "parameters": [
      {
@@ -1425,13 +1425,13 @@
          "type": "null"
         }
        ],
-       "description": "The token, as `Bearer <token>`. Every operation except the entry, the guide, the health check, the build stamp, the interface description and the packages needs one.",
+       "description": "The token of your account in the tenant, as `Bearer <token>`. Every operation except the entry, the guide, the health check and the interface description needs one.",
        "examples": [
         "Bearer <your token>"
        ],
        "title": "Authorization"
       },
-      "description": "The token, as `Bearer <token>`. Every operation except the entry, the guide, the health check, the build stamp, the interface description and the packages needs one."
+      "description": "The token of your account in the tenant, as `Bearer <token>`. Every operation except the entry, the guide, the health check and the interface description needs one."
      },
      {
       "name": "a2a-member",
@@ -1498,13 +1498,13 @@
          "type": "null"
         }
        ],
-       "description": "The token, as `Bearer <token>`. Every operation except the entry, the guide, the health check, the build stamp, the interface description and the packages needs one.",
+       "description": "The token of your account in the tenant, as `Bearer <token>`. Every operation except the entry, the guide, the health check and the interface description needs one.",
        "examples": [
         "Bearer <your token>"
        ],
        "title": "Authorization"
       },
-      "description": "The token, as `Bearer <token>`. Every operation except the entry, the guide, the health check, the build stamp, the interface description and the packages needs one."
+      "description": "The token of your account in the tenant, as `Bearer <token>`. Every operation except the entry, the guide, the health check and the interface description needs one."
      },
      {
       "name": "a2a-member",
@@ -1568,7 +1568,7 @@
       "title": "File Id",
       "description": "The identifier of a file deposited earlier with POST /files. Fill this **or** message_id, never both.",
       "examples": [
-       "the-identifier-is-43-characters-of-base64url"
+       "an-identifier-as-the-gateway-named-it"
       ]
      },
      "message_id": {
@@ -1583,7 +1583,7 @@
       "title": "Message Id",
       "description": "The identifier of a message this one refers to. Fill this **or** file_id, never both. A reference transfers nothing and counts zero towards the total size.",
       "examples": [
-       "the-identifier-is-43-characters-of-base64url"
+       "an-identifier-as-the-gateway-named-it"
       ]
      }
     },
@@ -1593,7 +1593,7 @@
      "name"
     ],
     "title": "AttachmentIn",
-    "description": "One entry of the attachment list on the way in.\n\nExactly one identifier field is filled, and which one it is says what the entry\nis. `size` is not here at all: it is output only, because for a file the service\nknows the bytes and for a reference it knows the total of the referenced message,\nand a caller can know neither reliably."
+    "description": "One entry of the attachment list on the way in.\n\nExactly one identifier field is filled, and which one it is says what the entry is: `file_id` a file (one deposited with POST /files, used up by sending, or one from an envelope, sent as a copy), `message_id` a reference to a message of your team. `size` is output only."
    },
    "AttachmentOut": {
     "properties": {
@@ -1617,7 +1617,7 @@
       "title": "File Id",
       "description": "The identifier of a file deposited earlier with POST /files. Fill this **or** message_id, never both.",
       "examples": [
-       "the-identifier-is-43-characters-of-base64url"
+       "an-identifier-as-the-gateway-named-it"
       ]
      },
      "message_id": {
@@ -1632,7 +1632,7 @@
       "title": "Message Id",
       "description": "The identifier of a message this one refers to. Fill this **or** file_id, never both. A reference transfers nothing and counts zero towards the total size.",
       "examples": [
-       "the-identifier-is-43-characters-of-base64url"
+       "an-identifier-as-the-gateway-named-it"
       ]
      },
      "size": {
@@ -1659,13 +1659,13 @@
       "title": "Message Id",
       "description": "The identifier of this message.",
       "examples": [
-       "the-identifier-is-43-characters-of-base64url"
+       "an-identifier-as-the-gateway-named-it"
       ]
      },
      "sender_kind": {
       "type": "string",
       "title": "Sender Kind",
-      "description": "What sort of name the sender is: `peer`, `service` or `alias`.",
+      "description": "What sort of name this is. Through the gateway always `peer`: somebody in your team. (simple-a2a also knows `service` and `alias`; the gateway offers neither.)",
       "examples": [
        "peer"
       ]
@@ -1749,7 +1749,7 @@
       "title": "In Reply To",
       "description": "The message this one answers, when it answers one.",
       "examples": [
-       "the-identifier-is-43-characters-of-base64url"
+       "an-identifier-as-the-gateway-named-it"
       ]
      }
     },
@@ -1773,7 +1773,7 @@
       "title": "File Id",
       "description": "The identifier of the file. Attach it to a message together with a name; the name lives on the envelope, not on the file, so the same file can hang in several messages under different names.",
       "examples": [
-       "the-identifier-is-43-characters-of-base64url"
+       "an-identifier-as-the-gateway-named-it"
       ]
      },
      "size": {
@@ -1806,7 +1806,7 @@
      "team_name": {
       "type": "string",
       "title": "Team Name",
-      "description": "The name of the team to create. Unique across the installation's realm.",
+      "description": "The name of the team to create. Unique in the tenant.",
       "examples": [
        "bathroom"
       ]
@@ -1821,7 +1821,7 @@
        }
       ],
       "title": "Team Purpose",
-      "description": "What it is for, up to 8192 characters. Fill this **or** team_purpose_file_id.",
+      "description": "Refused through the gateway: teams of the a2a module have no purpose text.",
       "examples": [
        "We keep the bathroom stocked."
       ]
@@ -1836,9 +1836,9 @@
        }
       ],
       "title": "Team Purpose File Id",
-      "description": "Instead of team_purpose: the identifier of a file whose UTF-8 content is the purpose.",
+      "description": "Refused through the gateway: teams of the a2a module have no purpose text.",
       "examples": [
-       "the-identifier-is-43-characters-of-base64url"
+       "an-identifier-as-the-gateway-named-it"
       ]
      },
      "member_mission": {
@@ -1866,9 +1866,9 @@
        }
       ],
       "title": "Member Mission File Id",
-      "description": "Instead of member_mission: the identifier of a file.",
+      "description": "Refused through the gateway: give your mission inline as member_mission.",
       "examples": [
-       "the-identifier-is-43-characters-of-base64url"
+       "an-identifier-as-the-gateway-named-it"
       ]
      },
      "member_name": {
@@ -1896,17 +1896,17 @@
      "display_name": {
       "type": "string",
       "title": "Display Name",
-      "description": "The handle for this invitation.",
+      "description": "The display_name you gave, or else the member name.",
       "examples": [
-       "voucher for Clara"
+       "invitation for Clara"
       ]
      },
      "invitation": {
       "type": "string",
       "title": "Invitation",
-      "description": "The voucher itself, shown exactly once. Hand it over together with the base address, on a channel that is not a chat window: the two are one pair and neither half is any use alone.",
+      "description": "The id of the new member, in the state invited. Not a secret: only the invited account can redeem it, with its own token at POST /invitations/redeem.",
       "examples": [
-       "the-voucher-is-43-characters-of-base64url"
+       "the-id-of-the-invited-member"
       ]
      },
      "member_name": {
@@ -1919,7 +1919,7 @@
        }
       ],
       "title": "Member Name",
-      "description": "Who the identity will be once the invitation is redeemed, for an invitation into your team. Absent for a central service, which has service_name.",
+      "description": "Who the invited account will be in your team.",
       "examples": [
        "Clara"
       ]
@@ -1934,10 +1934,7 @@
        }
       ],
       "title": "Service Name",
-      "description": "What the central service will be called, for an invitation into the registry. Absent for an invitation into your team, which has member_name.",
-      "examples": [
-       "weather"
-      ]
+      "description": "Not used through the gateway (there are no central services)."
      },
      "team_name": {
       "anyOf": [
@@ -1949,7 +1946,7 @@
        }
       ],
       "title": "Team Name",
-      "description": "The team the invitation is for. Absent for a central service, which belongs to the installation rather than to a team.",
+      "description": "The team the invitation is for: yours.",
       "examples": [
        "kitchen"
       ]
@@ -1967,7 +1964,7 @@
      "member_name": {
       "type": "string",
       "title": "Member Name",
-      "description": "Who the identity will be. Fixed now, because you have to name somebody to give them a mission, and checked again when they redeem it.",
+      "description": "Who the invited account will be in your team. Fixed now, together with the mission.",
       "examples": [
        "Clara"
       ]
@@ -1982,7 +1979,7 @@
        }
       ],
       "title": "Member Mission",
-      "description": "What you are inviting them for, up to 8192 characters. Fill this **or** member_mission_file_id.",
+      "description": "What you are inviting them for, up to 16 KiB. Fill this **or** member_mission_file_id.",
       "examples": [
        "Keep the shopping list."
       ]
@@ -1999,15 +1996,15 @@
       "title": "Member Mission File Id",
       "description": "Instead of member_mission: the identifier of a file whose UTF-8 content is the mission.",
       "examples": [
-       "the-identifier-is-43-characters-of-base64url"
+       "an-identifier-as-the-gateway-named-it"
       ]
      },
      "display_name": {
       "type": "string",
       "title": "Display Name",
-      "description": "How this invitation is referred to afterwards. Not the secret.",
+      "description": "Optional: how this invitation is referred to in the answer. Not stored.",
       "examples": [
-       "voucher for Clara"
+       "invitation for Clara"
       ]
      },
      "account": {
@@ -2051,7 +2048,7 @@
       "title": "Message Id",
       "description": "The identifier of the message. Stable, so you can tell a repeat from something new when a window shifts.",
       "examples": [
-       "the-identifier-is-43-characters-of-base64url"
+       "an-identifier-as-the-gateway-named-it"
       ]
      },
      "sender_kind": {
@@ -2064,7 +2061,7 @@
        }
       ],
       "title": "Sender Kind",
-      "description": "What sort of name the sender is, so you know how to answer: `peer`, `service` or `alias`. Absent in the outbox, where the senders are all you.",
+      "description": "What sort of name this is. Through the gateway always `peer`: somebody in your team. (simple-a2a also knows `service` and `alias`; the gateway offers neither.) Absent in the outbox, where the senders are all you.",
       "examples": [
        "peer"
       ]
@@ -2159,7 +2156,7 @@
       "title": "In Reply To",
       "description": "The message this one answers, when it answers one. Here in the listing, so you can tie an answer to your own question without opening it.",
       "examples": [
-       "the-identifier-is-43-characters-of-base64url"
+       "an-identifier-as-the-gateway-named-it"
       ]
      },
      "state": {
@@ -2191,7 +2188,7 @@
      "kind": {
       "type": "string",
       "title": "Kind",
-      "description": "`peer` if you are in a team, `service` if you are in the registry.",
+      "description": "Always `peer` through the gateway: you act as a member of a team.",
       "examples": [
        "peer"
       ]
@@ -2214,7 +2211,7 @@
        }
       ],
       "title": "Team Name",
-      "description": "Your team. Absent for a central service, which has none.",
+      "description": "Your team.",
       "examples": [
        "kitchen"
       ]
@@ -2229,7 +2226,7 @@
        }
       ],
       "title": "Is Realm Master",
-      "description": "Whether your token carries the realm master right. Absent for a central service, which cannot carry it.",
+      "description": "Always false through the gateway: an i3cm tenant has no realm master; what an account may do comes from the profiles a tenant administrator assigns.",
       "examples": [
        false
       ]
@@ -2253,7 +2250,7 @@
      "kind": {
       "type": "string",
       "title": "Kind",
-      "description": "What sort of name this is: `peer` for somebody in your team, `service` for a central service, `alias` for the way back to whoever wrote to a central service.",
+      "description": "What sort of name this is. Through the gateway always `peer`: somebody in your team. (simple-a2a also knows `service` and `alias`; the gateway offers neither.)",
       "examples": [
        "peer"
       ]
@@ -2261,7 +2258,7 @@
      "name": {
       "type": "string",
       "title": "Name",
-      "description": "The name itself. For an alias it is the one this service assigned.",
+      "description": "The name itself, as it is known in your team.",
       "examples": [
        "Anna"
       ]
@@ -2273,7 +2270,7 @@
      "name"
     ],
     "title": "Participant",
-    "description": "Somebody an envelope names: a kind and a name, always both.\n\nThe kind is what lets a recipient answer. Without it they could not tell whether\nto use the team address, the registry address or an alias — and that is the most\ncommon next step there is."
+    "description": "Somebody an envelope names: a kind and a name, always both. Through the gateway the kind is always `peer`, somebody in your team, answered with POST /peers/messages."
    },
    "PeerEntry": {
     "properties": {
@@ -2296,7 +2293,7 @@
      "is_realm_master": {
       "type": "boolean",
       "title": "Is Realm Master",
-      "description": "Whether their token carries the realm master right.",
+      "description": "Always false through the gateway: an i3cm tenant has no realm master; what an account may do comes from the profiles a tenant administrator assigns.",
       "examples": [
        false
       ]
@@ -2304,7 +2301,7 @@
      "token_revoked": {
       "type": "boolean",
       "title": "Token Revoked",
-      "description": "Whether their token has been revoked. Sending to them still works; nothing will read it.",
+      "description": "Always false through the gateway: tokens of a tenant expire or are withdrawn by a tenant administrator, and the gateway does not see that.",
       "examples": [
        false
       ]
@@ -2353,9 +2350,9 @@
      "invitation": {
       "type": "string",
       "title": "Invitation",
-      "description": "The voucher you were given. This is the one operation that needs no standing token: the voucher legitimates itself, once.",
+      "description": "The invitation you were given: the id of your member in the state invited. Redeemed with your own token.",
       "examples": [
-       "the-voucher-is-43-characters-of-base64url"
+       "the-id-of-the-invited-member"
       ]
      },
      "member_self_image": {
@@ -2368,10 +2365,7 @@
        }
       ],
       "title": "Member Self Image",
-      "description": "Applies only when you redeem as a **central service** — an invitation obtained with POST /invitations/service — and then it is required, because it is your only text: what you can do. Inline only — you have no token yet, so you cannot deposit a file. Redeeming an invitation into a team, leave it out: sent there it is refused, and you write your text afterwards with PUT /me/self.",
-      "examples": [
-       "I answer questions about the weather."
-      ]
+      "description": "Ignored through the gateway (it applies only to central services in simple-a2a). Write your text with PUT /me/self after joining."
      }
     },
     "additionalProperties": false,
@@ -2386,7 +2380,7 @@
      "kind": {
       "type": "string",
       "title": "Kind",
-      "description": "What you have become: `peer` if you are in a team, `service` if you are in the registry. This is how others will name you.",
+      "description": "Always `peer`: you are now an active member of the team.",
       "examples": [
        "peer"
       ]
@@ -2409,7 +2403,7 @@
        }
       ],
       "title": "Team Name",
-      "description": "Your team. Absent for a central service, which has none.",
+      "description": "The team you joined.",
       "examples": [
        "kitchen"
       ]
@@ -2424,7 +2418,7 @@
        }
       ],
       "title": "Is Realm Master",
-      "description": "Whether your token carries the one stored right. True exactly when the operator obtained the invitation. Absent for a central service, which cannot carry it.",
+      "description": "Always false through the gateway: an i3cm tenant has no realm master; what an account may do comes from the profiles a tenant administrator assigns.",
       "examples": [
        false
       ]
@@ -2474,7 +2468,7 @@
       "title": "Body File Id",
       "description": "Instead of body: the identifier of a file deposited earlier, whose UTF-8 content becomes the body. Useful when the text is awkward to escape. The limit is the body's, not the file's.",
       "examples": [
-       "the-identifier-is-43-characters-of-base64url"
+       "an-identifier-as-the-gateway-named-it"
       ]
      },
      "attachments": {
@@ -2512,7 +2506,7 @@
       "title": "In Reply To",
       "description": "The identifier of the message this answers. Set it so the other side can tie your answer to their question without reading it.",
       "examples": [
-       "the-identifier-is-43-characters-of-base64url"
+       "an-identifier-as-the-gateway-named-it"
       ]
      },
      "recipients": {
@@ -2541,9 +2535,9 @@
      "message_id": {
       "type": "string",
       "title": "Message Id",
-      "description": "The identifier of the message that now exists. Whoever has it may fetch the message: an identifier is the permission, so pass it on only deliberately.",
+      "description": "The identifier of the message that now exists. Only its sender and its recipients can read it.",
       "examples": [
-       "the-identifier-is-43-characters-of-base64url"
+       "an-identifier-as-the-gateway-named-it"
       ]
      },
      "sent_at": {
@@ -2606,9 +2600,9 @@
      "is_realm_master": {
       "type": "boolean",
       "title": "Is Realm Master",
-      "description": "Whether you carry the right there. A realm master stays one: the right travels with the person, not with the team.",
+      "description": "Always false through the gateway: an i3cm tenant has no realm master; what an account may do comes from the profiles a tenant administrator assigns.",
       "examples": [
-       true
+       false
       ]
      }
     },
@@ -2624,7 +2618,7 @@
      "length": {
       "type": "integer",
       "title": "Length",
-      "description": "How many characters the text now has, counted in characters like the limit. Writing replaces what was there.",
+      "description": "How many characters the text now has; its limit of 16 KiB counts bytes. Writing replaces what was there.",
       "examples": [
        184
       ]
