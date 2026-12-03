@@ -59,7 +59,7 @@ fn attachment_lists() {
         { "name": "dir/report.pdf", "upload": "upl_1", "media_type": "application/pdf" },
         { "name": "Plumber order", "message_id": "m-1" },
     ])), &l).unwrap();
-    assert_eq!(ok[0], Attach::File { name: "report.pdf".into(), upload: "upl_1".into(), media_type: "application/pdf".into() });
+    assert_eq!(ok[0], Attach::File { name: "report.pdf".into(), upload: "upl_1".into(), media_type: Some("application/pdf".into()) });
     assert_eq!(ok[1], Attach::Message { name: "Plumber order".into(), id: "m-1".into() });
     let dup = attachments(Some(&json!([{ "name": "A", "message_id": "1" }, { "name": "a", "message_id": "2" }])), &l).unwrap_err();
     assert!(dup.contains("duplicate_attachment_name"));

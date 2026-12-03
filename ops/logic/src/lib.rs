@@ -510,14 +510,19 @@ pub fn send(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Value, Strin
                 ops.push(json!({ "op": "link", "reference": "a2a:Attachment.ref", "from": r, "to": id }));
             }
             (_, prep) => {
+                // without a media type the kernel takes the one the upload was made with
                 let (upload, media_type) = match (a, prep) {
                     (Attach::File { upload, media_type, .. }, _) => (upload.clone(), media_type.clone()),
-                    (_, Prepared::Copied { upload, media_type }) => (upload.clone(), media_type.clone()),
+                    (_, Prepared::Copied { upload, media_type }) => (upload.clone(), Some(media_type.clone())),
                     _ => return Err(format!("attachment {i} was not prepared")),
                 };
                 ops.push(json!({ "op": "create", "ref": r, "room": "a2a", "types": { "a2a:Attachment": { "name": a.name(), "position": i } } }));
                 ops.push(json!({ "op": "link", "reference": "a2a:Attachment.message", "from": r, "to": "m" }));
-                ops.push(json!({ "op": "content", "id": r, "mediaType": media_type, "filename": a.name(), "upload": upload }));
+                let mut content = json!({ "op": "content", "id": r, "filename": a.name(), "upload": upload });
+                if let Some(t) = media_type {
+                    content["mediaType"] = json!(t);
+                }
+                ops.push(content);
                 files.push(r);
             }
         }

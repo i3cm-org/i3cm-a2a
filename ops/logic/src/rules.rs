@@ -88,7 +88,7 @@ pub enum Attach {
     /// A reference to another message.
     Message { name: String, id: String },
     /// A file: a completed upload of the caller.
-    File { name: String, upload: String, media_type: String },
+    File { name: String, upload: String, media_type: Option<String> },
     /// A copy of a file attachment the caller may read.
     Copy { name: String, id: String },
 }
@@ -137,7 +137,7 @@ pub fn attachments(given: Option<&Value>, l: &Limits) -> Result<Vec<Attach>, Str
         let file = o.get("file").and_then(Value::as_str);
         out.push(match (message, upload, file) {
             (Some(id), None, None) => Attach::Message { name, id: id.to_string() },
-            (None, Some(u), None) => Attach::File { name, upload: u.to_string(), media_type: o.get("media_type").and_then(Value::as_str).unwrap_or("application/octet-stream").to_string() },
+            (None, Some(u), None) => Attach::File { name, upload: u.to_string(), media_type: o.get("media_type").and_then(Value::as_str).map(String::from) },
             (None, None, Some(f)) => Attach::Copy { name, id: f.to_string() },
             _ => return Err(wrong("exactly one of message_id, upload and file")),
         });
