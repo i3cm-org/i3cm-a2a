@@ -17,8 +17,8 @@ pub trait Host {
     fn order(&self, ops: &Value) -> Result<Value, String>;
     fn text(&self, id: &str, text_type: &str) -> Result<String, String>;
     fn may(&self, id: &str, art: &str) -> Result<bool, String>;
-    /// Milliseconds since 1970-01-01 UTC.
-    fn now_ms(&self) -> i64;
+    /// Milliseconds since 1970-01-01 UTC, or an error if the clock cannot be read.
+    fn now_ms(&self) -> Result<i64, String>;
 }
 
 /// An error as the kernel expects it from module code.
@@ -29,6 +29,16 @@ pub fn error(id: &str, status: u16, description: &str, hint: &str, params: Value
 fn bad(id: &str, description: &str, hint: &str, params: Value) -> String {
     error(id, 400, description, hint, params)
 }
+
+/// Members of a team at most: everybody else in a full team is within the recipient limit.
+pub fn team_limit() -> usize {
+    Limits::default().recipients + 1
+}
+
+/// Members (teams) one account may hold at most.
+const MEMBERS_PER_ACCOUNT: usize = 20;
+/// Ids `markHandled` takes in one call.
+const HANDLED_PER_CALL: usize = 100;
 
 // ---------------------------------------------------------------------------------------------
 // Reading objects as the kernel answers them
@@ -44,22 +54,45 @@ fn attr_str(obj: &Value, t: &str, name: &str) -> String {
 
 /// The first id at a reference end of an object as `get` answers it.
 pub fn first_ref(obj: &Value, end: &str) -> Option<String> {
-    obj.get("references")?.get(end)?.as_array()?.first()?.as_str().map(String::from)
+    refs(obj, end).into_iter().next()
 }
 
-fn has_type(obj: &Value, t: &str) -> bool {
-    obj.get("types").and_then(Value::as_array).is_some_and(|ts| ts.iter().any(|x| x.get("type").and_then(Value::as_str) == Some(t) || x.as_str() == Some(t)))
+/// The ids at a reference end of an object as `get` answers it (at most 100 per end).
+pub fn refs(obj: &Value, end: &str) -> Vec<String> {
+    obj.get("references").and_then(|r| r.get(end)).and_then(Value::as_array).map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default()
 }
 
-/// All ids at a reference end, paged through.
-fn all_ends(h: &dyn Host, id: &str, end: &str) -> Result<Vec<String>, String> {
+pub fn has_type(obj: &Value, t: &str) -> bool {
+    obj.get("types").and_then(Value::as_array).is_some_and(|ts| ts.iter().any(|x| x.get("type").and_then(Value::as_str) == Some(t)))
+}
+
+/// All ids at a reference end, paged through. A page may be shorter than asked while more
+/// follow (the kernel leaves out what the handle cannot read after paging), so this pages by
+/// fixed steps until a page comes back empty.
+pub fn all_ends(h: &dyn Host, id: &str, end: &str) -> Result<Vec<String>, String> {
+    const PAGE: u32 = 500;
     let mut out = Vec::new();
+    let mut offset = 0u32;
     loop {
-        let page = h.ends(id, end, out.len() as u32, 500)?;
-        let n = page.len();
-        out.extend(page);
-        if n < 500 {
+        let page = h.ends(id, end, offset, PAGE)?;
+        if page.is_empty() {
             return Ok(out);
+        }
+        out.extend(page);
+        offset += PAGE;
+    }
+}
+
+/// All objects of a query with a `where` expression, paged by key.
+fn query_all(h: &dyn Host, t: &str, filter: Value) -> Result<Vec<Value>, String> {
+    let mut out = Vec::new();
+    let mut f = filter;
+    loop {
+        let page = h.query(t, &f)?;
+        out.extend(page.get("items").and_then(Value::as_array).cloned().unwrap_or_default());
+        match page.get("next").and_then(Value::as_str) {
+            Some(next) => f["after"] = json!(next),
+            None => return Ok(out),
         }
     }
 }
@@ -72,6 +105,15 @@ fn required<'a>(p: &'a Value, name: &str) -> Result<&'a str, String> {
     param_str(p, name).filter(|s| !s.is_empty()).ok_or_else(|| bad("a2a.missing_parameter", "a parameter is missing", "Pass it as a string.", json!({ "name": name })))
 }
 
+fn now(h: &dyn Host) -> Result<String, String> {
+    let ms = h.now_ms()?;
+    // before 2020: the clock is not set
+    if ms < 1_577_836_800_000 {
+        return Err(error("a2a.no_clock", 500, "the module cannot read the time", "Report this to the tenant administrator.", json!({})));
+    }
+    Ok(rules::timestamp(ms))
+}
+
 // ---------------------------------------------------------------------------------------------
 // Members and accounts
 
@@ -80,163 +122,265 @@ struct Me {
     id: String,
     name: String,
     team: String,
+    state: String,
+    key: String,
 }
 
 fn own_member(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Me, String> {
     let id = required(p, "member")?;
-    let obj = sys.get(id).ok().filter(|o| has_type(o, "a2a:Member"));
     let not_yours = || error("a2a.not_your_member", 404, "no member of yours with this id", "Call a2a:me for the members of your account.", json!({ "member": id }));
-    let obj = obj.ok_or_else(not_yours)?;
+    let obj = sys.get(id).ok().filter(|o| has_type(o, "a2a:Member")).ok_or_else(not_yours)?;
     if first_ref(&obj, "account").as_deref() != Some(caller.me().as_str()) {
         return Err(not_yours());
     }
     let team = first_ref(&obj, "team").ok_or_else(not_yours)?;
-    Ok(Me { id: id.to_string(), name: attr_str(&obj, "a2a:Member", "name"), team })
+    let t = "a2a:Member";
+    Ok(Me { id: id.to_string(), name: attr_str(&obj, t, "name"), team, state: attr_str(&obj, t, "state"), key: attr_str(&obj, t, "key") })
 }
 
-/// An account by id or login, read as the carrier.
+/// The caller's member, which has to be active (joined, not left).
+fn active_member(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Me, String> {
+    let me = own_member(caller, sys, p)?;
+    match me.state.as_str() {
+        "active" => Ok(me),
+        "invited" => Err(error("a2a.not_joined", 409, "this member has not joined its team yet", "Call a2a:join with this member first, or a2a:leave to decline.", json!({ "member": me.id }))),
+        _ => Err(error("a2a.left", 409, "this member has left its team", "Ask a member of the team to invite you again under another name.", json!({ "member": me.id }))),
+    }
+}
+
+/// An agent or person account by id or login, read as the carrier. Not the carrier itself.
 fn account(sys: &dyn Host, given: &str) -> Result<(String, Value), String> {
-    let unknown = || error("a2a.unknown_account", 404, "no account with this id or login", "Ask a tenant administrator for the account of the agent or person.", json!({ "account": given }));
-    if rules::looks_like_uuid(given) {
-        if let Ok(obj) = sys.get(given) {
-            if is_account(&obj) {
-                return Ok((given.to_string(), obj));
+    let unknown = || error("a2a.unknown_account", 404, "no agent or person account with this id or login", "Ask a tenant administrator for the account of the agent or person.", json!({ "account": given }));
+    let found = if rules::looks_like_uuid(given) {
+        sys.get(given).ok().filter(is_account).map(|o| (given.to_string(), o))
+    } else if given.contains(['\'', '\\']) {
+        None
+    } else {
+        // `login` belongs to the supertype `base:Account`: an expression sees the parts of
+        // supertypes, `equals` only the type's own attributes
+        let mut hit = None;
+        for t in ["base:AgentAccount", "base:PersonAccount"] {
+            let page = sys.query(t, &json!({ "where": format!("login = '{given}'"), "limit": 1 }))?;
+            if let Some(item) = page.get("items").and_then(Value::as_array).and_then(|a| a.first()).cloned() {
+                if let Some(id) = item.get("id").and_then(Value::as_str) {
+                    hit = Some((id.to_string(), item));
+                    break;
+                }
             }
         }
+        hit
+    };
+    match found {
+        Some((id, _)) if id == sys.me() => Err(unknown()),
+        Some(f) => Ok(f),
+        None => Err(unknown()),
     }
-    if given.contains(['\'', '\\']) {
-        return Err(unknown());
-    }
-    // `login` belongs to the supertype `base:Account`: compare it with an expression, which sees
-    // the parts of supertypes, rather than with `equals`, which sees the type's own attributes
-    for t in ["base:AgentAccount", "base:PersonAccount"] {
-        let found = sys.query(t, &json!({ "where": format!("login = '{given}'"), "limit": 1 }))?;
-        let first = found.get("items").and_then(Value::as_array).and_then(|a| a.first());
-        if let Some(id) = first.and_then(|o| o.get("id")).and_then(Value::as_str) {
-            let obj = sys.get(id)?;
-            return Ok((id.to_string(), obj));
-        }
-    }
-    Err(unknown())
 }
 
 fn is_account(obj: &Value) -> bool {
-    ["base:AgentAccount", "base:PersonAccount", "base:DroneAccount"].iter().any(|t| has_type(obj, t))
+    ["base:AgentAccount", "base:PersonAccount"].iter().any(|t| has_type(obj, t))
 }
 
-/// An agent (or drone) account is member of one team at most; a person may be in several.
-fn check_one_member(sys: &dyn Host, account_id: &str, account_obj: &Value) -> Result<(), String> {
-    if has_type(account_obj, "base:PersonAccount") {
-        return Ok(());
-    }
-    let members = all_ends(sys, account_id, "a2aMembers")?;
-    if let Some(existing) = members.first() {
-        return Err(error("a2a.agent_already_member", 409, "this agent account is already member of a team", "Give the agent an account of its own for each team it joins.", json!({ "account": account_id, "member": existing })));
-    }
-    Ok(())
+fn is_agent(obj: &Value) -> bool {
+    !has_type(obj, "base:PersonAccount")
 }
 
-fn member_key_taken(sys: &dyn Host, key: &str) -> Result<bool, String> {
-    let found = sys.query("a2a:Member", &json!({ "equals": { "key": key } }))?;
-    Ok(found.as_array().is_some_and(|a| !a.is_empty()))
+/// The members of an account with their state and team, read as the carrier.
+fn members_of(sys: &dyn Host, account_id: &str) -> Result<Vec<(String, String, String)>, String> {
+    let mut out = Vec::new();
+    for id in all_ends(sys, account_id, "a2aMembers")? {
+        let m = sys.get(&id)?;
+        out.push((id, attr_str(&m, "a2a:Member", "state"), first_ref(&m, "team").unwrap_or_default()));
+    }
+    Ok(out)
+}
+
+/// The value of `slot`, unique in the tenant: an active member of an agent account holds the
+/// account's slot, so the kernel refuses a second one even when two calls race.
+fn slot(state: &str, agent: bool, account_id: &str, member_key: &str, member_id: &str) -> String {
+    match state {
+        "active" if agent => format!("agent:{account_id}"),
+        "left" => format!("left:{member_id}"),
+        _ => format!("member:{member_key}"),
+    }
+}
+
+fn agent_already_member() -> String {
+    error("a2a.agent_already_member", 409, "this agent account is already an active member of a team", "Give the agent an account of its own for each team, or let it leave its team first.", json!({}))
 }
 
 // ---------------------------------------------------------------------------------------------
 // Operations that write (as the carrier)
 
-/// Creates a team with its first member. A caller creates one for its own account; for another
-/// account it must be able to write that account (a tenant administrator).
+/// Creates a team with its first member, active at once. A caller creates one for its own
+/// account; for another account it must be able to write that account (a tenant administrator).
 pub fn create_team(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Value, String> {
     let name = rules::name(required(p, "name")?, "name")?;
     let member_name = rules::name(required(p, "memberName")?, "memberName")?;
-    let mission = rules::mission(param_str(p, "mission").unwrap_or(""))?;
+    let mission = rules::mission(param_str(p, "mission").unwrap_or(""), "mission")?;
     let me = caller.me();
-    let (account_id, account_obj) = account(sys, param_str(p, "account").unwrap_or(&me))?;
-    if account_id != me && !caller.may(&account_id, "write")? {
-        return Err(error("a2a.not_allowed", 404, "you may create a team only for your own account", "Leave out `account`, or ask a tenant administrator.", json!({ "account": account_id })));
+    let (account_id, account_obj) = match param_str(p, "account").filter(|a| *a != me) {
+        None => (me.clone(), caller.get(&me)?),
+        Some(given) => {
+            // one answer for "no such account" and "not yours", so that the call reveals nothing
+            let not_allowed = || error("a2a.not_allowed", 404, "you may create a team only for your own account or one you administer", "Leave out `account`, or ask a tenant administrator.", json!({ "account": given }));
+            let (id, obj) = account(sys, given).map_err(|_| not_allowed())?;
+            if !caller.may(&id, "write")? {
+                return Err(not_allowed());
+            }
+            (id, obj)
+        }
+    };
+    if !is_account(&account_obj) {
+        return Err(error("a2a.unknown_account", 404, "teams are for agent and person accounts", "Call it with the token of an agent or a person.", json!({})));
     }
-    check_one_member(sys, &account_id, &account_obj)?;
+    let agent = is_agent(&account_obj);
+    let held = members_of(sys, &account_id)?;
+    if agent && held.iter().any(|(_, s, _)| s == "active") {
+        return Err(agent_already_member());
+    }
+    if held.len() >= MEMBERS_PER_ACCOUNT {
+        return Err(error("a2a.too_many_members", 409, "this account holds as many members as allowed", "Leave a team you no longer need; names stay taken.", json!({ "max": MEMBERS_PER_ACCOUNT })));
+    }
     let team_key = rules::key(&name);
     let found = sys.query("a2a:Team", &json!({ "equals": { "key": team_key } }))?;
     if found.as_array().is_some_and(|a| !a.is_empty()) {
-        return Err(error("a2a.name_taken", 409, "a team with this name exists", "Choose another name.", json!({ "name": name })));
+        return Err(error("a2a.name_taken", 409, "a team with this name exists", "Choose another name; names stay taken for good.", json!({ "name": name })));
     }
     let member_key = format!("{team_key}/{}", rules::key(&member_name));
     let ops = json!([
         { "op": "create", "ref": "team", "room": "a2a", "types": { "a2a:Team": { "name": name, "key": team_key } } },
-        { "op": "create", "ref": "member", "room": "a2a", "types": { "a2a:Member": { "name": member_name, "key": member_key, "mission": mission } } },
+        { "op": "create", "ref": "member", "room": "a2a", "types": { "a2a:Member": { "name": member_name, "key": member_key, "mission": mission, "state": "active", "slot": slot("active", agent, &account_id, &member_key, "") } } },
         { "op": "link", "reference": "a2a:Member.team", "from": "member", "to": "team" },
         { "op": "link", "reference": "a2a:Member.account", "from": "member", "to": account_id },
     ]);
     let done = sys.order(&ops)?;
-    Ok(json!({ "team": done["team"], "member": done["member"], "name": name, "memberName": member_name }))
+    Ok(json!({ "team": done["team"], "member": done["member"], "name": name, "memberName": member_name, "state": "active" }))
 }
 
-/// Adds a member to the inviter's team, bound to an existing account (made by a tenant
-/// administrator, with its token). Everybody in a team may invite.
+/// Invites an existing account (made by a tenant administrator, with its token) into the
+/// inviter's team. The new member is `invited` until the account joins with `join`; it may also
+/// decline with `leave`. Every active member may invite.
 pub fn invite(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Value, String> {
-    let me = own_member(caller, sys, p)?;
+    let me = active_member(caller, sys, p)?;
     let name = rules::name(required(p, "name")?, "name")?;
-    let mission = rules::mission(required(p, "mission")?)?;
-    let (account_id, account_obj) = account(sys, required(p, "account")?)?;
-    check_one_member(sys, &account_id, &account_obj)?;
-    let team = sys.get(&me.team)?;
-    let key = format!("{}/{}", attr_str(&team, "a2a:Team", "key"), rules::key(&name));
-    if member_key_taken(sys, &key)? {
+    let mission = rules::mission(required(p, "mission")?, "mission")?;
+    let (account_id, _) = account(sys, required(p, "account")?)?;
+    let held = members_of(sys, &account_id)?;
+    if held.iter().any(|(_, s, t)| *t == me.team && s != "left") {
+        return Err(error("a2a.already_in_team", 409, "this account is already member of the team or invited to it", "Call a2a:peers for the members of your team.", json!({})));
+    }
+    if held.len() >= MEMBERS_PER_ACCOUNT {
+        return Err(error("a2a.too_many_members", 409, "this account holds as many members as allowed", "Ask the account to leave a team it no longer needs.", json!({ "max": MEMBERS_PER_ACCOUNT })));
+    }
+    let mut in_team = 0;
+    for id in all_ends(sys, &me.team, "members")? {
+        if attr_str(&sys.get(&id)?, "a2a:Member", "state") != "left" {
+            in_team += 1;
+        }
+    }
+    if in_team >= team_limit() {
+        return Err(error("a2a.team_full", 409, "the team has as many members as allowed", "Start another team for further members.", json!({ "max": team_limit() })));
+    }
+    let team_key = me.key.split('/').next().unwrap_or_default().to_string();
+    let key = format!("{team_key}/{}", rules::key(&name));
+    let taken = sys.query("a2a:Member", &json!({ "equals": { "key": key } }))?;
+    if taken.as_array().is_some_and(|a| !a.is_empty()) {
         return Err(error("a2a.name_taken", 409, "this name is taken in the team", "Choose another name; names stay taken for good.", json!({ "name": name })));
     }
     let ops = json!([
-        { "op": "create", "ref": "member", "room": "a2a", "types": { "a2a:Member": { "name": name, "key": key, "mission": mission } } },
+        { "op": "create", "ref": "member", "room": "a2a", "types": { "a2a:Member": { "name": name, "key": key, "mission": mission, "state": "invited", "slot": slot("invited", false, &account_id, &key, "") } } },
         { "op": "link", "reference": "a2a:Member.team", "from": "member", "to": me.team },
         { "op": "link", "reference": "a2a:Member.account", "from": "member", "to": account_id },
     ]);
     let done = sys.order(&ops)?;
-    Ok(json!({ "member": done["member"], "name": name, "team": me.team }))
+    Ok(json!({ "member": done["member"], "name": name, "team": me.team, "state": "invited" }))
 }
 
-/// Sends a message to members of the sender's team. An empty `to` means everybody else in the
-/// team at this moment. Message, body, attachments and one delivery per recipient are written in
+/// Accepts an invitation: the member becomes active and receives messages from then on.
+pub fn join(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Value, String> {
+    let me = own_member(caller, sys, p)?;
+    match me.state.as_str() {
+        "active" => return Ok(json!({ "member": me.id, "state": "active" })),
+        "left" => return Err(error("a2a.left", 409, "this member has left its team", "Ask a member of the team to invite you again under another name.", json!({ "member": me.id }))),
+        _ => {}
+    }
+    let account_id = caller.me();
+    let agent = is_agent(&sys.get(&account_id)?);
+    if agent && members_of(sys, &account_id)?.iter().any(|(id, s, _)| s == "active" && *id != me.id) {
+        return Err(agent_already_member());
+    }
+    let new_slot = slot("active", agent, &account_id, &me.key, &me.id);
+    sys.order(&json!([{ "op": "update", "id": me.id, "types": { "a2a:Member": { "state": "active", "slot": new_slot } } }]))
+        .map_err(|e| if e.contains("not_unique") { agent_already_member() } else { e })?;
+    Ok(json!({ "member": me.id, "state": "active" }))
+}
+
+/// Leaves the team, or declines an invitation. The member keeps its name and its history; it
+/// receives nothing more. Repeating it changes nothing.
+pub fn leave(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Value, String> {
+    let me = own_member(caller, sys, p)?;
+    if me.state != "left" {
+        let s = slot("left", false, "", &me.key, &me.id);
+        sys.order(&json!([{ "op": "update", "id": me.id, "types": { "a2a:Member": { "state": "left", "slot": s } } }]))?;
+    }
+    Ok(json!({ "member": me.id, "state": "left" }))
+}
+
+/// Sends a message to active members of the sender's team. An empty `to` means every other active
+/// member at this moment. Message, body, attachments and one delivery per recipient are written in
 /// one order, so either all of it lies there or nothing.
 pub fn send(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Value, String> {
-    let me = own_member(caller, sys, p)?;
+    let me = active_member(caller, sys, p)?;
     let limits = Limits::default();
     let subject = rules::subject(required(p, "subject")?, &limits)?;
-    let body = param_str(p, "body").unwrap_or("");
+    let body = match p.get("body") {
+        None | Some(Value::Null) => "",
+        Some(Value::String(s)) => s.as_str(),
+        Some(_) => return Err(bad("a2a.bad_body", "the body is a string", "Pass the body as Markdown text.", json!({}))),
+    };
     rules::body(body, &limits)?;
     let to: Vec<String> = match p.get("to") {
         None | Some(Value::Null) => Vec::new(),
         Some(Value::Array(a)) => a.iter().map(|v| v.as_str().map(String::from).ok_or_else(|| bad("a2a.bad_recipient", "recipients are names", "Pass `to` as a list of names.", json!({})))).collect::<Result<_, _>>()?,
         Some(_) => return Err(bad("a2a.bad_recipient", "recipients are a list of names", "Pass `to` as a list; an empty list means everybody else in the team.", json!({}))),
     };
+    if to.len() > limits.recipients {
+        return Err(bad("a2a.too_many_recipients", "too many recipients for one message", "Send to fewer at a time, or to everybody with an empty list.", json!({ "max": limits.recipients, "given": to.len() })));
+    }
     let attachments = rules::attachments(p.get("attachments"), &limits)?;
 
-    // the team's members, read as the carrier
+    // the team's active members, read as the carrier (a team holds at most `team_limit()`
+    // members that have not left)
     let mut members = Vec::new();
     for id in all_ends(sys, &me.team, "members")? {
         let m = sys.get(&id)?;
-        members.push(rules::Peer { id: id.clone(), name: attr_str(&m, "a2a:Member", "name"), account: first_ref(&m, "account").unwrap_or_default() });
+        if attr_str(&m, "a2a:Member", "state") == "active" {
+            members.push(rules::Peer { id: id.clone(), name: attr_str(&m, "a2a:Member", "name"), account: first_ref(&m, "account").unwrap_or_default() });
+        }
     }
     let resolved = rules::resolve(&to, &me.id, &members)?;
-    if resolved.len() > limits.recipients {
-        return Err(bad("a2a.too_many_recipients", "too many recipients for one message", "Send to fewer at a time.", json!({ "max": limits.recipients, "given": resolved.len() })));
-    }
     let mut warnings = Vec::new();
-    if resolved.is_empty() {
-        warnings.push(json!({ "warning_id": "a2a.nobody_else", "description": "you are alone in your team: the message reached nobody", "hint": "Invite somebody first, then send." }));
+    if resolved.is_empty() && to.is_empty() {
+        warnings.push(json!({ "warning_id": "a2a.nobody_else", "description": "nobody else in your team is active: the message reached nobody", "hint": "Invite somebody first, then send." }));
+    } else if resolved.is_empty() {
+        warnings.push(json!({ "warning_id": "a2a.only_yourself", "description": "you named only yourself: the message reached nobody", "hint": "Name the recipients, or pass an empty list for everybody else." }));
     }
 
-    // what the caller refers to must be readable by the caller
+    // what the caller refers to must be a message of the same team the caller may read
     let reply_to = param_str(p, "inReplyTo").filter(|s| !s.is_empty());
     if let Some(r) = reply_to {
-        readable_message(caller, r)?;
+        team_message(caller, r, &me.team)?;
     }
+    let mut ref_sizes = Vec::new();
     for a in &attachments {
         if let Attach::Message { id, .. } = a {
-            readable_message(caller, id)?;
+            let m = team_message(caller, id, &me.team)?;
+            ref_sizes.push(attr(&m, "a2a:Message", "totalSize").and_then(Value::as_i64).unwrap_or(0));
         }
     }
 
-    let sent_at = rules::timestamp(caller.now_ms());
+    let sent_at = now(caller)?;
     let body_size = body.len() as i64;
     let names: Vec<&str> = resolved.iter().map(|m| m.name.as_str()).collect();
     let mut ops = vec![
@@ -259,13 +403,19 @@ pub fn send(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Value, Strin
         ops.push(json!({ "op": "link", "reference": "a2a:Delivery.account", "from": d, "to": r.account }));
     }
     let mut files = Vec::new();
+    let mut sizes = ref_sizes.into_iter();
     for (i, a) in attachments.iter().enumerate() {
         let r = format!("a{i}");
-        ops.push(json!({ "op": "create", "ref": r, "room": "a2a", "types": { "a2a:Attachment": { "name": a.name(), "position": i } } }));
-        ops.push(json!({ "op": "link", "reference": "a2a:Attachment.message", "from": r, "to": "m" }));
         match a {
-            Attach::Message { id, .. } => ops.push(json!({ "op": "link", "reference": "a2a:Attachment.ref", "from": r, "to": id })),
+            Attach::Message { id, .. } => {
+                let size = sizes.next().unwrap_or(0);
+                ops.push(json!({ "op": "create", "ref": r, "room": "a2a", "types": { "a2a:Attachment": { "name": a.name(), "position": i, "size": size } } }));
+                ops.push(json!({ "op": "link", "reference": "a2a:Attachment.message", "from": r, "to": "m" }));
+                ops.push(json!({ "op": "link", "reference": "a2a:Attachment.ref", "from": r, "to": id }));
+            }
             Attach::File { name, upload, media_type } => {
+                ops.push(json!({ "op": "create", "ref": r, "room": "a2a", "types": { "a2a:Attachment": { "name": a.name(), "position": i } } }));
+                ops.push(json!({ "op": "link", "reference": "a2a:Attachment.message", "from": r, "to": "m" }));
                 ops.push(json!({ "op": "content", "id": r, "mediaType": media_type, "filename": name, "upload": upload }));
                 files.push(r);
             }
@@ -274,59 +424,85 @@ pub fn send(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Value, Strin
     let done = sys.order(&Value::Array(ops))?;
     let message = done["m"].as_str().unwrap_or_default().to_string();
     if !files.is_empty() {
+        // the size of a file is known once its upload is assigned: a second step of the same
+        // order records it in the attachment and the message's total
         let mut total = body_size;
+        let mut updates = Vec::new();
         for r in &files {
-            if let Some(id) = done[r].as_str() {
-                total += sys.get(id)?.get("content").and_then(|c| c.get("size")).and_then(Value::as_i64).unwrap_or(0);
-            }
+            let id = done[r].as_str().ok_or_else(|| format!("the order did not create {r}"))?;
+            let size = sys.get(id)?.get("content").and_then(|c| c.get("size")).and_then(Value::as_i64).ok_or_else(|| format!("no content size for {id}"))?;
+            total += size;
+            updates.push(json!({ "op": "update", "id": id, "types": { "a2a:Attachment": { "size": size } } }));
         }
-        sys.order(&json!([{ "op": "update", "id": message, "types": { "a2a:Message": { "totalSize": total } } }]))?;
+        updates.push(json!({ "op": "update", "id": message, "types": { "a2a:Message": { "totalSize": total } } }));
+        sys.order(&Value::Array(updates))?;
     }
     let recipients: Vec<Value> = resolved.iter().map(|m| json!({ "kind": "peer", "name": m.name })).collect();
-    Ok(json!({ "message_id": message, "sent_at": sent_at, "recipients": recipients, "warnings": warnings }))
+    Ok(json!({ "message_id": message, "sent_at": rules::utc_z(&sent_at), "recipients": recipients, "warnings": warnings }))
 }
 
-fn readable_message(caller: &dyn Host, id: &str) -> Result<(), String> {
-    let ok = caller.get(id).ok().is_some_and(|o| has_type(&o, "a2a:Message"));
-    if ok { Ok(()) } else { Err(error("a2a.unknown_message", 404, "no message with this id that you may read", "Refer only to messages you sent or received.", json!({ "message": id }))) }
+/// A message the caller may read, of the given team.
+fn team_message(caller: &dyn Host, id: &str, team: &str) -> Result<Value, String> {
+    let m = caller.get(id).ok().filter(|o| has_type(o, "a2a:Message") && first_ref(o, "team").as_deref() == Some(team));
+    m.ok_or_else(|| error("a2a.unknown_message", 404, "no message of your team with this id that you may read", "Refer only to messages of your team you sent or received.", json!({ "message": id })))
+}
+
+fn readable_message(caller: &dyn Host, id: &str) -> Result<Value, String> {
+    caller.get(id).ok().filter(|o| has_type(o, "a2a:Message")).ok_or_else(|| error("a2a.unknown_message", 404, "no message with this id that you may read", "Refer only to messages you sent or received.", json!({ "message": id })))
 }
 
 /// Sets what the member says it does.
 pub fn set_self_image(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Value, String> {
-    let me = own_member(caller, sys, p)?;
-    let text = rules::mission(param_str(p, "selfImage").unwrap_or(""))?;
+    let me = active_member(caller, sys, p)?;
+    let text = rules::mission(param_str(p, "selfImage").unwrap_or(""), "selfImage")?;
     sys.order(&json!([{ "op": "update", "id": me.id, "types": { "a2a:Member": { "selfImage": text } } }]))?;
     Ok(json!({ "member": me.id, "selfImage": text }))
 }
 
-/// Marks a delivery of the member as handled (by delivery id, or by the id of the message).
-/// Handled deliveries leave the filter `a2a:inbox`. Repeating it changes nothing.
+/// Marks deliveries of the member as handled (by delivery id, or by the id of the message).
+/// Handled deliveries leave the filter `a2a:inbox`. Repeating it changes nothing. Also allowed
+/// after leaving, to tidy up.
 pub fn mark_handled(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Value, String> {
     let me = own_member(caller, sys, p)?;
-    let mut handled = Vec::new();
     let ids: Vec<String> = match p.get("ids") {
-        Some(Value::Array(a)) => a.iter().filter_map(|v| v.as_str().map(String::from)).collect(),
-        _ => vec![required(p, "id")?.to_string()],
+        Some(Value::Array(a)) => {
+            if a.is_empty() || a.len() > HANDLED_PER_CALL {
+                return Err(bad("a2a.bad_ids", "ids holds 1 to 100 ids", "Pass fewer ids at a time.", json!({ "max": HANDLED_PER_CALL })));
+            }
+            a.iter().map(|v| v.as_str().map(String::from).ok_or_else(|| bad("a2a.bad_ids", "ids are strings", "Pass delivery or message ids.", json!({})))).collect::<Result<_, _>>()?
+        }
+        Some(_) => return Err(bad("a2a.bad_ids", "ids is a list", "Pass a list of delivery or message ids, or `id`.", json!({}))),
+        None => vec![required(p, "id")?.to_string()],
     };
-    let mine = all_ends(sys, &me.id, "deliveries")?;
+    let unknown = |id: &str| error("a2a.unknown_delivery", 404, "no delivery of yours with this id", "Pass the id of a delivery or of a message from your inbox.", json!({ "id": id }));
+    let now = now(caller)?;
+    let mut handled = Vec::new();
     let mut ops = Vec::new();
-    let now = rules::timestamp(caller.now_ms());
     for id in &ids {
-        let delivery = if mine.contains(id) {
-            Some(id.clone())
+        let obj = sys.get(id).map_err(|_| unknown(id))?;
+        let delivery = if has_type(&obj, "a2a:Delivery") {
+            (first_ref(&obj, "recipient").as_deref() == Some(me.id.as_str())).then(|| (id.clone(), obj))
+        } else if has_type(&obj, "a2a:Message") {
+            // a message has at most as many deliveries as a message has recipients
+            let mut found = None;
+            for d in all_ends(sys, id, "deliveries")? {
+                let o = sys.get(&d)?;
+                if first_ref(&o, "recipient").as_deref() == Some(me.id.as_str()) {
+                    found = Some((d, o));
+                    break;
+                }
+            }
+            found
         } else {
-            // a message id: find its delivery to this member
-            let of_message = sys.ends(id, "deliveries", 0, 500).unwrap_or_default();
-            of_message.into_iter().find(|d| mine.contains(d))
+            None
         };
-        let Some(d) = delivery else {
-            return Err(error("a2a.unknown_delivery", 404, "no delivery of yours with this id", "Pass the id of a delivery or of a message from your inbox.", json!({ "id": id })));
-        };
-        let obj = sys.get(&d)?;
-        if attr_str(&obj, "a2a:Delivery", "state") != "handled" {
+        let (d, o) = delivery.ok_or_else(|| unknown(id))?;
+        if attr_str(&o, "a2a:Delivery", "state") != "handled" && !handled.contains(&d) {
             ops.push(json!({ "op": "update", "id": d, "types": { "a2a:Delivery": { "state": "handled", "handledAt": now } } }));
         }
-        handled.push(d);
+        if !handled.contains(&d) {
+            handled.push(d);
+        }
     }
     if !ops.is_empty() {
         sys.order(&Value::Array(ops))?;
@@ -339,38 +515,38 @@ pub fn guard(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Value, Stri
     if caller.me() == sys.me() {
         return Ok(json!({}));
     }
-    Err(error("a2a.read_only", 422, "objects of the a2a module are written only by its operations", "Use a2a:send, a2a:invite, a2a:createTeam, a2a:setSelfImage or a2a:markHandled.", json!({ "on": p.get("on"), "type": p.get("type"), "id": p.get("id") })))
+    Err(error("a2a.read_only", 422, "objects of the a2a module are written only by its operations", "Use the module's operations (send, invite, join, leave, createTeam, setSelfImage, markHandled).", json!({ "on": p.get("on"), "type": p.get("type"), "id": p.get("id") })))
 }
 
 // ---------------------------------------------------------------------------------------------
 // Data sources (as the caller, read only)
 
-/// The members of the caller's account, with their teams.
+/// The members of the caller's account, with their teams and states.
 pub fn me(caller: &dyn Host, _p: &Value) -> Result<Value, String> {
-    let found = caller.query("a2a:Member", &json!({ "where": "account = %me", "limit": 500 }))?;
+    let items = query_all(caller, "a2a:Member", json!({ "where": "account = %me", "references": true, "limit": 100 }))?;
     let mut out = Vec::new();
-    for item in found.get("items").and_then(Value::as_array).cloned().unwrap_or_default() {
-        let Some(id) = item.get("id").and_then(Value::as_str) else { continue };
-        let m = caller.get(id)?;
-        out.push(member_entry(caller, id, &m)?);
+    for m in &items {
+        let Some(id) = m.get("id").and_then(Value::as_str) else { continue };
+        let team_id = first_ref(m, "team");
+        let team_name = match &team_id {
+            Some(t) => attr_str(&caller.get(t)?, "a2a:Team", "name"),
+            None => String::new(),
+        };
+        let mut e = member_entry(id, m);
+        e["team"] = json!(team_id);
+        e["team_name"] = json!(team_name);
+        out.push(e);
     }
     Ok(json!({ "account": caller.me(), "members": out }))
 }
 
-fn member_entry(h: &dyn Host, id: &str, m: &Value) -> Result<Value, String> {
-    let team_id = first_ref(m, "team");
-    let team_name = match &team_id {
-        Some(t) => h.get(t).map(|t| attr_str(&t, "a2a:Team", "name")).unwrap_or_default(),
-        None => String::new(),
-    };
-    Ok(json!({
-        "member": id, "kind": "peer", "name": attr_str(m, "a2a:Member", "name"),
-        "team": team_id, "team_name": team_name,
-        "mission": attr(m, "a2a:Member", "mission"), "self_image": attr(m, "a2a:Member", "selfImage"),
-    }))
+fn member_entry(id: &str, m: &Value) -> Value {
+    let t = "a2a:Member";
+    json!({ "member": id, "kind": "peer", "name": attr_str(m, t, "name"), "state": attr_str(m, t, "state"),
+        "mission": attr(m, t, "mission"), "self_image": attr(m, t, "selfImage") })
 }
 
-/// The others in the member's team.
+/// The others in the member's team that have not left, with their state.
 pub fn peers(caller: &dyn Host, p: &Value) -> Result<Value, String> {
     let (id, m) = readable_own_member(caller, p)?;
     let team = first_ref(&m, "team").unwrap_or_default();
@@ -380,8 +556,9 @@ pub fn peers(caller: &dyn Host, p: &Value) -> Result<Value, String> {
             continue;
         }
         let o = caller.get(&other)?;
-        out.push(json!({ "member": other, "kind": "peer", "name": attr_str(&o, "a2a:Member", "name"),
-            "mission": attr(&o, "a2a:Member", "mission"), "self_image": attr(&o, "a2a:Member", "selfImage") }));
+        if attr_str(&o, "a2a:Member", "state") != "left" {
+            out.push(member_entry(&other, &o));
+        }
     }
     Ok(json!({ "entries": out }))
 }
@@ -397,31 +574,46 @@ fn readable_own_member(caller: &dyn Host, p: &Value) -> Result<(String, Value), 
 pub fn inbox(caller: &dyn Host, p: &Value) -> Result<Value, String> {
     let (id, _) = readable_own_member(caller, p)?;
     let (offset, limit) = rules::window(p)?;
-    let only_open = param_str(p, "state") == Some("open");
-    let mut ids = all_ends(caller, &id, "deliveries")?;
-    ids.reverse();
+    let state = match p.get("state") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(s)) if s == "open" => Some("open"),
+        Some(_) => return Err(bad("a2a.bad_state", "state is \"open\" or absent", "Leave it out to list every delivery.", json!({}))),
+    };
     let mut out = Vec::new();
-    let mut skipped = 0usize;
-    for d in ids {
-        let delivery = caller.get(&d)?;
-        let state = attr_str(&delivery, "a2a:Delivery", "state");
-        if only_open && state != "open" {
-            continue;
+    if state.is_some() {
+        // open deliveries through a query (indexed state, one step to %me), so the cost follows
+        // what is open, not what was ever received; ordered by creation, newest first
+        let mut open: Vec<Value> = query_all(caller, "a2a:Delivery", json!({ "where": "account = %me and state = 'open'", "references": true, "limit": 100 }))?
+            .into_iter()
+            .filter(|d| first_ref(d, "recipient").as_deref() == Some(id.as_str()))
+            .collect();
+        open.sort_by(|a, b| created(b).cmp(created(a)).then_with(|| b["id"].as_str().cmp(&a["id"].as_str())));
+        for d in open.iter().skip(offset).take(limit) {
+            out.push(inbox_entry(caller, d)?);
         }
-        if skipped < offset {
-            skipped += 1;
-            continue;
+    } else {
+        // the end lists deliveries in the order they were linked, that is oldest first
+        let mut ids = all_ends(caller, &id, "deliveries")?;
+        ids.reverse();
+        for d in ids.iter().skip(offset).take(limit) {
+            let mut o = caller.get(d)?;
+            o["id"] = json!(d);
+            out.push(inbox_entry(caller, &o)?);
         }
-        if out.len() >= limit {
-            break;
-        }
-        let Some(message) = first_ref(&delivery, "message") else { continue };
-        let mut e = envelope(caller, &message)?;
-        e["delivery"] = json!(d);
-        e["state"] = json!(state);
-        out.push(e);
     }
     Ok(json!({ "entries": out }))
+}
+
+fn created(o: &Value) -> &str {
+    o.get("created_at").and_then(Value::as_str).unwrap_or_default()
+}
+
+fn inbox_entry(caller: &dyn Host, d: &Value) -> Result<Value, String> {
+    let message = first_ref(d, "message").ok_or_else(|| format!("delivery {} without message", d["id"]))?;
+    let mut e = envelope(caller, &message)?;
+    e["delivery"] = d["id"].clone();
+    e["state"] = json!(attr_str(d, "a2a:Delivery", "state"));
+    Ok(e)
 }
 
 /// A window over what the member sent, newest first.
@@ -440,7 +632,7 @@ pub fn message(caller: &dyn Host, p: &Value) -> Result<Value, String> {
     readable_message(caller, id)?;
     let mut e = envelope(caller, id)?;
     if p.get("body").and_then(Value::as_bool) == Some(true) {
-        e["body"] = json!(caller.text(id, "a2a:body").unwrap_or_default());
+        e["body"] = json!(caller.text(id, "a2a:body")?);
     }
     Ok(e)
 }
@@ -450,19 +642,20 @@ pub fn envelope(h: &dyn Host, id: &str) -> Result<Value, String> {
     let m = h.get(id)?;
     let t = "a2a:Message";
     let recipients: Vec<Value> = attr(&m, t, "recipientNames").and_then(Value::as_array).cloned().unwrap_or_default().into_iter().map(|n| json!({ "kind": "peer", "name": n })).collect();
+    // at most 64 attachments: all of them are in the object's references
     let mut attachments = Vec::new();
-    for a in all_ends(h, id, "attachments")? {
+    for a in refs(&m, "attachments") {
         let obj = h.get(&a)?;
-        let name = attr_str(&obj, "a2a:Attachment", "name");
-        let position = attr(&obj, "a2a:Attachment", "position").and_then(Value::as_i64).unwrap_or(0);
+        let ta = "a2a:Attachment";
+        let name = attr_str(&obj, ta, "name");
+        let position = attr(&obj, ta, "position").and_then(Value::as_i64).unwrap_or(0);
+        let size = attr(&obj, ta, "size").cloned().unwrap_or(Value::Null);
         let entry = match first_ref(&obj, "ref") {
-            Some(r) => {
-                let size = h.get(&r).ok().and_then(|o| attr(&o, t, "totalSize").and_then(Value::as_i64));
-                json!({ "name": name, "message_id": r, "size": size, "position": position })
-            }
+            Some(r) => json!({ "name": name, "message_id": r, "size": size, "position": position }),
             None => {
                 let c = obj.get("content");
-                json!({ "name": name, "file_id": a, "size": c.and_then(|c| c.get("size")), "media_type": c.and_then(|c| c.get("mediaType")), "position": position })
+                let size = c.and_then(|c| c.get("size")).cloned().unwrap_or(size);
+                json!({ "name": name, "file_id": a, "size": size, "media_type": c.and_then(|c| c.get("mediaType")), "position": position })
             }
         };
         attachments.push(entry);

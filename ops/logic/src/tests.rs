@@ -44,6 +44,10 @@ fn subject_and_body_limits() {
     assert!(subject(&"s".repeat(256), &l).is_ok());
     assert!(subject(&"s".repeat(257), &l).is_err());
     assert!(subject("two\nlines", &l).is_err());
+    assert!(subject("invoice \u{202E}fdp.exe", &l).is_err());
+    assert!(subject("zero\u{200B}width", &l).is_err());
+    assert!(body("nul\0", &l).is_err());
+    assert!(mission("nul\0", "mission").is_err());
     assert!(body(&"b".repeat(1024 * 1024), &l).is_ok());
     assert!(body(&"b".repeat(1024 * 1024 + 1), &l).is_err());
 }
@@ -80,6 +84,9 @@ fn windows() {
     assert_eq!(window(&json!({ "offset": 5, "limit": 100 })).unwrap(), (5, 100));
     assert!(window(&json!({ "limit": 0 })).is_err());
     assert!(window(&json!({ "limit": 101 })).is_err());
+    for wrong in [json!({ "limit": "5" }), json!({ "limit": 5.5 }), json!({ "offset": -1 })] {
+        assert!(window(&wrong).is_err(), "{wrong}");
+    }
 }
 
 #[test]
@@ -106,7 +113,7 @@ impl Host for Only {
     fn order(&self, _: &Value) -> Result<Value, String> { Err("no".into()) }
     fn text(&self, _: &str, _: &str) -> Result<String, String> { Err("no".into()) }
     fn may(&self, _: &str, _: &str) -> Result<bool, String> { Ok(false) }
-    fn now_ms(&self) -> i64 { 0 }
+    fn now_ms(&self) -> Result<i64, String> { Ok(0) }
 }
 
 #[test]
@@ -120,4 +127,92 @@ fn the_guard_lets_only_the_carrier_write() {
 fn a_member_of_somebody_else_is_refused() {
     let e = send(&Only("me"), &Only("carrier"), &json!({ "member": "m1", "subject": "s" })).unwrap_err();
     assert!(e.contains("a2a.not_your_member"), "{e}");
+}
+
+/// A host over fixed objects and reference ends; `ends` leaves out ids in `hidden` after paging,
+/// as the kernel does with what the handle cannot read.
+struct Store {
+    me: String,
+    objects: std::collections::HashMap<String, Value>,
+    ends: std::collections::HashMap<(String, String), Vec<String>>,
+    hidden: Vec<String>,
+    orders: std::cell::RefCell<Vec<Value>>,
+}
+
+impl Store {
+    fn new(me: &str) -> Self {
+        Store { me: me.into(), objects: Default::default(), ends: Default::default(), hidden: Vec::new(), orders: Default::default() }
+    }
+    fn object(&mut self, id: &str, t: &str, attrs: Value, refs: Value) {
+        self.objects.insert(id.into(), json!({ "id": id, "types": [{ "type": t }], "parts": [{ "type": t, "attributes": attrs }], "references": refs }));
+    }
+}
+
+impl Host for Store {
+    fn me(&self) -> String { self.me.clone() }
+    fn get(&self, id: &str) -> Result<Value, String> { self.objects.get(id).cloned().ok_or_else(|| "not found".into()) }
+    fn query(&self, _: &str, _: &Value) -> Result<Value, String> { Ok(json!([])) }
+    fn ends(&self, id: &str, end: &str, offset: u32, limit: u32) -> Result<Vec<String>, String> {
+        let all = self.ends.get(&(id.to_string(), end.to_string())).cloned().unwrap_or_default();
+        Ok(all.into_iter().skip(offset as usize).take(limit as usize).filter(|x| !self.hidden.contains(x)).collect())
+    }
+    fn order(&self, ops: &Value) -> Result<Value, String> { self.orders.borrow_mut().push(ops.clone()); Ok(json!({})) }
+    fn text(&self, _: &str, _: &str) -> Result<String, String> { Ok(String::new()) }
+    fn may(&self, _: &str, _: &str) -> Result<bool, String> { Ok(false) }
+    fn now_ms(&self) -> Result<i64, String> { Ok(1_796_337_162_506) }
+}
+
+#[test]
+fn short_pages_do_not_end_the_listing() {
+    let mut h = Store::new("x");
+    let ids: Vec<String> = (0..1200).map(|i| format!("d{i}")).collect();
+    h.ends.insert(("m".into(), "deliveries".into()), ids.clone());
+    // the first page loses one entry the handle cannot read
+    h.hidden.push("d7".into());
+    let got = all_ends(&h, "m", "deliveries").unwrap();
+    assert_eq!(got.len(), 1199);
+    assert_eq!(got.last().map(String::as_str), Some("d1199"));
+}
+
+fn handled_setup() -> Store {
+    let mut h = Store::new("acc-bob");
+    h.object("bob", "a2a:Member", json!({ "name": "bob", "state": "active", "key": "crew/bob" }), json!({ "account": ["acc-bob"], "team": ["t"] }));
+    h.object("msg", "a2a:Message", json!({}), json!({}));
+    h.object("d-carol", "a2a:Delivery", json!({ "state": "open" }), json!({ "recipient": ["carol"], "message": ["msg"] }));
+    h.object("d-bob", "a2a:Delivery", json!({ "state": "open" }), json!({ "recipient": ["bob"], "message": ["msg"] }));
+    h.ends.insert(("msg".into(), "deliveries".into()), vec!["d-carol".into(), "d-bob".into()]);
+    h
+}
+
+#[test]
+fn mark_handled_finds_the_own_delivery_of_a_message() {
+    let h = handled_setup();
+    let r = mark_handled(&h, &h, &json!({ "member": "bob", "id": "msg" })).unwrap();
+    assert_eq!(r["handled"], json!(["d-bob"]));
+    let orders = h.orders.borrow();
+    assert_eq!(orders[0][0]["id"], "d-bob");
+}
+
+#[test]
+fn mark_handled_refuses_foreign_deliveries_and_other_objects() {
+    let h = handled_setup();
+    let e = mark_handled(&h, &h, &json!({ "member": "bob", "id": "d-carol" })).unwrap_err();
+    assert!(e.contains("a2a.unknown_delivery"), "{e}");
+    // a member id is no message: it must not mark the member's oldest delivery
+    let e = mark_handled(&h, &h, &json!({ "member": "bob", "id": "bob" })).unwrap_err();
+    assert!(e.contains("a2a.unknown_delivery"), "{e}");
+    let e = mark_handled(&h, &h, &json!({ "member": "bob", "ids": ["d-bob", 3] })).unwrap_err();
+    assert!(e.contains("a2a.bad_ids"), "{e}");
+    let many: Vec<Value> = (0..101).map(|i| json!(format!("x{i}"))).collect();
+    let e = mark_handled(&h, &h, &json!({ "member": "bob", "ids": many })).unwrap_err();
+    assert!(e.contains("a2a.bad_ids"), "{e}");
+    assert!(h.orders.borrow().is_empty());
+}
+
+#[test]
+fn only_active_members_send() {
+    let mut h = Store::new("acc-dan");
+    h.object("dan", "a2a:Member", json!({ "name": "dan", "state": "invited", "key": "crew/dan" }), json!({ "account": ["acc-dan"], "team": ["t"] }));
+    let e = send(&h, &h, &json!({ "member": "dan", "subject": "s" })).unwrap_err();
+    assert!(e.contains("a2a.not_joined"), "{e}");
 }

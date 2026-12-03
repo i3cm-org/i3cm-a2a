@@ -44,12 +44,21 @@ pub fn key(name: &str) -> String {
     name.to_lowercase()
 }
 
-/// Mission and self-image: free text, at most 16 KiB.
-pub fn mission(text: &str) -> Result<String, String> {
+/// Mission and self-image: free text, at most 16 KiB, without NUL.
+pub fn mission(text: &str, field: &str) -> Result<String, String> {
     if text.len() > 16 * 1024 {
-        return Err(bad("a2a.too_long", "the text is longer than 16 KiB", "Shorten it.", json!({ "bytes": text.len() })));
+        return Err(bad("a2a.too_long", "the text is longer than 16 KiB", "Shorten it.", json!({ "field": field, "bytes": text.len() })));
+    }
+    if text.contains('\0') {
+        return Err(bad("a2a.bad_text", "the text holds a NUL character", "Remove it.", json!({ "field": field })));
     }
     Ok(text.to_string())
+}
+
+/// Characters that change how text is shown without being visible: bidirectional controls,
+/// zero-width characters, the byte order mark.
+fn invisible(c: char) -> bool {
+    matches!(c, '\u{00AD}' | '\u{061C}' | '\u{180E}' | '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2060}'..='\u{2064}' | '\u{2066}'..='\u{206F}' | '\u{FEFF}')
 }
 
 /// A subject: one line of plain text, at most 256 characters.
@@ -57,8 +66,8 @@ pub fn subject(given: &str, l: &Limits) -> Result<String, String> {
     if given.chars().count() > l.subject_chars {
         return Err(bad("a2a.subject_too_long", "the subject is longer than 256 characters", "Put the details into the body.", json!({ "max": l.subject_chars })));
     }
-    if given.chars().any(char::is_control) {
-        return Err(bad("a2a.bad_subject", "the subject is one line without control characters", "Put line breaks into the body.", json!({})));
+    if given.chars().any(|c| c.is_control() || invisible(c)) {
+        return Err(bad("a2a.bad_subject", "the subject is one line without control or invisible formatting characters", "Put line breaks into the body.", json!({})));
     }
     Ok(given.to_string())
 }
@@ -66,6 +75,9 @@ pub fn subject(given: &str, l: &Limits) -> Result<String, String> {
 pub fn body(given: &str, l: &Limits) -> Result<(), String> {
     if given.len() > l.body_bytes {
         return Err(bad("a2a.body_too_large", "the body is larger than 1 MiB", "Send the rest as a file attachment.", json!({ "max": l.body_bytes, "bytes": given.len() })));
+    }
+    if given.contains('\0') {
+        return Err(bad("a2a.bad_text", "the body holds a NUL character", "Remove it.", json!({ "field": "body" })));
     }
     Ok(())
 }
@@ -109,7 +121,7 @@ pub fn attachments(given: Option<&Value>, l: &Limits) -> Result<Vec<Attach>, Str
         }
         let raw = o.get("name").and_then(Value::as_str).ok_or_else(|| wrong("an attachment needs a name"))?;
         let name = raw.rsplit(['/', '\\']).next().unwrap_or("").to_string();
-        if name.is_empty() || name.chars().count() > l.attachment_name_chars || name.chars().any(char::is_control) {
+        if name.is_empty() || name.chars().count() > l.attachment_name_chars || name.chars().any(|c| c.is_control() || invisible(c)) {
             return Err(wrong("a name has 1 to 256 characters, no control characters and no line breaks"));
         }
         let k = name.to_lowercase();
@@ -195,12 +207,17 @@ fn civil(days: i64) -> (i64, u32, u32) {
 
 /// `offset` and `limit` of a listing window: limit 1 to 100, 20 by default.
 pub fn window(p: &Value) -> Result<(usize, usize), String> {
-    let offset = p.get("offset").and_then(Value::as_u64).unwrap_or(0) as usize;
-    let limit = p.get("limit").and_then(Value::as_u64).unwrap_or(20);
+    let wrong = || bad("a2a.bad_window", "offset is a whole number from 0, limit one from 1 to 100", "Page with offset and limit.", json!({ "offset": p.get("offset"), "limit": p.get("limit") }));
+    let number = |name: &str, default: u64| match p.get(name) {
+        None | Some(Value::Null) => Some(default),
+        Some(v) => v.as_u64(),
+    };
+    let offset = number("offset", 0).ok_or_else(wrong)?;
+    let limit = number("limit", 20).ok_or_else(wrong)?;
     if !(1..=100).contains(&limit) {
-        return Err(bad("a2a.bad_window", "limit is 1 to 100", "Page with offset and limit.", json!({ "limit": limit })));
+        return Err(wrong());
     }
-    Ok((offset, limit as usize))
+    Ok((offset as usize, limit as usize))
 }
 
 pub fn looks_like_uuid(s: &str) -> bool {

@@ -28,6 +28,8 @@ export const carriers: CarrierDef[] = [ { name: "system", profiles: ["system"] }
 export const operations: OperationDef[] = [
   { name: "createTeam", impersonates: ["system"] },
   { name: "invite", impersonates: ["system"] },
+  { name: "join", impersonates: ["system"] },
+  { name: "leave", impersonates: ["system"] },
   { name: "send", impersonates: ["system"] },
   { name: "setSelfImage", impersonates: ["system"] },
   { name: "markHandled", impersonates: ["system"] },
@@ -47,7 +49,7 @@ export const filters: Record<string, FilterDef> = {
 };
 
 /** Every write to the module's objects that its carrier does not make is refused (`guard`), also one
- * by a tenant administrator through the REST API. */
+ * by a tenant administrator through the REST API. Moving an object runs no hook (see README). */
 export const hooks: HookDef[] = [
   { type: "a2a:Team", on: "create", phase: "before", op: "guard" },
   { type: "a2a:Team", on: "update", phase: "before", op: "guard" },

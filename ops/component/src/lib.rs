@@ -38,23 +38,30 @@ impl Host for Kernel<'_> {
     fn may(&self, id: &str, art: &str) -> Result<bool, String> {
         self.0.may(id, art)
     }
-    fn now_ms(&self) -> i64 {
-        let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
-        since.as_millis() as i64
+    fn now_ms(&self) -> Result<i64, String> {
+        let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_err(|e| e.to_string())?;
+        Ok(since.as_millis() as i64)
     }
 }
 
 impl Guest for A2a {
     fn run(conn: &Connection, op: String, params: String) -> Result<String, String> {
-        let p: Value = serde_json::from_str(&params).unwrap_or(Value::Null);
+        let p: Value = match serde_json::from_str(&params) {
+            Ok(v @ Value::Object(_)) => v,
+            Ok(Value::Null) => json!({}),
+            _ => return Err(a2a_logic::error("a2a.bad_parameters", 400, "the parameters are a JSON object", "Send a JSON object as the request body.", json!({}))),
+        };
         let caller = Kernel(conn);
-        let writes = ["createTeam", "invite", "send", "setSelfImage", "markHandled", "guard"];
+        // operations that write act as the module's carrier; the list matches `module.ts`
+        let writes = ["createTeam", "invite", "join", "leave", "send", "setSelfImage", "markHandled", "guard"];
         let out = if writes.contains(&op.as_str()) {
             let carrier = conn.impersonate("system")?;
             let sys = Kernel(&carrier);
             match op.as_str() {
                 "createTeam" => a2a_logic::create_team(&caller, &sys, &p),
                 "invite" => a2a_logic::invite(&caller, &sys, &p),
+                "join" => a2a_logic::join(&caller, &sys, &p),
+                "leave" => a2a_logic::leave(&caller, &sys, &p),
                 "send" => a2a_logic::send(&caller, &sys, &p),
                 "setSelfImage" => a2a_logic::set_self_image(&caller, &sys, &p),
                 "markHandled" => a2a_logic::mark_handled(&caller, &sys, &p),

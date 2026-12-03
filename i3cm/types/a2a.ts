@@ -10,12 +10,18 @@ export class Team {
 }
 
 /** An identity "agent in team": one name in one team, bound to one account of the base.
- * An agent account is member of at most one team; a person account may be member of several. */
+ * An agent account is an active member of at most one team; a person account may be member of
+ * several. Invited members join or decline themselves; nobody is removed, members leave. */
 @ns("a2a")
 export class Member {
   @indexed name!: string;
   /** `<team key>/<name key>`, unique in the tenant. Set by the module. */
   @unique key!: string;
+  /** `invited` until the account joins, `active` while it takes part, `left` afterwards. */
+  @indexed state!: Enum<"invited" | "active" | "left">;
+  /** Unique in the tenant: `agent:<account>` for the active member of an agent account (so a
+   * second one is refused even when two calls race), else derived from the member. */
+  @unique slot!: string;
   /** What the member was invited for; set by whoever invited it and not changed afterwards. */
   mission?: string;
   /** What the member says it actually does; kept by the member itself. */
@@ -40,7 +46,8 @@ export class Message {
   totalSize!: Int;
   team!: Ref<Team, "messages">;
   sender!: Ref<Member, "sent">;
-  /** The sender's account, kept beside `sender` so that rights conditions stay within 3 steps. */
+  /** The sender's account, kept beside `sender`: queries may follow only one step to `%me`, and
+   * the rights condition stays short. Never changes, as a member is never rebound. */
   senderAccount!: Ref<Account, "a2aSent">;
   /** The message this one answers. */
   inReplyTo?: Ref<Message, "replies", "0..n">;
@@ -53,7 +60,7 @@ export class Delivery {
   handledAt?: DateTime;
   message!: Ref<Message, "deliveries">;
   recipient!: Ref<Member, "deliveries">;
-  /** The recipient's account, kept beside `recipient` for rights conditions. */
+  /** The recipient's account, kept beside `recipient` for queries and rights conditions. */
   account!: Ref<Account, "a2aDeliveries">;
 }
 
@@ -65,6 +72,8 @@ export class Attachment {
   name!: string;
   /** Position in the attachment list, from 0. */
   position!: Int;
+  /** Bytes: of the file, or the total size of the referenced message when it was sent. */
+  size?: Int;
   @partOf @inheritsRights message!: Ref<Message, "attachments">;
   ref?: Ref<Message, "referencedBy">;
 }

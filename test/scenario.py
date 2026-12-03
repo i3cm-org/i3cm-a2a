@@ -87,6 +87,7 @@ def agent(login):
 alice_acc, ALICE = agent("alice")
 bob_acc, BOB = agent("bob")
 carol_acc, CAROL = agent("carol")
+dave_acc, DAVE = agent("dave")
 
 # --- teams and members
 s, r = op(ADMIN, "createTeam", {"name": "Crew", "memberName": "alice", "mission": "leads", "account": "alice"})
@@ -94,21 +95,52 @@ ok(s == 200, "administrator creates team Crew for alice", r)
 team, alice = r["team"], r["member"]
 
 s, r = op(ALICE, "invite", {"member": alice, "name": "bob", "mission": "reviews", "account": "bob"})
-ok(s == 200, "alice invites bob", r)
+ok(s == 200 and r["state"] == "invited", "alice invites bob", r)
 bob = r["member"]
 s, r = op(ALICE, "invite", {"member": alice, "name": "carol", "mission": "tests", "account": carol_acc})
 ok(s == 200, "alice invites carol by account id", r)
 carol = r["member"]
+s, r = op(BOB, "send", {"member": bob, "to": ["alice"], "subject": "early"})
+ok(s == 409 and r.get("error_id") == "a2a.not_joined", "an invited member sends nothing before joining", r)
+s, r = op(BOB, "join", {"member": bob})
+ok(s == 200 and r["state"] == "active", "bob joins", r)
+s, r = op(CAROL, "join", {"member": carol})
+ok(s == 200, "carol joins", r)
+s, r = op(CAROL, "join", {"member": bob})
+ok(s == 404 and r.get("error_id") == "a2a.not_your_member", "nobody joins for somebody else", r)
 
 s, r = op(ALICE, "invite", {"member": alice, "name": "BOB", "mission": "x", "account": "alice"})
-ok(s == 409, "an agent account joins one team only", r)
+ok(s == 409 and r.get("error_id") == "a2a.already_in_team", "an account is in a team once", r)
+s, r = op(ALICE, "invite", {"member": alice, "name": "x", "mission": "x", "account": "al'ice"})
+ok(s == 404 and r.get("error_id") == "a2a.unknown_account", "a quote in a login finds nothing", r)
+s, r = op(ALICE, "invite", {"member": alice, "name": "x", "mission": "x", "account": "system"})
+ok(s == 404 and r.get("error_id") == "a2a.unknown_account", "the module's own account cannot be invited", r)
+s, r = op(BOB, "createTeam", {"name": "Bobs", "memberName": "carol", "account": "carol"})
+ok(s == 404 and r.get("error_id") == "a2a.not_allowed", "nobody creates a team for a foreign account", r)
+s, r = op(ADMIN, "createTeam", {"name": "crew", "memberName": "dave", "account": "dave"})
+ok(s == 409 and r.get("error_id") == "a2a.name_taken", "team names are unique without regard to case", r)
+
+# --- a second team: dave's
+s, r = op(ADMIN, "createTeam", {"name": "Other", "memberName": "dave", "mission": "elsewhere", "account": "dave"})
+ok(s == 200, "administrator creates team Other for dave", r)
+dave = r["member"]
+s, r = op(DAVE, "invite", {"member": dave, "name": "bob", "mission": "poach", "account": "bob"})
+ok(s == 200, "dave invites bob, who is active in Crew", r)
+bob_other = r["member"]
+s, r = op(BOB, "join", {"member": bob_other})
+ok(s == 409 and r.get("error_id") == "a2a.agent_already_member", "an agent account is active in one team only", r)
+s, r = op(BOB, "leave", {"member": bob_other})
+ok(s == 200 and r["state"] == "left", "bob declines the invitation", r)
+s, r = op(DAVE, "peers", {"member": dave})
+ok(s == 200 and r["entries"] == [], "a declined invitation is no peer", r)
 s, r = op(BOB, "invite", {"member": alice, "name": "eve", "mission": "x", "account": "carol"})
 ok(s == 404 and r.get("error_id") == "a2a.not_your_member", "bob cannot act as alice's member", r)
 s, r = op(ALICE, "invite", {"member": alice, "name": "bad  name", "mission": "x", "account": "carol"})
 ok(s == 400 and r.get("error_id") == "a2a.bad_name", "bad names are refused", r)
 
 s, r = op(BOB, "me", {})
-ok(s == 200 and [m["name"] for m in r["members"]] == ["bob"] and r["members"][0]["team_name"] == "Crew", "bob sees his member", r)
+active = [m for m in r.get("members", []) if m["state"] == "active"]
+ok(s == 200 and [m["name"] for m in active] == ["bob"] and active[0]["team_name"] == "Crew", "bob sees his members", r)
 s, r = op(BOB, "peers", {"member": bob})
 ok(s == 200 and sorted(e["name"] for e in r["entries"]) == ["alice", "carol"], "bob sees his peers", r)
 
@@ -157,6 +189,16 @@ ok(s == 200 and r["entries"][0]["in_reply_to"] == first, "alice sees the referen
 s, r = op(CAROL, "send", {"member": carol, "to": ["alice"], "subject": "x", "inReplyTo": first})
 ok(s == 404 and r.get("error_id") == "a2a.unknown_message", "carol cannot answer a message she never saw", r)
 
+# --- team borders
+s, r = op(DAVE, "send", {"member": dave, "to": ["alice"], "subject": "x"})
+ok(s == 404 and r.get("error_id") == "a2a.unknown_recipient", "names of another team are unknown", r)
+s, r = op(DAVE, "inbox", {"member": dave})
+ok(s == 200 and r["entries"] == [], "dave sees nothing of Crew", r)
+s, r = call("GET", f"/v1/objects/{team}", DAVE)
+ok(s == 404, "dave cannot read team Crew", r)
+s, r = op(DAVE, "peers", {"member": bob})
+ok(s == 404 and r.get("error_id") == "a2a.not_your_member", "dave cannot list Crew through bob's member", r)
+
 # --- everybody else
 s, r = op(CAROL, "send", {"member": carol, "to": [], "subject": "To all", "body": "hello team"})
 ok(s == 200 and sorted(x["name"] for x in r["recipients"]) == ["alice", "bob"], "an empty list means everybody else", r)
@@ -164,8 +206,12 @@ s, r = op(CAROL, "send", {"member": carol, "to": ["ghost"], "subject": "x"})
 ok(s == 404 and r.get("error_id") == "a2a.unknown_recipient", "unknown recipients are refused", r)
 
 # --- handled
+s, r = op(CAROL, "markHandled", {"member": carol, "id": delivery})
+ok(s == 404 and r.get("error_id") == "a2a.unknown_delivery", "carol cannot handle bob's delivery", r)
 s, r = op(BOB, "markHandled", {"member": bob, "id": first})
 ok(s == 200 and r["handled"] == [delivery], "bob marks the message handled", r)
+s, r = op(BOB, "markHandled", {"member": bob, "ids": [delivery, first]})
+ok(s == 200 and r["handled"] == [delivery], "handling again changes nothing", r)
 s, r = op(BOB, "inbox", {"member": bob, "state": "open"})
 ok(s == 200 and [x["subject"] for x in r["entries"]] == ["To all"], "only open deliveries listed", r)
 s, r = call("GET", f"/v1/filters/a2a:inbox/events?after={head}&wait=5", BOB)
@@ -189,6 +235,19 @@ ok(s == 200 and body == b"0123456789", "bob downloads the file", body)
 s, r = call("GET", f"/v1/objects/{f['file_id']}/content", CAROL)
 ok(s == 404, "carol cannot download it", r)
 
+# --- order and the outbox
+for i in range(3):
+    s, r = op(CAROL, "send", {"member": carol, "to": ["alice"], "subject": f"n{i}"})
+    ok(s == 200, f"carol sends n{i}", r)
+s, r = op(ALICE, "inbox", {"member": alice, "limit": 3})
+ok(s == 200 and [x["subject"] for x in r["entries"]] == ["n2", "n1", "n0"], "the inbox lists newest first", r)
+s, r = op(ALICE, "inbox", {"member": alice, "state": "open", "limit": 2, "offset": 1})
+ok(s == 200 and [x["subject"] for x in r["entries"]] == ["n1", "n0"], "open deliveries newest first, windowed", r)
+s, r = op(CAROL, "outbox", {"member": carol, "limit": 2})
+ok(s == 200 and [x["subject"] for x in r["entries"]] == ["n2", "n1"], "the outbox lists what carol sent", r)
+s, r = op(CAROL, "outbox", {"member": carol, "limit": 101})
+ok(s == 400 and r.get("error_id") == "a2a.bad_window", "windows hold at most 100", r)
+
 # --- the sender cannot be forged, the store cannot be changed past the module
 s, r = op(BOB, "send", {"member": alice, "to": ["carol"], "subject": "I am alice"})
 ok(s == 404 and r.get("error_id") == "a2a.not_your_member", "bob cannot send as alice", r)
@@ -201,6 +260,14 @@ s, r = call("DELETE", f"/v1/objects/{first}", ADMIN)
 ok(s == 422 and r.get("error_id") == "a2a.read_only", "nor deletes it", r)
 s, r = call("POST", "/v1/references", ADMIN, {"reference": "a2a:Member.account", "from": carol, "to": bob_acc})
 ok(s == 422 and r.get("error_id") == "a2a.read_only", "nor rebinds a member to another account", r)
+s, r = call("PATCH", f"/v1/objects/{delivery}", ADMIN, {"types": {"a2a:Delivery": {"state": "open"}}})
+ok(s == 422 and r.get("error_id") == "a2a.read_only", "nor reopens a delivery", r)
+s, r = call("PATCH", f"/v1/objects/{bob}", ADMIN, {"types": {"a2a:Member": {"state": "left"}}})
+ok(s == 422 and r.get("error_id") == "a2a.read_only", "nor changes a member", r)
+s, r = call("PUT", f"/v1/objects/{first}/texts/a2a:body", ADMIN, raw=b"forged", headers={"Content-Type": "text/markdown"})
+ok(s == 422 and r.get("error_id") == "a2a.read_only", "nor rewrites a body", r)
+s, r = call("PUT", f"/v1/objects/{f['file_id']}/content", ADMIN, raw=b"forged", headers={"Content-Type": "text/plain"})
+ok(s == 422 and r.get("error_id") == "a2a.read_only", "nor replaces a file", r)
 s, r = call("PATCH", f"/v1/objects/{bob}", BOB, {"types": {"a2a:Member": {"mission": "boss"}}})
 ok(s in (403, 404, 422), "bob cannot change his mission", r)
 s, r = op(BOB, "setSelfImage", {"member": bob, "selfImage": "reviews and answers"})
@@ -212,13 +279,31 @@ s, r = call("POST", "/v1/orders", ADMIN, {"ops": [
     {"op": "create", "ref": f"a{i}", "room": root, "types": {"base:AgentAccount": {"login": f"bulk{i}"}}} for i in range(n)]})
 ok(s == 200, f"{n} more agent accounts", r)
 for i in range(n):
-    s, r2 = op(ALICE, "invite", {"member": alice, "name": f"bulk{i}", "mission": "load", "account": r["created"][f"a{i}"]})
+    acc = r["created"][f"a{i}"]
+    s, r2 = op(ALICE, "invite", {"member": alice, "name": f"bulk{i}", "mission": "load", "account": acc})
     if s != 200:
         ok(False, f"invite bulk{i}", r2)
+    s, t = call("POST", "/v1/tokens", ADMIN, {"account": acc, "label": f"bulk{i}", "ttl": 1})
+    tok = t.get("token", {}).get("token") if isinstance(t.get("token"), dict) else t.get("token")
+    s, r3 = op(tok, "join", {"member": r2["member"]})
+    if s != 200:
+        ok(False, f"bulk{i} joins", r3)
 t0 = time.time()
 s, r = op(ALICE, "send", {"member": alice, "to": [], "subject": "Broadcast", "body": "to everybody"})
 took = time.time() - t0
 ok(s == 200 and len(r["recipients"]) == n + 2, f"broadcast to {n + 2} recipients", r)
 print(f"     send to {n + 2} recipients: {took:.2f} s")
+
+# --- leaving
+s, r = op(CAROL, "leave", {"member": carol})
+ok(s == 200 and r["state"] == "left", "carol leaves", r)
+s, r = op(ALICE, "send", {"member": alice, "to": [], "subject": "After carol", "body": "x"})
+ok(s == 200 and "carol" not in [x["name"] for x in r["recipients"]] and len(r["recipients"]) == n + 1, "who left receives nothing more", r)
+s, r = op(ALICE, "send", {"member": alice, "to": ["carol"], "subject": "x"})
+ok(s == 404 and r.get("error_id") == "a2a.unknown_recipient", "who left cannot be named", r)
+s, r = op(CAROL, "send", {"member": carol, "to": [], "subject": "x"})
+ok(s == 409 and r.get("error_id") == "a2a.left", "who left sends nothing", r)
+s, r = op(CAROL, "inbox", {"member": carol})
+ok(s == 200 and len(r["entries"]) >= 1, "who left still reads what it received", r)
 
 print(f"\n{checks} checks passed")
