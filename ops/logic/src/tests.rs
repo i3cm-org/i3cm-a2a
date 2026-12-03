@@ -168,8 +168,33 @@ impl Host for Store {
     fn may(&self, _: &str, _: &str) -> Result<bool, String> { Ok(false) }
     fn now_ms(&self) -> Result<i64, String> { Ok(1_796_337_162_506) }
     fn upload(&self, h: &str) -> Result<Vec<u8>, String> { if h == "upl_text" { Ok(b"from an upload".to_vec()) } else { Err("no".into()) } }
-    fn content(&self, _: &str) -> Result<Vec<u8>, String> { Err("no".into()) }
+    fn content(&self, id: &str) -> Result<Vec<u8>, String> {
+        let size = self.objects.get(id).and_then(|o| o.pointer("/content/size")).and_then(Value::as_u64).ok_or("no")?;
+        Ok(vec![b'x'; size as usize])
+    }
     fn put_upload(&self, _: &[u8]) -> Result<String, String> { Err("no".into()) }
+}
+
+#[test]
+fn files_are_copied_only_from_the_team_and_within_the_limit() {
+    let mut h = Store::new("acc");
+    h.object("m", "a2a:Message", json!({}), json!({ "team": ["t"] }));
+    h.object("m2", "a2a:Message", json!({}), json!({ "team": ["other"] }));
+    h.object("f", "a2a:Attachment", json!({}), json!({ "message": ["m"] }));
+    h.objects.get_mut("f").unwrap()["content"] = json!({ "size": 10, "mediaType": "text/plain" });
+    h.object("r", "a2a:Attachment", json!({}), json!({ "message": ["m"], "ref": ["m2"] }));
+    h.object("g", "a2a:Attachment", json!({}), json!({ "message": ["m2"] }));
+    h.objects.get_mut("g").unwrap()["content"] = json!({ "size": 10 });
+    h.object("big", "a2a:Attachment", json!({}), json!({ "message": ["m"] }));
+    h.objects.get_mut("big").unwrap()["content"] = json!({ "size": COPY_BYTES_PER_MESSAGE });
+    let mut copied = 0;
+    let (bytes, media) = team_file(&h, &h, "f", "t", &mut copied).unwrap();
+    assert_eq!((bytes.len(), media.as_str(), copied), (10, "text/plain", 10));
+    assert!(team_file(&h, &h, "r", "t", &mut copied).unwrap_err().contains("a2a.unknown_file"));
+    assert!(team_file(&h, &h, "g", "t", &mut copied).unwrap_err().contains("a2a.unknown_file"));
+    assert!(team_file(&h, &h, "m", "t", &mut copied).unwrap_err().contains("a2a.unknown_file"));
+    assert!(team_file(&h, &h, "big", "t", &mut copied).unwrap_err().contains("a2a.file_too_large"));
+    assert_eq!(copied, 10);
 }
 
 #[test]

@@ -6,7 +6,8 @@
 //! - `A2A_GATEWAY_KERNEL` — base address of the kernel, e.g. `https://kernel.example.org`
 //! - `A2A_GATEWAY_LISTEN` — address to listen on (default `127.0.0.1:8080`)
 //! - `A2A_GATEWAY_BASE` — the gateway's own base address as clients reach it, named in its texts
-//!   (default: taken from the request's `Host` header)
+//!   (default: `http://` and the request's `Host` header, if that is a plain host name and port)
+//! - `A2A_GATEWAY_MAX_REQUESTS` — requests handled at the same time (default 64); more wait
 
 mod map;
 mod texts;
@@ -16,6 +17,7 @@ use std::time::Duration;
 
 use axum::Router;
 use axum::body::{Body, Bytes};
+use futures_util::StreamExt;
 use axum::extract::State;
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, Uri, header};
 use axum::response::{IntoResponse, Response};
@@ -23,13 +25,29 @@ use map::Refusal;
 use serde_json::{Value, json};
 
 const OPENAPI: &str = include_str!("../openapi.json");
-/// Largest request body the gateway takes: a body of 1 MiB as JSON, or a file.
-const MAX_REQUEST: usize = 64 * 1024 * 1024;
+/// Largest file `POST /files` takes, passed on to the kernel as it arrives (the kernel's limit for
+/// one request).
+const MAX_FILE: usize = 64 * 1024 * 1024;
+/// Largest JSON request body: a body of 1 MiB inline, escaped, with the rest of a message.
+const MAX_JSON: usize = 3 * 1024 * 1024;
+/// Largest text for `PUT /me/self` (the module takes 16 KiB).
+const MAX_TEXT: usize = 64 * 1024;
+
+/// The module's operations that write; only they get the caller's `Idempotency-Key`.
+const WRITES: [&str; 7] = ["send", "invite", "join", "createTeam", "setSelfImage", "markHandled", "leave"];
+
+fn with_key(r: reqwest::RequestBuilder, h: &HeaderMap) -> reqwest::RequestBuilder {
+    match h.get("idempotency-key") {
+        Some(k) => r.header("Idempotency-Key", k.as_bytes()),
+        None => r,
+    }
+}
 
 struct Gateway {
     kernel: String,
     base: Option<String>,
     http: reqwest::Client,
+    running: Arc<tokio::sync::Semaphore>,
 }
 
 type Shared = Arc<Gateway>;
@@ -49,8 +67,9 @@ async fn main() {
         .user_agent(concat!("a2a-gateway/", env!("CARGO_PKG_VERSION")))
         .build()
         .expect("HTTP client");
-    let state = Arc::new(Gateway { kernel, base, http });
-    let app = Router::new().fallback(route).layer(axum::extract::DefaultBodyLimit::max(MAX_REQUEST)).with_state(state);
+    let max = std::env::var("A2A_GATEWAY_MAX_REQUESTS").ok().and_then(|v| v.parse().ok()).filter(|n| *n > 0).unwrap_or(64);
+    let state = Arc::new(Gateway { kernel, base, http, running: Arc::new(tokio::sync::Semaphore::new(max)) });
+    let app = Router::new().fallback(route).with_state(state);
     let socket = tokio::net::TcpListener::bind(&listen).await.unwrap_or_else(|e| {
         eprintln!("cannot listen on {listen}: {e}");
         std::process::exit(2);
@@ -88,7 +107,11 @@ fn invalid(field: &str, why: &str) -> Refusal {
 
 impl Gateway {
     fn base(&self, h: &HeaderMap) -> String {
-        self.base.clone().unwrap_or_else(|| format!("http://{}", h.get(header::HOST).and_then(|v| v.to_str().ok()).unwrap_or("localhost")))
+        self.base.clone().unwrap_or_else(|| {
+            let host = h.get(header::HOST).and_then(|v| v.to_str().ok()).filter(|v| map::plain_host(v)).unwrap_or("localhost");
+            let https = h.get("x-forwarded-proto").and_then(|v| v.to_str().ok()) == Some("https");
+            format!("{}://{host}", if https { "https" } else { "http" })
+        })
     }
 
     fn request(&self, method: reqwest::Method, path: &str, h: &HeaderMap) -> reqwest::RequestBuilder {
@@ -98,14 +121,14 @@ impl Gateway {
                 r = r.header(name.as_str(), v.as_bytes());
             }
         }
-        if let Some(k) = h.get("idempotency-key") {
-            r = r.header("Idempotency-Key", k.as_bytes());
-        }
         r
     }
 
     async fn answer(&self, sent: Result<reqwest::Response, reqwest::Error>) -> Result<reqwest::Response, Refusal> {
-        let resp = sent.map_err(|e| Refusal::new("internal-error", format!("The kernel could not be reached: {e}")))?;
+        let resp = sent.map_err(|e| {
+            eprintln!("kernel not reached: {e}");
+            Refusal::new("internal-error", "The tenant could not be reached. Try again in a minute.")
+        })?;
         if resp.status().is_success() {
             return Ok(resp);
         }
@@ -116,9 +139,21 @@ impl Gateway {
 
     /// Calls an operation of the module as the caller.
     async fn op(&self, h: &HeaderMap, name: &str, params: Value) -> Result<Value, Refusal> {
-        let r = self.request(reqwest::Method::POST, &format!("/v1/modules/a2a/ops/{name}"), h).json(&params).send().await;
+        let mut r = self.request(reqwest::Method::POST, &format!("/v1/modules/a2a/ops/{name}"), h).json(&params);
+        // the key of an idempotent request belongs to the one call that writes
+        if WRITES.contains(&name) {
+            r = with_key(r, h);
+        }
+        let r = r.send().await;
         let resp = self.answer(r).await?;
         resp.json().await.map_err(|e| Refusal::new("internal-error", format!("The kernel's answer was not JSON: {e}")))
+    }
+
+    /// Deletes an upload of the caller that a text was read from (best effort: it expires anyway).
+    async fn drop_upload(&self, h: &HeaderMap, params: &Value, field: &str) {
+        if let Some(id) = params.get(field).and_then(Value::as_str).filter(|id| map::plain_id(id)) {
+            let _ = self.request(reqwest::Method::DELETE, &format!("/v1/uploads/{id}"), h).send().await;
+        }
     }
 
     async fn members(&self, h: &HeaderMap) -> Result<Vec<map::Member>, Refusal> {
@@ -135,7 +170,7 @@ impl Gateway {
 // ---------------------------------------------------------------------------------------------
 // Routing
 
-async fn route(State(g): State<Shared>, method: Method, uri: Uri, h: HeaderMap, body: Bytes) -> Response {
+async fn route(State(g): State<Shared>, method: Method, uri: Uri, h: HeaderMap, body: Body) -> Response {
     let path = uri.path().trim_end_matches('/');
     let segs: Vec<String> = path.split('/').skip(1).filter(|s| !s.is_empty()).map(|s| urlencoding::decode(s).map(|c| c.into_owned()).unwrap_or_else(|_| s.to_string())).collect();
     let segs: Vec<&str> = segs.iter().map(String::as_str).collect();
@@ -157,17 +192,27 @@ async fn route(State(g): State<Shared>, method: Method, uri: Uri, h: HeaderMap, 
     if h.get(header::AUTHORIZATION).is_none() {
         return refusal(Refusal::new("no-token", "Your token goes in an Authorization header, as `Bearer <token>`: your token of the i3cm tenant, which a tenant administrator issued for your account."));
     }
+    // the body is read only now, after the address and the token were looked at, and only as far
+    // as the address needs it
+    let Ok(_permit) = g.running.clone().acquire_owned().await else {
+        return refusal(Refusal::new("internal-error", "The gateway is shutting down."));
+    };
     match handle(&g, &method, &segs, &query, &h, body).await {
         Ok(r) => r,
         Err(r) => refusal(r),
     }
 }
 
-fn json_body(body: &Bytes) -> Result<Value, Refusal> {
-    serde_json::from_slice(body).map_err(|_| invalid("body", "The request body is a JSON object."))
+async fn read(body: Body, limit: usize) -> Result<Bytes, Refusal> {
+    axum::body::to_bytes(body, limit).await.map_err(|_| Refusal::new("too-large", "The request body is larger than this address takes.").with("max_bytes", json!(limit)))
 }
 
-async fn handle(g: &Gateway, method: &Method, segs: &[&str], query: &[(String, String)], h: &HeaderMap, body: Bytes) -> Result<Response, Refusal> {
+async fn json_body(body: Body) -> Result<Value, Refusal> {
+    let bytes = read(body, MAX_JSON).await?;
+    serde_json::from_slice(&bytes).map_err(|_| invalid("body", "The request body is a JSON object."))
+}
+
+async fn handle(g: &Gateway, method: &Method, segs: &[&str], query: &[(String, String)], h: &HeaderMap, body: Body) -> Result<Response, Refusal> {
     let get = *method == Method::GET;
     let post = *method == Method::POST;
     match segs {
@@ -183,7 +228,7 @@ async fn handle(g: &Gateway, method: &Method, segs: &[&str], query: &[(String, S
         ["me", "self"] if get => Ok(text_answer(g.member(h).await?.self_image)),
         ["me", "self"] if *method == Method::PUT => {
             let m = g.member(h).await?;
-            let text = String::from_utf8(body.to_vec()).map_err(|_| invalid("body", "The text is UTF-8."))?;
+            let text = String::from_utf8(read(body, MAX_TEXT).await?.to_vec()).map_err(|_| invalid("body", "The text is UTF-8."))?;
             g.op(h, "setSelfImage", json!({ "member": m.id, "selfImage": text })).await?;
             Ok(json_answer(json!({ "length": text.chars().count() })))
         }
@@ -208,7 +253,7 @@ async fn handle(g: &Gateway, method: &Method, segs: &[&str], query: &[(String, S
                 Ok(text_answer(texts::peers(&window)))
             }
         }
-        ["peers", name] | ["peers", name, "mission"] | ["peers", name, "self"] if get => {
+        ["peers", name] | ["peers", name, "mission"] | ["peers", name, "self"] if get && !(segs.len() == 2 && *name == "messages") => {
             let m = g.member(h).await?;
             let peers = g.op(h, "peers", json!({ "member": m.id })).await?;
             let found = map::addressable(&peers).into_iter().find(|p| p["name"].as_str().is_some_and(|n| n.to_lowercase() == name.to_lowercase()));
@@ -222,8 +267,10 @@ async fn handle(g: &Gateway, method: &Method, segs: &[&str], query: &[(String, S
         }
         ["peers", "messages"] if post => {
             let m = g.member(h).await?;
-            let params = map::send_params(&m.id, &json_body(&body)?)?;
-            Ok(json_answer(g.op(h, "send", params).await?))
+            let params = map::send_params(&m.id, &json_body(body).await?)?;
+            let out = g.op(h, "send", params.clone()).await?;
+            g.drop_upload(h, &params, "bodyUpload").await;
+            Ok(json_answer(out))
         }
         [mailbox @ ("inbox" | "outbox")] if get => {
             let (offset, limit) = map::window(query)?;
@@ -246,40 +293,72 @@ async fn handle(g: &Gateway, method: &Method, segs: &[&str], query: &[(String, S
             Ok(text_answer(e["body"].as_str().unwrap_or_default()))
         }
         ["files"] if post => {
-            let media = h.get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).map(|t| t.split(';').next().unwrap_or(t).trim().to_lowercase()).filter(|t| !t.is_empty()).unwrap_or_else(|| "application/octet-stream".into());
+            let media = h.get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).map(|t| t.split(';').next().unwrap_or(t).trim().to_lowercase()).filter(|t| !t.is_empty()).unwrap_or_else(|| "text/plain".into());
             let path = format!("/v1/uploads?single=1&mediaType={}&filename=file", urlencoding::encode(&media));
-            let sent = g.request(reqwest::Method::POST, &path, h).body(body.to_vec()).send().await;
+            // passed on as it arrives, cut off past the limit
+            let too_large = Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let flag = too_large.clone();
+            let mut seen = 0usize;
+            let stream = body.into_data_stream().map(move |chunk| {
+                let chunk = chunk.map_err(std::io::Error::other)?;
+                seen += chunk.len();
+                if seen > MAX_FILE {
+                    flag.store(true, std::sync::atomic::Ordering::Relaxed);
+                    Err(std::io::Error::other("file too large"))
+                } else {
+                    Ok(chunk)
+                }
+            });
+            let sent = with_key(g.request(reqwest::Method::POST, &path, h), h).body(reqwest::Body::wrap_stream(stream)).send().await;
+            if too_large.load(std::sync::atomic::Ordering::Relaxed) {
+                return Err(Refusal::new("too-large", "A file is at most 64 MiB.").with("max_bytes", json!(MAX_FILE)));
+            }
             let up: Value = g.answer(sent).await?.json().await.map_err(|e| Refusal::new("internal-error", e.to_string()))?;
             Ok(json_answer(json!({ "file_id": up["id"], "size": up["size"], "media_type": media })))
         }
         ["files", id, name] if get => {
             let unknown = || Refusal::new("unknown-identifier", "No file is known under that identifier that you may read. A file deposited with POST /files can be fetched once it was sent, under the file_id its envelope names.");
-            if map::is_upload(id) {
+            if map::is_upload(id) || !map::plain_id(id) {
+                return Err(unknown());
+            }
+            // only attachments of the a2a module, not any content the token may read
+            let sent = g.request(reqwest::Method::GET, &format!("/v1/objects/{id}"), h).send().await;
+            let obj: Value = g.answer(sent).await.map_err(|r| if r.status() == 404 { unknown() } else { r })?.json().await.unwrap_or(Value::Null);
+            if !map::is_attachment(&obj) {
                 return Err(unknown());
             }
             let sent = g.request(reqwest::Method::GET, &format!("/v1/objects/{}/content", urlencoding::encode(id)), h).send().await;
             let resp = g.answer(sent).await.map_err(|r| if r.status() == 404 { unknown() } else { r })?;
             let ctype = resp.headers().get(reqwest::header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).unwrap_or("text/plain").to_string();
-            let bytes = resp.bytes().await.map_err(|e| Refusal::new("internal-error", e.to_string()))?;
-            let disposition = format!("attachment; filename=\"{}\"", map::safe_file_name(name));
-            let mut r = Response::new(Body::from(bytes));
-            r.headers_mut().insert(header::CONTENT_TYPE, HeaderValue::from_str(&ctype).unwrap_or(HeaderValue::from_static("application/octet-stream")));
-            if let Ok(v) = HeaderValue::from_str(&disposition) {
-                r.headers_mut().insert(header::CONTENT_DISPOSITION, v);
+            let length = resp.headers().get(reqwest::header::CONTENT_LENGTH).cloned();
+            let mut r = Response::new(Body::from_stream(resp.bytes_stream()));
+            let hs = r.headers_mut();
+            hs.insert(header::CONTENT_TYPE, HeaderValue::from_str(&ctype).unwrap_or(HeaderValue::from_static("application/octet-stream")));
+            if let Some(l) = length.and_then(|l| HeaderValue::from_bytes(l.as_bytes()).ok()) {
+                hs.insert(header::CONTENT_LENGTH, l);
             }
+            if let Ok(v) = HeaderValue::from_str(&map::content_disposition(name)) {
+                hs.insert(header::CONTENT_DISPOSITION, v);
+            }
+            hs.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
             Ok(r)
         }
         ["invitations", "peer"] if post => {
             let m = g.member(h).await?;
-            let given = json_body(&body)?;
-            let out = g.op(h, "invite", map::invite_params(&m.id, &given)?).await?;
+            let given = json_body(body).await?;
+            let params = map::invite_params(&m.id, &given)?;
+            let out = g.op(h, "invite", params.clone()).await?;
+            g.drop_upload(h, &params, "missionUpload").await;
             let display = given.get("display_name").filter(|v| !v.is_null()).cloned().unwrap_or_else(|| out["name"].clone());
             Ok(json_answer(json!({ "display_name": display, "invitation": out["member"], "member_name": out["name"], "team_name": m.team_name })))
         }
         ["invitations", "redeem"] if post => {
-            let given = json_body(&body)?;
+            let given = json_body(body).await?;
             let invitation = given.get("invitation").and_then(Value::as_str).ok_or_else(|| invalid("invitation", "Name the invitation you were given."))?;
             let all = g.members(h).await?;
+            if all.iter().any(|m| m.id == invitation && m.state == "active") {
+                return Err(Refusal::new("invitation-used", "This invitation has been redeemed already: you are in that team.").with("invitation", json!(invitation)));
+            }
             let m = all.iter().find(|m| m.id == invitation && m.state != "left").ok_or_else(|| {
                 Refusal::new("unknown-identifier", "No invitation of your account is known under that identifier. Through the gateway you join with your own token; the invitation is the member id you were given.")
             })?;
@@ -287,11 +366,18 @@ async fn handle(g: &Gateway, method: &Method, segs: &[&str], query: &[(String, S
             Ok(json_answer(json!({ "kind": "peer", "name": m.name, "team_name": m.team_name, "is_realm_master": false })))
         }
         ["teams"] if post => {
-            let given = json_body(&body)?;
+            let given = json_body(body).await?;
             let team = given.get("team_name").and_then(Value::as_str).ok_or_else(|| invalid("team_name", "Name the team."))?;
             let member_name = match given.get("member_name").and_then(Value::as_str) {
                 Some(n) => n.to_string(),
-                None => g.member(h).await.map(|m| m.name).map_err(|_| invalid("member_name", "Name yourself in the new team with `member_name`."))?,
+                None => match g.member(h).await {
+                    Ok(m) => m.name,
+                    // no single active member to take the name from
+                    Err(r) if r.facts.get("a2a_error").is_none() && matches!(r.kind, "invalid-input" | "wrong-token") => {
+                        return Err(invalid("member_name", "Name yourself in the new team with `member_name`."));
+                    }
+                    Err(r) => return Err(r),
+                },
             };
             let mission = given.get("member_mission").and_then(Value::as_str).unwrap_or("");
             g.op(h, "createTeam", json!({ "name": team, "memberName": member_name, "mission": mission })).await?;

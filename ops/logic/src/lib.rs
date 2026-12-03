@@ -51,6 +51,8 @@ const INVITED: &str = "invited";
 const ACTIVE: &str = "active";
 const LEFT: &str = "left";
 /// Ids `markHandled` takes in one call.
+/// Bytes of files one message may pass on as copies (the module reads each into memory).
+pub const COPY_BYTES_PER_MESSAGE: u64 = 16 * 1024 * 1024;
 const HANDLED_PER_CALL: usize = 100;
 
 // ---------------------------------------------------------------------------------------------
@@ -133,7 +135,13 @@ fn text_param(caller: &dyn Host, p: &Value, field: &str, upload_field: &str, max
         (Some(t), None) => Ok(Some(t)),
         (None, None) => Ok(None),
         (None, Some(h)) => {
-            let bytes = caller.upload(h).map_err(|_| error("a2a.unknown_upload", 404, "no completed upload of yours with this handle", "Upload the text first (POST /v1/uploads) and pass its id.", json!({ "upload": h })))?;
+            let bytes = caller.upload(h).map_err(|e| match kernel_error_id(&e).as_deref() {
+                Some("module.content_too_large") => bad("a2a.too_long", "the text is longer than allowed", "Shorten it.", json!({ "field": upload_field, "max": max_bytes })),
+                Some("upload.not_found" | "upload.consumed" | "upload.expired" | "upload.incomplete") | None => {
+                    error("a2a.unknown_upload", 404, "no completed upload of yours with this handle", "Upload the text first (POST /v1/uploads) and pass its id.", json!({ "upload": h }))
+                }
+                Some(_) => e,
+            })?;
             if bytes.len() > max_bytes {
                 return Err(bad("a2a.too_long", "the text is longer than allowed", "Shorten it.", json!({ "field": upload_field, "bytes": bytes.len(), "max": max_bytes })));
             }
@@ -464,6 +472,7 @@ pub fn send(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Value, Strin
     // per attachment: the size of a referenced message, or a copy of a file the caller received
     // or sent, stored as an upload of the carrier
     let mut prepared: Vec<Prepared> = Vec::new();
+    let mut copied: u64 = 0;
     for a in &attachments {
         prepared.push(match a {
             Attach::Message { id, .. } => {
@@ -471,7 +480,7 @@ pub fn send(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Value, Strin
                 Prepared::RefSize(attr(&m, "a2a:Message", "totalSize").and_then(Value::as_i64).unwrap_or(0))
             }
             Attach::Copy { id, .. } => {
-                let (bytes, media_type) = team_file(caller, id, &me.team)?;
+                let (bytes, media_type) = team_file(caller, sys, id, &me.team, &mut copied)?;
                 Prepared::Copied { upload: sys.put_upload(&bytes)?, media_type }
             }
             Attach::File { .. } => Prepared::Nothing,
@@ -555,13 +564,28 @@ enum Prepared {
 }
 
 /// The bytes and media type of a file attachment the caller may read, of a message of the team.
-fn team_file(caller: &dyn Host, id: &str, team: &str) -> Result<(Vec<u8>, String), String> {
+/// `copied` counts the bytes copied for one message so far, against `COPY_BYTES_PER_MESSAGE`.
+fn team_file(caller: &dyn Host, sys: &dyn Host, id: &str, team: &str, copied: &mut u64) -> Result<(Vec<u8>, String), String> {
     let unknown = || error("a2a.unknown_file", 404, "no file of your team with this id that you may read", "Pass the file_id of an attachment of a message you sent or received, or upload the file.", json!({ "file": id }));
-    let a = caller.get(id).ok().filter(|o| has_type(o, "a2a:Attachment") && first_ref(o, "ref").is_none()).ok_or_else(unknown)?;
+    let a = caller.get(id).ok().filter(|o| has_type(o, "a2a:Attachment")).ok_or_else(unknown)?;
+    // a reference to a message is no file, also where its target is hidden from the caller
+    if first_ref(&sys.get(id)?, "ref").is_some() {
+        return Err(unknown());
+    }
     let message = first_ref(&a, "message").ok_or_else(unknown)?;
     team_message(caller, &message, team).map_err(|_| unknown())?;
-    let media_type = a.get("content").and_then(|c| c.get("mediaType")).and_then(Value::as_str).unwrap_or("application/octet-stream").to_string();
-    Ok((caller.content(id)?, media_type))
+    let content = a.get("content").ok_or_else(unknown)?;
+    let size = content.get("size").and_then(Value::as_u64).unwrap_or(0);
+    if *copied + size > COPY_BYTES_PER_MESSAGE {
+        return Err(error("a2a.file_too_large", 422, "the files passed on in one message are too large to copy", "Pass on fewer or smaller files, or upload them again.", json!({ "max_bytes": COPY_BYTES_PER_MESSAGE, "file": id })));
+    }
+    let bytes = caller.content(id)?;
+    *copied += bytes.len() as u64;
+    if *copied > COPY_BYTES_PER_MESSAGE {
+        return Err(error("a2a.file_too_large", 422, "the files passed on in one message are too large to copy", "Pass on fewer or smaller files, or upload them again.", json!({ "max_bytes": COPY_BYTES_PER_MESSAGE, "file": id })));
+    }
+    let media_type = content.get("mediaType").and_then(Value::as_str).unwrap_or("application/octet-stream").to_string();
+    Ok((bytes, media_type))
 }
 
 /// A message the caller may read, of the given team.

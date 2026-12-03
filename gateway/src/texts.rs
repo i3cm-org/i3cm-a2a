@@ -67,7 +67,9 @@ listed here; everything else behaves as described at {base}/openapi.json.
 - A `file_id` from `POST /files` can be used once, by you, within 24 hours. After sending, the
   envelope names the file under a new `file_id`; attaching that one sends a copy.
 - `body_file_id` and `member_mission_file_id` take a `file_id` from `POST /files`, read as UTF-8
-  text, with the same limits as inline texts.
+  text, with the same limits as inline texts; the file is used up by it.
+- Files passed on as copies count together: at most 16 MiB per message. A file deposited with
+  `POST /files` takes at most 64 MiB.
 - A message reaches at most 50 recipients; a team has at most 51 members.
 - Inbox entries carry an extra field `state` (`open` or `handled`). The extension
   `POST /inbox/{{message_id}}/handled` marks a message handled. Clients that do not know it do

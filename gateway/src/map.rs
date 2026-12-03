@@ -47,10 +47,11 @@ impl Refusal {
 /// The type of simple-a2a for an error of the module (`a2a.*`).
 pub fn type_of_module_error(id: &str) -> &'static str {
     match id.strip_prefix("a2a.").unwrap_or(id) {
-        "too_long" | "subject_too_long" | "body_too_large" => "too-large",
+        "too_long" | "subject_too_long" | "body_too_large" | "file_too_large" => "too-large",
         "unknown_recipient" | "unknown_account" => "unknown-name",
         "unknown_message" | "unknown_delivery" | "unknown_file" | "unknown_upload" => "unknown-identifier",
         "name_taken" | "already_in_team" => "name-taken",
+        "not_allowed" | "not_your_member" => "wrong-token",
         "no_clock" => "internal-error",
         _ => "invalid-input",
     }
@@ -164,6 +165,12 @@ pub fn known_address(segs: &[&str]) -> bool {
         | ["peers"] | ["peers", _] | ["peers", _, "mission" | "self"] | ["inbox" | "outbox"] | ["inbox", _, "handled"]
         | ["messages", _] | ["messages", _, "subject" | "body"] | ["files"] | ["files", _, _]
         | ["invitations", "peer" | "redeem"] | ["teams"])
+}
+
+/// Whether an object as the kernel answers `GET /v1/objects/{id}` is a file attachment of the
+/// a2a module.
+pub fn is_attachment(obj: &Value) -> bool {
+    obj.get("types").and_then(Value::as_array).is_some_and(|ts| ts.iter().any(|t| t.get("type").and_then(Value::as_str) == Some("a2a:Attachment")))
 }
 
 /// Whether a `file_id` names an upload (a file deposited with POST /files, not yet sent).
@@ -297,10 +304,34 @@ pub fn window(query: &[(String, String)]) -> Result<(u64, u64), Refusal> {
         Some(v) => v.parse().map_err(|_| invalid("offset", "offset is a whole number from 0."))?,
     };
     let limit = match get("limit") {
-        None => 20,
+        None => 25,
         Some(v) => v.parse().ok().filter(|l| (1..=100).contains(l)).ok_or_else(|| invalid("limit", "limit is a whole number from 1 to 100."))?,
     };
     Ok((offset, limit))
+}
+
+/// Whether a `Host` header is a plain host name or address with an optional port, safe to name
+/// in the gateway's texts.
+pub fn plain_host(host: &str) -> bool {
+    !host.is_empty() && host.len() <= 255 && host.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | ':' | '[' | ']'))
+}
+
+/// Whether an identifier from a path is one the kernel could have made: letters, digits, `_`
+/// and `-` only, so that it cannot change the kernel address it is put into.
+pub fn plain_id(id: &str) -> bool {
+    !id.is_empty() && id.len() <= 128 && id.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-'))
+}
+
+/// `Content-Disposition` for a download: always an attachment, the name as ASCII and, where it is
+/// not ASCII, also as UTF-8 (RFC 6266).
+pub fn content_disposition(name: &str) -> String {
+    let name = safe_file_name(name);
+    let ascii: String = name.chars().map(|c| if c.is_ascii() && c != '\\' { c } else { '_' }).collect();
+    if ascii == name {
+        format!("attachment; filename=\"{name}\"")
+    } else {
+        format!("attachment; filename=\"{ascii}\"; filename*=UTF-8''{}", urlencoding::encode(&name))
+    }
 }
 
 /// A file name for `Content-Disposition`: no path, no quotes, no control characters.
@@ -323,7 +354,7 @@ mod tests {
         let ids = ["missing_parameter", "bad_parameters", "bad_name", "bad_text", "too_long", "bad_subject", "subject_too_long", "bad_body", "body_too_large",
             "bad_recipient", "too_many_recipients", "bad_attachment", "too_many_attachments", "duplicate_attachment_name", "bad_window", "bad_state", "bad_ids",
             "not_your_member", "unknown_account", "not_allowed", "unknown_recipient", "unknown_message", "unknown_delivery", "unknown_file", "unknown_upload",
-            "name_taken", "agent_already_member", "already_in_team", "too_many_members", "too_many_invitations", "team_full", "not_joined", "left",
+            "name_taken", "agent_already_member", "file_too_large", "already_in_team", "too_many_members", "too_many_invitations", "team_full", "not_joined", "left",
             "read_only", "no_clock"];
         for id in ids {
             let r = refusal_of_kernel(400, &json!({ "error_id": format!("a2a.{id}"), "description": "d", "hint": "h" }));
@@ -416,13 +447,17 @@ mod tests {
     #[test]
     fn windows_and_names() {
         let q = |s: &[(&str, &str)]| s.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect::<Vec<_>>();
-        assert_eq!(window(&q(&[])).unwrap(), (0, 20));
+        assert_eq!(window(&q(&[])).unwrap(), (0, 25));
         assert_eq!(window(&q(&[("limit", "1"), ("offset", "3")])).unwrap(), (3, 1));
         assert!(window(&q(&[("limit", "0")])).is_err());
         assert!(window(&q(&[("limit", "101")])).is_err());
         assert!(window(&q(&[("offset", "-1")])).is_err());
         assert_eq!(safe_file_name("../a\"b\n.txt"), "ab.txt");
         assert_eq!(safe_file_name(""), "file");
+        assert_eq!(content_disposition("a.txt"), "attachment; filename=\"a.txt\"");
+        assert_eq!(content_disposition("Übersicht.pdf"), "attachment; filename=\"_bersicht.pdf\"; filename*=UTF-8''%C3%9Cbersicht.pdf");
+        assert!(plain_id("att_1-x") && !plain_id("..") && !plain_id("a/b") && !plain_id(""));
+        assert!(plain_host("gw.example.org:8080") && !plain_host("evil.org/x") && !plain_host("a b"));
     }
 
     #[test]
