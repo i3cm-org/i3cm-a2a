@@ -38,6 +38,15 @@ impl Host for Kernel<'_> {
     fn may(&self, id: &str, art: &str) -> Result<bool, String> {
         self.0.may(id, art)
     }
+    fn upload(&self, handle: &str) -> Result<Vec<u8>, String> {
+        self.0.upload(handle)
+    }
+    fn content(&self, id: &str) -> Result<Vec<u8>, String> {
+        self.0.content(id)
+    }
+    fn put_upload(&self, data: &[u8]) -> Result<String, String> {
+        self.0.put_upload(data)
+    }
     fn now_ms(&self) -> Result<i64, String> {
         let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_err(|e| e.to_string())?;
         Ok(since.as_millis() as i64)

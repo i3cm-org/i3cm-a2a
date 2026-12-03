@@ -66,6 +66,8 @@ fn attachment_lists() {
     assert!(attachments(Some(&json!([{ "name": "a", "message_id": "1", "size": 3 }])), &l).is_err());
     assert!(attachments(Some(&json!([{ "name": "a", "message_id": "1", "upload": "u" }])), &l).is_err());
     assert!(attachments(Some(&json!([{ "name": "a" }])), &l).is_err());
+    assert_eq!(attachments(Some(&json!([{ "name": "c.txt", "file": "att-1" }])), &l).unwrap()[0], Attach::Copy { name: "c.txt".into(), id: "att-1".into() });
+    assert!(attachments(Some(&json!([{ "name": "a", "file": "f", "upload": "u" }])), &l).is_err());
     let many: Vec<Value> = (0..65).map(|i| json!({ "name": format!("n{i}"), "message_id": "x" })).collect();
     assert!(attachments(Some(&Value::Array(many)), &l).is_err());
 }
@@ -116,6 +118,9 @@ impl Host for Only {
     fn text(&self, _: &str, _: &str) -> Result<String, String> { Err("no".into()) }
     fn may(&self, _: &str, _: &str) -> Result<bool, String> { Ok(false) }
     fn now_ms(&self) -> Result<i64, String> { Ok(0) }
+    fn upload(&self, _: &str) -> Result<Vec<u8>, String> { Err("no".into()) }
+    fn content(&self, _: &str) -> Result<Vec<u8>, String> { Err("no".into()) }
+    fn put_upload(&self, _: &[u8]) -> Result<String, String> { Err("no".into()) }
 }
 
 #[test]
@@ -162,6 +167,9 @@ impl Host for Store {
     fn text(&self, _: &str, _: &str) -> Result<String, String> { Ok(String::new()) }
     fn may(&self, _: &str, _: &str) -> Result<bool, String> { Ok(false) }
     fn now_ms(&self) -> Result<i64, String> { Ok(1_796_337_162_506) }
+    fn upload(&self, h: &str) -> Result<Vec<u8>, String> { if h == "upl_text" { Ok(b"from an upload".to_vec()) } else { Err("no".into()) } }
+    fn content(&self, _: &str) -> Result<Vec<u8>, String> { Err("no".into()) }
+    fn put_upload(&self, _: &[u8]) -> Result<String, String> { Err("no".into()) }
 }
 
 #[test]
@@ -217,4 +225,15 @@ fn only_active_members_send() {
     h.object("dan", "a2a:Member", json!({ "name": "dan", "state": "invited", "key": "crew/dan" }), json!({ "account": ["acc-dan"], "team": ["t"] }));
     let e = send(&h, &h, &json!({ "member": "dan", "subject": "s" })).unwrap_err();
     assert!(e.contains("a2a.not_joined"), "{e}");
+}
+
+#[test]
+fn texts_come_inline_or_from_an_upload() {
+    let h = Store::new("x");
+    assert_eq!(text_param(&h, &json!({ "body": "hi" }), "body", "bodyUpload", 10).unwrap().as_deref(), Some("hi"));
+    assert_eq!(text_param(&h, &json!({ "bodyUpload": "upl_text" }), "body", "bodyUpload", 100).unwrap().as_deref(), Some("from an upload"));
+    assert!(text_param(&h, &json!({ "body": "x", "bodyUpload": "upl_text" }), "body", "bodyUpload", 100).unwrap_err().contains("a2a.bad_text"));
+    assert!(text_param(&h, &json!({ "bodyUpload": "upl_text" }), "body", "bodyUpload", 5).unwrap_err().contains("a2a.too_long"));
+    assert!(text_param(&h, &json!({ "bodyUpload": "upl_other" }), "body", "bodyUpload", 100).unwrap_err().contains("a2a.unknown_upload"));
+    assert_eq!(text_param(&h, &json!({}), "body", "bodyUpload", 100).unwrap(), None);
 }

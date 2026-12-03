@@ -17,6 +17,12 @@ pub trait Host {
     fn order(&self, ops: &Value) -> Result<Value, String>;
     fn text(&self, id: &str, text_type: &str) -> Result<String, String>;
     fn may(&self, id: &str, art: &str) -> Result<bool, String>;
+    /// The bytes of a completed upload of the handle's identity.
+    fn upload(&self, handle: &str) -> Result<Vec<u8>, String>;
+    /// The content of an object the identity may read.
+    fn content(&self, id: &str) -> Result<Vec<u8>, String>;
+    /// Stores bytes as a completed upload of the identity, to assign in the same order.
+    fn put_upload(&self, data: &[u8]) -> Result<String, String>;
     /// Milliseconds since 1970-01-01 UTC, or an error if the clock cannot be read.
     fn now_ms(&self) -> Result<i64, String>;
 }
@@ -111,6 +117,29 @@ fn param_str<'a>(p: &'a Value, name: &str) -> Option<&'a str> {
 
 fn required<'a>(p: &'a Value, name: &str) -> Result<&'a str, String> {
     param_str(p, name).filter(|s| !s.is_empty()).ok_or_else(|| bad("a2a.missing_parameter", "a parameter is missing", "Pass it as a string.", json!({ "name": name })))
+}
+
+/// A text given inline (`field`) or as a completed upload of the caller (`upload_field`), never
+/// both. An upload is read as UTF-8.
+fn text_param(caller: &dyn Host, p: &Value, field: &str, upload_field: &str, max_bytes: usize) -> Result<Option<String>, String> {
+    let inline = match p.get(field) {
+        None | Some(Value::Null) => None,
+        Some(Value::String(s)) => Some(s.clone()),
+        Some(_) => return Err(bad("a2a.bad_text", "the text is a string", "Pass it as text.", json!({ "field": field }))),
+    };
+    let handle = param_str(p, upload_field).filter(|h| !h.is_empty());
+    match (inline, handle) {
+        (Some(_), Some(_)) => Err(bad("a2a.bad_text", "give the text inline or as an upload, not both", "Leave out one of the two.", json!({ "field": field, "upload": upload_field }))),
+        (Some(t), None) => Ok(Some(t)),
+        (None, None) => Ok(None),
+        (None, Some(h)) => {
+            let bytes = caller.upload(h).map_err(|_| error("a2a.unknown_upload", 404, "no completed upload of yours with this handle", "Upload the text first (POST /v1/uploads) and pass its id.", json!({ "upload": h })))?;
+            if bytes.len() > max_bytes {
+                return Err(bad("a2a.too_long", "the text is longer than allowed", "Shorten it.", json!({ "field": upload_field, "bytes": bytes.len(), "max": max_bytes })));
+            }
+            String::from_utf8(bytes).map(Some).map_err(|_| bad("a2a.bad_text", "the upload is not UTF-8 text", "Upload the text as UTF-8.", json!({ "field": upload_field })))
+        }
+    }
 }
 
 fn now(h: &dyn Host) -> Result<String, String> {
@@ -310,7 +339,9 @@ pub fn create_team(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Value
 pub fn invite(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Value, String> {
     let me = active_member(caller, sys, p)?;
     let name = rules::name(required(p, "name")?, "name")?;
-    let mission = rules::mission(required(p, "mission")?, "mission")?;
+    let mission = text_param(caller, p, "mission", "missionUpload", 16 * 1024)?
+        .ok_or_else(|| bad("a2a.missing_parameter", "a parameter is missing", "Pass `mission`, or `missionUpload` with the handle of an upload.", json!({ "name": "mission" })))?;
+    let mission = rules::mission(&mission, "mission")?;
     let (account_id, _) = account(sys, required(p, "account")?)?;
     let held = members_of(sys, &account_id)?;
     if held.iter().any(|h| h.team == me.team && h.state != LEFT) {
@@ -389,11 +420,11 @@ pub fn send(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Value, Strin
     let me = active_member(caller, sys, p)?;
     let limits = Limits::default();
     let subject = rules::subject(required(p, "subject")?, &limits)?;
-    let body = match p.get("body") {
-        None | Some(Value::Null) => "",
-        Some(Value::String(s)) => s.as_str(),
-        Some(_) => return Err(bad("a2a.bad_body", "the body is a string", "Pass the body as Markdown text.", json!({}))),
-    };
+    if p.get("body").is_some_and(|b| !b.is_null() && !b.is_string()) {
+        return Err(bad("a2a.bad_body", "the body is a string", "Pass the body as Markdown text.", json!({})));
+    }
+    let body_owned = text_param(caller, p, "body", "bodyUpload", limits.body_bytes)?.unwrap_or_default();
+    let body = body_owned.as_str();
     rules::body(body, &limits)?;
     let to: Vec<String> = match p.get("to") {
         None | Some(Value::Null) => Vec::new(),
@@ -430,12 +461,21 @@ pub fn send(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Value, Strin
     if let Some(r) = reply_to {
         team_message(caller, r, &me.team)?;
     }
-    let mut ref_sizes = Vec::new();
+    // per attachment: the size of a referenced message, or a copy of a file the caller received
+    // or sent, stored as an upload of the carrier
+    let mut prepared: Vec<Prepared> = Vec::new();
     for a in &attachments {
-        if let Attach::Message { id, .. } = a {
-            let m = team_message(caller, id, &me.team)?;
-            ref_sizes.push(attr(&m, "a2a:Message", "totalSize").and_then(Value::as_i64).unwrap_or(0));
-        }
+        prepared.push(match a {
+            Attach::Message { id, .. } => {
+                let m = team_message(caller, id, &me.team)?;
+                Prepared::RefSize(attr(&m, "a2a:Message", "totalSize").and_then(Value::as_i64).unwrap_or(0))
+            }
+            Attach::Copy { id, .. } => {
+                let (bytes, media_type) = team_file(caller, id, &me.team)?;
+                Prepared::Copied { upload: sys.put_upload(&bytes)?, media_type }
+            }
+            Attach::File { .. } => Prepared::Nothing,
+        });
     }
 
     let sent_at = now(caller)?;
@@ -461,20 +501,23 @@ pub fn send(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Value, Strin
         ops.push(json!({ "op": "link", "reference": "a2a:Delivery.account", "from": d, "to": r.account }));
     }
     let mut files = Vec::new();
-    let mut sizes = ref_sizes.into_iter();
-    for (i, a) in attachments.iter().enumerate() {
+    for (i, (a, prep)) in attachments.iter().zip(&prepared).enumerate() {
         let r = format!("a{i}");
-        match a {
-            Attach::Message { id, .. } => {
-                let size = sizes.next().unwrap_or(0);
+        match (a, prep) {
+            (Attach::Message { id, .. }, Prepared::RefSize(size)) => {
                 ops.push(json!({ "op": "create", "ref": r, "room": "a2a", "types": { "a2a:Attachment": { "name": a.name(), "position": i, "size": size } } }));
                 ops.push(json!({ "op": "link", "reference": "a2a:Attachment.message", "from": r, "to": "m" }));
                 ops.push(json!({ "op": "link", "reference": "a2a:Attachment.ref", "from": r, "to": id }));
             }
-            Attach::File { name, upload, media_type } => {
+            (_, prep) => {
+                let (upload, media_type) = match (a, prep) {
+                    (Attach::File { upload, media_type, .. }, _) => (upload.clone(), media_type.clone()),
+                    (_, Prepared::Copied { upload, media_type }) => (upload.clone(), media_type.clone()),
+                    _ => return Err(format!("attachment {i} was not prepared")),
+                };
                 ops.push(json!({ "op": "create", "ref": r, "room": "a2a", "types": { "a2a:Attachment": { "name": a.name(), "position": i } } }));
                 ops.push(json!({ "op": "link", "reference": "a2a:Attachment.message", "from": r, "to": "m" }));
-                ops.push(json!({ "op": "content", "id": r, "mediaType": media_type, "filename": name, "upload": upload }));
+                ops.push(json!({ "op": "content", "id": r, "mediaType": media_type, "filename": a.name(), "upload": upload }));
                 files.push(r);
             }
         }
@@ -497,6 +540,23 @@ pub fn send(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Value, Strin
     }
     let recipients: Vec<Value> = resolved.iter().map(|m| json!({ "kind": "peer", "name": m.name })).collect();
     Ok(json!({ "message_id": message, "sent_at": rules::utc_z(&sent_at), "recipients": recipients, "warnings": warnings }))
+}
+
+/// What `send` prepared for one attachment before the order.
+enum Prepared {
+    RefSize(i64),
+    Copied { upload: String, media_type: String },
+    Nothing,
+}
+
+/// The bytes and media type of a file attachment the caller may read, of a message of the team.
+fn team_file(caller: &dyn Host, id: &str, team: &str) -> Result<(Vec<u8>, String), String> {
+    let unknown = || error("a2a.unknown_file", 404, "no file of your team with this id that you may read", "Pass the file_id of an attachment of a message you sent or received, or upload the file.", json!({ "file": id }));
+    let a = caller.get(id).ok().filter(|o| has_type(o, "a2a:Attachment") && first_ref(o, "ref").is_none()).ok_or_else(unknown)?;
+    let message = first_ref(&a, "message").ok_or_else(unknown)?;
+    team_message(caller, &message, team).map_err(|_| unknown())?;
+    let media_type = a.get("content").and_then(|c| c.get("mediaType")).and_then(Value::as_str).unwrap_or("application/octet-stream").to_string();
+    Ok((caller.content(id)?, media_type))
 }
 
 /// A message the caller may read, of the given team.

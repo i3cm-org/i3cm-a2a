@@ -89,17 +89,20 @@ pub enum Attach {
     Message { name: String, id: String },
     /// A file: a completed upload of the caller.
     File { name: String, upload: String, media_type: String },
+    /// A copy of a file attachment the caller may read.
+    Copy { name: String, id: String },
 }
 
 impl Attach {
     pub fn name(&self) -> &str {
         match self {
-            Attach::Message { name, .. } | Attach::File { name, .. } => name,
+            Attach::Message { name, .. } | Attach::File { name, .. } | Attach::Copy { name, .. } => name,
         }
     }
 }
 
-/// Reads `attachments`: entries `{name, message_id}` or `{name, upload, media_type?}`. Names are
+/// Reads `attachments`: entries `{name, message_id}`, `{name, upload, media_type?}` or
+/// `{name, file}` (a copy of a file attachment). Names are
 /// unique without regard to case, at most 256 characters, without control characters; directory
 /// parts are dropped. `size` is output only.
 pub fn attachments(given: Option<&Value>, l: &Limits) -> Result<Vec<Attach>, String> {
@@ -131,10 +134,12 @@ pub fn attachments(given: Option<&Value>, l: &Limits) -> Result<Vec<Attach>, Str
         seen.push(k);
         let message = o.get("message_id").and_then(Value::as_str);
         let upload = o.get("upload").and_then(Value::as_str);
-        out.push(match (message, upload) {
-            (Some(id), None) => Attach::Message { name, id: id.to_string() },
-            (None, Some(u)) => Attach::File { name, upload: u.to_string(), media_type: o.get("media_type").and_then(Value::as_str).unwrap_or("application/octet-stream").to_string() },
-            _ => return Err(wrong("exactly one of message_id and upload")),
+        let file = o.get("file").and_then(Value::as_str);
+        out.push(match (message, upload, file) {
+            (Some(id), None, None) => Attach::Message { name, id: id.to_string() },
+            (None, Some(u), None) => Attach::File { name, upload: u.to_string(), media_type: o.get("media_type").and_then(Value::as_str).unwrap_or("application/octet-stream").to_string() },
+            (None, None, Some(f)) => Attach::Copy { name, id: f.to_string() },
+            _ => return Err(wrong("exactly one of message_id, upload and file")),
         });
     }
     Ok(out)
