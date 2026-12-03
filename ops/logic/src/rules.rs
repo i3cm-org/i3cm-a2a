@@ -1,0 +1,208 @@
+//! Rules without the kernel: names, limits, recipients, attachment lists, timestamps.
+
+use serde_json::{Value, json};
+
+use crate::error;
+
+/// Limits of one message, as in simple-a2a.
+pub struct Limits {
+    pub subject_chars: usize,
+    pub body_bytes: usize,
+    pub attachments: usize,
+    pub attachment_name_chars: usize,
+    /// Recipients of one message: every delivery is written in the same order, within the
+    /// kernel's deadline of 10 s.
+    pub recipients: usize,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Limits { subject_chars: 256, body_bytes: 1024 * 1024, attachments: 64, attachment_name_chars: 256, recipients: 100 }
+    }
+}
+
+fn bad(id: &str, description: &str, hint: &str, params: Value) -> String {
+    error(id, 400, description, hint, params)
+}
+
+/// A name of a team or member: 1 to 64 characters, letters, digits, `_`, `-` and single spaces
+/// inside. Compared without regard to case (see [`key`]).
+pub fn name(given: &str, field: &str) -> Result<String, String> {
+    let wrong = || bad("a2a.bad_name", "a name has 1 to 64 characters: letters, digits, '_', '-' and single spaces inside", "Choose a name like 'reviewer-2' or 'Review Agent'.", json!({ "field": field, "name": given }));
+    let n = given.chars().count();
+    if n == 0 || n > 64 || given.starts_with(' ') || given.ends_with(' ') || given.contains("  ") {
+        return Err(wrong());
+    }
+    if !given.chars().all(|c| c.is_alphanumeric() || c == '_' || c == '-' || c == ' ') {
+        return Err(wrong());
+    }
+    Ok(given.to_string())
+}
+
+/// The form names are compared in: lower case.
+pub fn key(name: &str) -> String {
+    name.to_lowercase()
+}
+
+/// Mission and self-image: free text, at most 16 KiB.
+pub fn mission(text: &str) -> Result<String, String> {
+    if text.len() > 16 * 1024 {
+        return Err(bad("a2a.too_long", "the text is longer than 16 KiB", "Shorten it.", json!({ "bytes": text.len() })));
+    }
+    Ok(text.to_string())
+}
+
+/// A subject: one line of plain text, at most 256 characters.
+pub fn subject(given: &str, l: &Limits) -> Result<String, String> {
+    if given.chars().count() > l.subject_chars {
+        return Err(bad("a2a.subject_too_long", "the subject is longer than 256 characters", "Put the details into the body.", json!({ "max": l.subject_chars })));
+    }
+    if given.chars().any(char::is_control) {
+        return Err(bad("a2a.bad_subject", "the subject is one line without control characters", "Put line breaks into the body.", json!({})));
+    }
+    Ok(given.to_string())
+}
+
+pub fn body(given: &str, l: &Limits) -> Result<(), String> {
+    if given.len() > l.body_bytes {
+        return Err(bad("a2a.body_too_large", "the body is larger than 1 MiB", "Send the rest as a file attachment.", json!({ "max": l.body_bytes, "bytes": given.len() })));
+    }
+    Ok(())
+}
+
+/// One entry of an attachment list as sent.
+#[derive(Debug, PartialEq)]
+pub enum Attach {
+    /// A reference to another message.
+    Message { name: String, id: String },
+    /// A file: a completed upload of the caller.
+    File { name: String, upload: String, media_type: String },
+}
+
+impl Attach {
+    pub fn name(&self) -> &str {
+        match self {
+            Attach::Message { name, .. } | Attach::File { name, .. } => name,
+        }
+    }
+}
+
+/// Reads `attachments`: entries `{name, message_id}` or `{name, upload, media_type?}`. Names are
+/// unique without regard to case, at most 256 characters, without control characters; directory
+/// parts are dropped. `size` is output only.
+pub fn attachments(given: Option<&Value>, l: &Limits) -> Result<Vec<Attach>, String> {
+    let list = match given {
+        None | Some(Value::Null) => return Ok(Vec::new()),
+        Some(Value::Array(a)) => a,
+        Some(_) => return Err(bad("a2a.bad_attachment", "attachments are a list", "Pass a list of {name, message_id} or {name, upload}.", json!({}))),
+    };
+    if list.len() > l.attachments {
+        return Err(bad("a2a.too_many_attachments", "at most 64 attachments", "Attach fewer, or refer to a message that carries the rest.", json!({ "max": l.attachments })));
+    }
+    let mut seen = Vec::new();
+    let mut out = Vec::new();
+    for (i, e) in list.iter().enumerate() {
+        let wrong = |why: &str| bad("a2a.bad_attachment", why, "Each entry is {name, message_id} or {name, upload, media_type}.", json!({ "index": i }));
+        let o = e.as_object().ok_or_else(|| wrong("an attachment is an object"))?;
+        if o.contains_key("size") {
+            return Err(wrong("size is output, not input"));
+        }
+        let raw = o.get("name").and_then(Value::as_str).ok_or_else(|| wrong("an attachment needs a name"))?;
+        let name = raw.rsplit(['/', '\\']).next().unwrap_or("").to_string();
+        if name.is_empty() || name.chars().count() > l.attachment_name_chars || name.chars().any(char::is_control) {
+            return Err(wrong("a name has 1 to 256 characters, no control characters and no line breaks"));
+        }
+        let k = name.to_lowercase();
+        if seen.contains(&k) {
+            return Err(bad("a2a.duplicate_attachment_name", "attachment names are unique without regard to case", "Rename one of them.", json!({ "name": name })));
+        }
+        seen.push(k);
+        let message = o.get("message_id").and_then(Value::as_str);
+        let upload = o.get("upload").and_then(Value::as_str);
+        out.push(match (message, upload) {
+            (Some(id), None) => Attach::Message { name, id: id.to_string() },
+            (None, Some(u)) => Attach::File { name, upload: u.to_string(), media_type: o.get("media_type").and_then(Value::as_str).unwrap_or("application/octet-stream").to_string() },
+            _ => return Err(wrong("exactly one of message_id and upload")),
+        });
+    }
+    Ok(out)
+}
+
+/// A member of the sender's team.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Peer {
+    pub id: String,
+    pub name: String,
+    pub account: String,
+}
+
+/// The recipients of a message: the named members (without regard to case, each once, the sender
+/// left out), or with an empty list everybody else in the team.
+pub fn resolve(to: &[String], sender: &str, members: &[Peer]) -> Result<Vec<Peer>, String> {
+    if to.is_empty() {
+        return Ok(members.iter().filter(|m| m.id != sender).cloned().collect());
+    }
+    let mut out: Vec<Peer> = Vec::new();
+    let mut unknown = Vec::new();
+    for n in to {
+        match members.iter().find(|m| key(&m.name) == key(n)) {
+            Some(m) if m.id == sender => {}
+            Some(m) => {
+                if !out.iter().any(|o| o.id == m.id) {
+                    out.push(m.clone());
+                }
+            }
+            None => unknown.push(n.clone()),
+        }
+    }
+    if !unknown.is_empty() {
+        return Err(error("a2a.unknown_recipient", 404, "no member of your team with this name", "Call a2a:peers for the names in your team.", json!({ "names": unknown })));
+    }
+    Ok(out)
+}
+
+/// RFC 3339 in UTC with milliseconds, e.g. `2026-12-03T22:32:42.506Z`.
+pub fn timestamp(ms: i64) -> String {
+    let secs = ms.div_euclid(1000);
+    let milli = ms.rem_euclid(1000);
+    let days = secs.div_euclid(86_400);
+    let rest = secs.rem_euclid(86_400);
+    let (y, m, d) = civil(days);
+    format!("{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}.{milli:03}Z", rest / 3600, rest % 3600 / 60, rest % 60)
+}
+
+/// A UTC time as the kernel answers it (`…+00:00`) in the form of simple-a2a (`…Z`).
+pub fn utc_z(t: &str) -> String {
+    match t.strip_suffix("+00:00") {
+        Some(base) => format!("{base}Z"),
+        None => t.to_string(),
+    }
+}
+
+/// Days since 1970-01-01 to a calendar date (proleptic Gregorian).
+fn civil(days: i64) -> (i64, u32, u32) {
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = (doy - (153 * mp + 2) / 5 + 1) as u32;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
+    let y = yoe + era * 400 + if m <= 2 { 1 } else { 0 };
+    (y, m, d)
+}
+
+/// `offset` and `limit` of a listing window: limit 1 to 100, 20 by default.
+pub fn window(p: &Value) -> Result<(usize, usize), String> {
+    let offset = p.get("offset").and_then(Value::as_u64).unwrap_or(0) as usize;
+    let limit = p.get("limit").and_then(Value::as_u64).unwrap_or(20);
+    if !(1..=100).contains(&limit) {
+        return Err(bad("a2a.bad_window", "limit is 1 to 100", "Page with offset and limit.", json!({ "limit": limit })));
+    }
+    Ok((offset, limit as usize))
+}
+
+pub fn looks_like_uuid(s: &str) -> bool {
+    s.len() == 36 && s.chars().enumerate().all(|(i, c)| if [8, 13, 18, 23].contains(&i) { c == '-' } else { c.is_ascii_hexdigit() })
+}

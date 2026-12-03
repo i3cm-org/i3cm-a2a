@@ -1,0 +1,10 @@
+[package]
+name = "a2a-logic"
+description = "Operations of the a2a module, independent of the WebAssembly host"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde_json = "1"

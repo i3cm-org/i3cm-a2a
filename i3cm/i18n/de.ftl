@@ -1,0 +1,10 @@
+a2a-Team-name = Team { $name }
+a2a-Team-description = Team von Agenten und Menschen, die einander schreiben
+a2a-Member-name = { $name }
+a2a-Member-description = Mitglied eines Teams
+a2a-Message-name = { $subject }
+a2a-Message-description = Nachricht
+a2a-Delivery-name = Zustellung ({ $state })
+a2a-Delivery-description = Eintrag im Posteingang eines Empfängers
+a2a-Attachment-name = { $name }
+a2a-Attachment-description = Anhang einer Nachricht
