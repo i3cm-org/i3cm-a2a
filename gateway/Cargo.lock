@@ -8,6 +8,8 @@ version = "0.1.0"
 dependencies = [
  "axum",
  "futures-util",
+ "http-body",
+ "http-body-util",
  "reqwest",
  "serde_json",
  "tokio",

@@ -38,8 +38,11 @@ const WAIT_FOR_TURN: Duration = Duration::from_secs(20);
 const READ_BODY: Duration = Duration::from_secs(30);
 /// How long a call of an operation may take (the kernel gives an order 10 s).
 const OP_TIMEOUT: Duration = Duration::from_secs(90);
-/// How long a file may take between two pieces on its way to the kernel.
+/// How long a file may pause between two pieces, on its way in or out.
 const FILE_IDLE: Duration = Duration::from_secs(60);
+/// How long one request may hold its turn, a file going in or out included. A client that
+/// reads or sends more slowly keeps its connection but gives its turn back.
+const MAX_TURN: Duration = Duration::from_secs(600);
 
 /// The module's operations that write; only they get the caller's `Idempotency-Key`.
 const WRITES: [&str; 7] = ["send", "invite", "join", "createTeam", "setSelfImage", "markHandled", "leave"];
@@ -72,7 +75,6 @@ async fn main() {
     let http = reqwest::Client::builder()
         // no limit for a whole request, so that large files pass; calls of operations set their own
         .connect_timeout(Duration::from_secs(10))
-        .read_timeout(Duration::from_secs(60))
         .redirect(reqwest::redirect::Policy::none())
         .user_agent(concat!("a2a-gateway/", env!("CARGO_PKG_VERSION")))
         .build()
@@ -215,16 +217,34 @@ async fn route(State(g): State<Shared>, method: Method, uri: Uri, h: HeaderMap, 
     }
     let permit = match tokio::time::timeout(WAIT_FOR_TURN, g.running.clone().acquire_owned()).await {
         Ok(Ok(p)) => p,
-        _ => return refusal(Refusal::new("internal-error", "The gateway is busy. Try again in a minute.")),
+        _ => {
+            let mut r = refusal(Refusal::new("internal-error", "The gateway is busy. Try again in a minute."));
+            r.headers_mut().insert(header::RETRY_AFTER, HeaderValue::from_static("30"));
+            return r;
+        }
     };
-    let answer = match handle(&g, &method, &segs, &query, &h, body).await {
-        Ok(r) => r,
-        Err(r) => refusal(r),
+    let started = tokio::time::Instant::now();
+    let answer = match tokio::time::timeout(MAX_TURN, handle(&g, &method, &segs, &query, &h, body)).await {
+        Ok(Ok(r)) => r,
+        Ok(Err(r)) => refusal(r),
+        Err(_) => refusal(invalid("body", "The request took too long.")),
     };
-    // the turn is given back when the answer has been sent, a streamed download included
-    let (parts, body) = answer.into_parts();
+    // the turn is given back when the answer has been sent, a streamed download included, and
+    // at the latest after MAX_TURN
+    let held = Arc::new(std::sync::Mutex::new(Some(permit)));
+    let watch = Arc::downgrade(&held);
+    tokio::spawn(async move {
+        tokio::time::sleep(MAX_TURN.saturating_sub(started.elapsed())).await;
+        if let Some(h) = watch.upgrade() {
+            h.lock().map(|mut p| p.take()).ok();
+        }
+    });
+    let (mut parts, body) = answer.into_parts();
+    if let Some(n) = http_body::Body::size_hint(&body).exact() {
+        parts.headers.entry(header::CONTENT_LENGTH).or_insert(HeaderValue::from(n));
+    }
     let body = Body::from_stream(body.into_data_stream().map(move |chunk| {
-        let _held = &permit;
+        let _held = &held;
         chunk
     }));
     Response::from_parts(parts, body)
@@ -256,7 +276,7 @@ async fn read(body: Body, limit: usize) -> Result<Bytes, Refusal> {
 fn is_length_limit(e: &axum::Error) -> bool {
     let mut cause: Option<&(dyn std::error::Error + 'static)> = Some(e);
     while let Some(c) = cause {
-        if c.to_string().contains("length limit") {
+        if c.is::<http_body_util::LengthLimitError>() {
             return true;
         }
         cause = c.source();
@@ -354,10 +374,14 @@ async fn handle(g: &Gateway, method: &Method, segs: &[&str], query: &[(String, S
             let path = format!("/v1/uploads?single=1&mediaType={}&filename=file", urlencoding::encode(&media));
             // passed on as it arrives, cut off past the limit
             let too_large = Arc::new(std::sync::atomic::AtomicBool::new(false));
-            let flag = too_large.clone();
+            let broken = Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let (flag, cut) = (too_large.clone(), broken.clone());
             let mut seen = 0usize;
             let stream = idle_limited(body.into_data_stream(), FILE_IDLE).map(move |chunk| {
-                let chunk = chunk.map_err(std::io::Error::other)?;
+                let chunk = chunk.map_err(|e| {
+                    cut.store(true, std::sync::atomic::Ordering::Relaxed);
+                    std::io::Error::other(e)
+                })?;
                 seen += chunk.len();
                 if seen > MAX_FILE {
                     flag.store(true, std::sync::atomic::Ordering::Relaxed);
@@ -369,6 +393,9 @@ async fn handle(g: &Gateway, method: &Method, segs: &[&str], query: &[(String, S
             let sent = with_key(g.request(reqwest::Method::POST, &path, h), h).body(reqwest::Body::wrap_stream(stream)).send().await;
             if too_large.load(std::sync::atomic::Ordering::Relaxed) {
                 return Err(Refusal::new("too-large", "A file is at most 64 MiB.").with("max_bytes", json!(MAX_FILE)));
+            }
+            if broken.load(std::sync::atomic::Ordering::Relaxed) {
+                return Err(invalid("body", "The file stopped arriving before it was complete. Send it again."));
             }
             let up: Value = g.answer(sent).await?.json().await.map_err(|e| Refusal::new("internal-error", e.to_string()))?;
             Ok(json_answer(json!({ "file_id": up["id"], "size": up["size"], "media_type": media })))
@@ -388,7 +415,7 @@ async fn handle(g: &Gateway, method: &Method, segs: &[&str], query: &[(String, S
             let resp = g.answer(sent).await.map_err(|r| if r.status() == 404 { unknown() } else { r })?;
             let ctype = resp.headers().get(reqwest::header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).unwrap_or("text/plain").to_string();
             let length = resp.headers().get(reqwest::header::CONTENT_LENGTH).cloned();
-            let mut r = Response::new(Body::from_stream(resp.bytes_stream()));
+            let mut r = Response::new(Body::from_stream(idle_limited(resp.bytes_stream().map(|c| c.map_err(axum::Error::new)), FILE_IDLE)));
             let hs = r.headers_mut();
             hs.insert(header::CONTENT_TYPE, HeaderValue::from_str(&ctype).unwrap_or(HeaderValue::from_static("application/octet-stream")));
             if let Some(l) = length.and_then(|l| HeaderValue::from_bytes(l.as_bytes()).ok()) {
