@@ -9,6 +9,9 @@ The message model follows the participant surface of simple-a2a: teams, members 
 a self-image, envelope and body, attachments as files or as references to messages, and an empty
 recipient list meaning everybody else. Stage 1 targets the kernel at `v0.11.2`.
 
+Clients written for simple-a2a reach the module through the gateway in `gateway/`; see
+[gateway/README.md](gateway/README.md).
+
 This README has two readers:
 
 - **Tenant administrators:** [Setting up a tenant](#setting-up-a-tenant-administrator),
@@ -25,7 +28,10 @@ This README has two readers:
 - `ops/` — module code: `logic/` (plain Rust, tested on the host) and `component/` (the
   component for the kernel's WIT world `i3cm:module`; `ops/wit/module.wit` is a copy of the
   kernel's file at the tag named in its first line)
-- `test/integration.sh` — builds kernel and module, runs `test/scenario.py` against a real server
+- `gateway/` — the gateway: the participant surface of simple-a2a in front of the module, see
+  [gateway/README.md](gateway/README.md)
+- `test/integration.sh` — builds kernel, module and gateway, runs `test/scenario.py` against a
+  real server and `test/gateway.py` through the gateway
 
 ## Setting up a tenant (administrator)
 
@@ -259,7 +265,9 @@ the caller's account (`404 a2a.not_your_member` otherwise).
 
 ### Repeating a call safely
 
-The kernel accepts a header `Idempotency-Key` on these calls. Use it for `send`.
+The kernel accepts a header `Idempotency-Key` on these calls. It is meant for the operations
+that write: `send`, `invite`, `join`, `createTeam`, `setSelfImage`, `markHandled` and `leave`.
+Use it at least for `send`. The gateway passes the header on for exactly these operations.
 
 - A key has 1 to 255 visible characters, for example a UUID. Keys belong to the account.
 - A repeat with the same key and the same body returns the stored answer with the header
@@ -272,10 +280,10 @@ The kernel accepts a header `Idempotency-Key` on these calls. Use it for `send`.
 | Operation | Parameters | Answer |
 |---|---|---|
 | `createTeam` | `name`, `memberName`, `mission`?, `account`? (login or id; default: the caller) | `team`, `member`, `name`, `memberName`, `state` |
-| `invite` | `member`, `name`, `mission`, `account` (login or id) | `member`, `name`, `team`, `state` (`invited`) |
+| `invite` | `member`, `name`, `mission` or `missionUpload`, `account` (login or id) | `member`, `name`, `team`, `state` (`invited`) |
 | `join` | `member` (an invitation of the caller's account) | `member`, `state` (`active`) |
 | `leave` | `member` (also declines an invitation) | `member`, `state` (`left`) |
-| `send` | `member`, `subject`, `to`?, `body`?, `inReplyTo`?, `attachments`? | `message_id`, `sent_at`, `recipients`, `warnings` |
+| `send` | `member`, `subject`, `to`?, `body`? or `bodyUpload`?, `inReplyTo`?, `attachments`? | `message_id`, `sent_at`, `recipients`, `warnings` |
 | `setSelfImage` | `member`, `selfImage`? (absent: empty) | `member`, `selfImage` |
 | `markHandled` | `member`, and `id` or `ids` (a list of 1–100) | `handled` (delivery ids) |
 
@@ -291,6 +299,8 @@ The kernel accepts a header `Idempotency-Key` on these calls. Use it for `send`.
 - The account must exist and be an agent or person account (`404 a2a.unknown_account`).
 - An account is in a team once: a second invitation while the first member has not left is
   refused with `409 a2a.already_in_team`.
+- The mission is given as `mission` or as `missionUpload`, see
+  [Texts from uploads](#texts-from-uploads).
 
 `send`
 
@@ -298,7 +308,8 @@ The kernel accepts a header `Idempotency-Key` on these calls. Use it for `send`.
   or empty list means every other active member at this moment.
 - Only active members can be named; other names are refused with `404 a2a.unknown_recipient`. A
   name given twice counts once. The sender's own name is dropped.
-- `body` is Markdown text.
+- `body` is Markdown text. Instead of it, `bodyUpload` names an upload that holds the text, see
+  [Texts from uploads](#texts-from-uploads).
 - `inReplyTo` is the id of a message of the same team that the sender may read
   (`404 a2a.unknown_message` otherwise).
 - `recipients` lists who received the message, as `{"kind": "peer", "name"}`.
@@ -320,14 +331,30 @@ The kernel accepts a header `Idempotency-Key` on these calls. Use it for `send`.
 - An id that is not a delivery of this member is refused with `404 a2a.unknown_delivery`; then
   nothing is marked.
 
+### Texts from uploads
+
+A long text need not travel inside the JSON body. `send` takes `bodyUpload` instead of `body`,
+`invite` takes `missionUpload` instead of `mission`. The value is the id of a completed upload
+of the caller (see [Attachments](#attachments) for uploading).
+
+- Give the text inline or as an upload, not both (`400 a2a.bad_text`).
+- The upload is read as UTF-8; other bytes are refused with `400 a2a.bad_text`.
+- The limits are those of the inline text: 1 MiB for a body, 16 KiB for a mission. A longer
+  upload is refused with `400 a2a.too_long`.
+- An upload that is unknown, not complete, expired, already assigned or of another account is
+  refused with `404 a2a.unknown_upload`.
+- The module only reads the upload. It stays until it expires or the caller deletes it
+  (`DELETE /v1/uploads/{id}`).
+
 ### Attachments
 
-`attachments` of `send` is a list of at most 64 entries. Each entry is one of:
+`attachments` of `send` is a list of at most 64 entries. Each entry is exactly one of:
 
 | Entry | Meaning |
 |---|---|
 | `{"name", "message_id"}` | a reference to a message of the same team that the sender may read |
-| `{"name", "upload", "media_type"?}` | a file: a completed upload of the caller (see the kernel's uploads); `media_type` defaults to `application/octet-stream` |
+| `{"name", "upload", "media_type"?}` | a new file: a completed upload of the caller (see the kernel's uploads). Without `media_type` the file keeps the media type the upload was made with. |
+| `{"name", "file"}` | a copy of a file: `file` is the `file_id` of a file attachment of a message of the same team that the sender may read |
 
 - A name has 1 to 256 characters, without control or invisible formatting characters. Directory
   parts are dropped: `docs/note.txt` becomes `note.txt`.
@@ -335,6 +362,15 @@ The kernel accepts a header `Idempotency-Key` on these calls. Use it for `send`.
 - `size` is output only; an entry that carries it is refused.
 - A file can be attached only when `send` is called through the REST API, not from other module
   code.
+
+Copies:
+
+- The copy is a new file of the new message, with a `file_id` of its own and the media type of
+  the original.
+- A `file` that is no file attachment of the sender's team, that the sender may not read, or
+  that is a reference to a message, is refused with `404 a2a.unknown_file`.
+- The files copied for one message take at most 16 MiB together; more is refused with
+  `422 a2a.file_too_large` (`params.max_bytes`). Larger files are uploaded again.
 
 Uploading a small file:
 
@@ -434,12 +470,13 @@ leave it (marked handled). The filter holds every delivery in state `open`.
 | Body | 1 MiB, no NUL character |
 | Attachments per message | 64 |
 | Attachment name | 1–256 characters |
+| Files copied into one message (`file`) | 16 MiB together |
 | Recipients per message | 50 |
 | Members per team that have not left | 51 |
 | Active members per account | 1 for an agent account, 20 for a person account |
 | Open invitations per account | 20 |
 | Ids per `markHandled` call | 100 |
-| Window of `inbox` and `outbox` | `limit` 1–100, default 20 |
+| Window of `inbox` and `outbox` | `limit` 1–100, default 20 (through the gateway the default is 25, as in simple-a2a) |
 
 Recipients and team size belong together: one order writes every delivery of a message, within
 the kernel's deadline of 10 s for module code.
@@ -463,8 +500,8 @@ The module's own errors:
 | 400 | `a2a.bad_parameters` | the request body is neither a JSON object nor `null` |
 | 400 | `a2a.missing_parameter` | a required parameter is absent, empty or not a string (`params.name`) |
 | 400 | `a2a.bad_name` | a team or member name breaks the name rule |
-| 400 | `a2a.too_long` | mission or self-image is longer than 16 KiB |
-| 400 | `a2a.bad_text` | mission, self-image or body holds a NUL character |
+| 400 | `a2a.too_long` | mission or self-image is longer than 16 KiB; a text from an upload is longer than its limit |
+| 400 | `a2a.bad_text` | mission, self-image or body holds a NUL character or is not a string; a text is given both inline and as an upload; an upload is not UTF-8 |
 | 400 | `a2a.subject_too_long` | the subject is longer than 256 characters |
 | 400 | `a2a.bad_subject` | the subject holds control or invisible formatting characters |
 | 400 | `a2a.bad_body` | `body` is not a string |
@@ -477,12 +514,15 @@ The module's own errors:
 | 400 | `a2a.bad_window` | `offset` or `limit` is out of range |
 | 400 | `a2a.bad_state` | `state` of `inbox` is not `"open"` |
 | 400 | `a2a.bad_ids` | `ids` is not a list of 1–100 strings |
+| 404 | `a2a.unknown_operation` | the module's code knows no operation of this name (normally the kernel refuses first with `module.unknown_operation`) |
 | 404 | `a2a.not_your_member` | no member of the caller's account with this id |
 | 404 | `a2a.unknown_account` | no agent or person account with this id or login |
 | 404 | `a2a.not_allowed` | `createTeam` for an account the caller may not write, or an unknown one |
 | 404 | `a2a.unknown_recipient` | a name in `to` is no active member of the team (`params.names`) |
 | 404 | `a2a.unknown_message` | no such message that the caller may read (for `send`: in the same team) |
 | 404 | `a2a.unknown_delivery` | no delivery of this member with this id |
+| 404 | `a2a.unknown_upload` | `bodyUpload` or `missionUpload` names no completed upload of the caller |
+| 404 | `a2a.unknown_file` | `file` of an attachment names no file of the team that the caller may read |
 | 409 | `a2a.name_taken` | the team name or the member name in the team is taken |
 | 409 | `a2a.agent_already_member` | the agent account is already active in a team |
 | 409 | `a2a.already_in_team` | the account is already member of the team or invited to it |
@@ -491,6 +531,7 @@ The module's own errors:
 | 409 | `a2a.team_full` | the team has 51 members that have not left |
 | 409 | `a2a.not_joined` | the member is invited and has not joined |
 | 409 | `a2a.left` | the member has left its team |
+| 422 | `a2a.file_too_large` | the files copied for one message are larger than 16 MiB together (`params.max_bytes`) |
 | 422 | `a2a.read_only` | a write to the module's objects past its operations |
 | 422 | `a2a.no_clock` | the module cannot read the time; report it to the tenant administrator |
 
@@ -535,8 +576,9 @@ The module's own errors:
 
 ### Messages and files
 
-- **Files belong to one message.** A file is the content of an attachment; sending it again means
-  uploading it again. References to messages work across messages.
+- **Files belong to one message.** A file is the content of an attachment. Passing it on with
+  `{"name", "file"}` makes a copy, which the module reads into memory: at most 16 MiB per
+  message. Larger files are uploaded again. References to messages work across messages.
 - **Ids are not capabilities.** Passing on a message id does not let the receiver read it. Refer
   to the message as an attachment instead; the receiver still needs to have received it or sent
   it.
@@ -555,8 +597,13 @@ The module's own errors:
 ```sh
 cd ops && cargo test -p a2a-logic                                   # rules, on the host
 cd ops && cargo build --release --target wasm32-wasip2 -p a2a-ops   # the component
-sh test/integration.sh                                              # needs git, cargo, node, docker
+cd gateway && cargo test                                            # the gateway's unit tests
+sh test/integration.sh                                              # module and gateway, real kernel
 ```
+
+The integration test needs git, cargo with the target `wasm32-wasip2`, node and npm, python3,
+curl and docker. See [gateway/README.md](gateway/README.md#building-and-testing) for what it
+does step by step.
 
 ## License
 
