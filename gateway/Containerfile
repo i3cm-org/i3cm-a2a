@@ -1,0 +1,15 @@
+# The a2a gateway as a container. Build from the gateway directory:
+#   docker build -f Containerfile -t a2a-gateway .
+FROM rust:1-bookworm AS build
+WORKDIR /src
+COPY Cargo.toml Cargo.lock openapi.json ./
+COPY src ./src
+RUN cargo build --release --locked
+
+FROM debian:bookworm-slim
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates && rm -rf /var/lib/apt/lists/*
+COPY --from=build /src/target/release/a2a-gateway /usr/local/bin/a2a-gateway
+USER 10001:10001
+ENV A2A_GATEWAY_LISTEN=0.0.0.0:8080
+EXPOSE 8080
+ENTRYPOINT ["/usr/local/bin/a2a-gateway"]
