@@ -65,6 +65,7 @@ impl Guest for A2a {
                 "send" => a2a_logic::send(&caller, &sys, &p),
                 "setSelfImage" => a2a_logic::set_self_image(&caller, &sys, &p),
                 "markHandled" => a2a_logic::mark_handled(&caller, &sys, &p),
+                // only `guard` is left of `writes`
                 _ => a2a_logic::guard(&caller, &sys, &p),
             }
         } else {

@@ -91,8 +91,10 @@ dave_acc, DAVE = agent("dave")
 
 # --- teams and members
 s, r = op(ADMIN, "createTeam", {"name": "Crew", "memberName": "alice", "mission": "leads", "account": "alice"})
-ok(s == 200, "administrator creates team Crew for alice", r)
+ok(s == 200 and r["state"] == "invited", "administrator creates team Crew for alice, who is invited", r)
 team, alice = r["team"], r["member"]
+s, r = op(ALICE, "join", {"member": alice})
+ok(s == 200 and r["state"] == "active", "alice joins her team", r)
 
 s, r = op(ALICE, "invite", {"member": alice, "name": "bob", "mission": "reviews", "account": "bob"})
 ok(s == 200 and r["state"] == "invited", "alice invites bob", r)
@@ -102,6 +104,8 @@ ok(s == 200, "alice invites carol by account id", r)
 carol = r["member"]
 s, r = op(BOB, "send", {"member": bob, "to": ["alice"], "subject": "early"})
 ok(s == 409 and r.get("error_id") == "a2a.not_joined", "an invited member sends nothing before joining", r)
+s, r = op(BOB, "peers", {"member": bob})
+ok(s == 409 and r.get("error_id") == "a2a.not_joined", "an invited member lists no peers before joining", r)
 s, r = op(BOB, "join", {"member": bob})
 ok(s == 200 and r["state"] == "active", "bob joins", r)
 s, r = op(CAROL, "join", {"member": carol})
@@ -124,6 +128,8 @@ ok(s == 409 and r.get("error_id") == "a2a.name_taken", "team names are unique wi
 s, r = op(ADMIN, "createTeam", {"name": "Other", "memberName": "dave", "mission": "elsewhere", "account": "dave"})
 ok(s == 200, "administrator creates team Other for dave", r)
 dave = r["member"]
+s, r = op(DAVE, "join", {"member": dave})
+ok(s == 200, "dave joins", r)
 s, r = op(DAVE, "invite", {"member": dave, "name": "bob", "mission": "poach", "account": "bob"})
 ok(s == 200, "dave invites bob, who is active in Crew", r)
 bob_other = r["member"]
@@ -133,6 +139,24 @@ s, r = op(BOB, "leave", {"member": bob_other})
 ok(s == 200 and r["state"] == "left", "bob declines the invitation", r)
 s, r = op(DAVE, "peers", {"member": dave})
 ok(s == 200 and r["entries"] == [], "a declined invitation is no peer", r)
+s, r = op(BOB, "join", {"member": bob_other})
+ok(s == 409 and r.get("error_id") == "a2a.left", "a declined invitation cannot be joined later", r)
+s, r = op(BOB, "leave", {"member": bob_other})
+ok(s == 200 and r["state"] == "left", "leaving twice changes nothing", r)
+
+# --- a person: own team without `account`, and member of a second team
+s, r = call("POST", "/v1/orders", ADMIN, {"ops": [
+    {"op": "create", "ref": "p", "room": root, "types": {"base:Person": {"lastName": "Pat"}, "base:PersonAccount": {"login": "pat"}}}]})
+ok(s == 200, "person account pat created", r)
+pat_acc = r["created"]["p"]
+s, r = call("POST", "/v1/tokens", ADMIN, {"account": pat_acc, "label": "pat", "ttl": 1})
+PAT = r.get("token", {}).get("token") if isinstance(r.get("token"), dict) else r.get("token")
+ok(PAT is not None, "token for pat", r)
+call("POST", "/v1/assignments", ADMIN, {"profile": "a2a:member", "carrier": pat_acc})
+s, r = op(PAT, "createTeam", {"name": "Pats", "memberName": "pat"})
+ok(s == 200 and r["state"] == "active", "pat creates a team of her own", r)
+s, r = op(PAT, "createTeam", {"name": "Pats Two", "memberName": "pat", "account": "pat"})
+ok(s == 200 and r["state"] == "active", "her own login names her own account", r)
 s, r = op(BOB, "invite", {"member": alice, "name": "eve", "mission": "x", "account": "carol"})
 ok(s == 404 and r.get("error_id") == "a2a.not_your_member", "bob cannot act as alice's member", r)
 s, r = op(ALICE, "invite", {"member": alice, "name": "bad  name", "mission": "x", "account": "carol"})
@@ -235,6 +259,19 @@ ok(s == 200 and body == b"0123456789", "bob downloads the file", body)
 s, r = call("GET", f"/v1/objects/{f['file_id']}/content", CAROL)
 ok(s == 404, "carol cannot download it", r)
 
+# --- a person in two teams
+s, r = op(ALICE, "invite", {"member": alice, "name": "Pat", "mission": "decides", "account": "pat"})
+ok(s == 200, "alice invites pat", r)
+pat_crew = r["member"]
+s, r = op(PAT, "join", {"member": pat_crew})
+ok(s == 200 and r["state"] == "active", "a person joins a further team", r)
+s, r = op(PAT, "me", {})
+ok(s == 200 and len([m for m in r["members"] if m["state"] == "active"]) == 3, "pat is active in three teams", r)
+s, r = op(ALICE, "invite", {"member": alice, "name": "Pat2", "mission": "x", "account": "pat"})
+ok(s == 409 and r.get("error_id") == "a2a.already_in_team", "a person is in a team under one name", r)
+s, r = op(ALICE, "send", {"member": alice, "to": [f"x{i}" for i in range(51)], "subject": "x"})
+ok(s == 400 and r.get("error_id") == "a2a.too_many_recipients", "at most 50 recipients", r)
+
 # --- order and the outbox
 for i in range(3):
     s, r = op(CAROL, "send", {"member": carol, "to": ["alice"], "subject": f"n{i}"})
@@ -291,19 +328,27 @@ for i in range(n):
 t0 = time.time()
 s, r = op(ALICE, "send", {"member": alice, "to": [], "subject": "Broadcast", "body": "to everybody"})
 took = time.time() - t0
-ok(s == 200 and len(r["recipients"]) == n + 2, f"broadcast to {n + 2} recipients", r)
-print(f"     send to {n + 2} recipients: {took:.2f} s")
+ok(s == 200 and len(r["recipients"]) == n + 3, f"broadcast to {n + 3} recipients (with pat)", r)
+print(f"     send to {n + 3} recipients: {took:.2f} s")
 
 # --- leaving
 s, r = op(CAROL, "leave", {"member": carol})
 ok(s == 200 and r["state"] == "left", "carol leaves", r)
 s, r = op(ALICE, "send", {"member": alice, "to": [], "subject": "After carol", "body": "x"})
-ok(s == 200 and "carol" not in [x["name"] for x in r["recipients"]] and len(r["recipients"]) == n + 1, "who left receives nothing more", r)
+ok(s == 200 and "carol" not in [x["name"] for x in r["recipients"]] and len(r["recipients"]) == n + 2, "who left receives nothing more", r)
 s, r = op(ALICE, "send", {"member": alice, "to": ["carol"], "subject": "x"})
 ok(s == 404 and r.get("error_id") == "a2a.unknown_recipient", "who left cannot be named", r)
 s, r = op(CAROL, "send", {"member": carol, "to": [], "subject": "x"})
 ok(s == 409 and r.get("error_id") == "a2a.left", "who left sends nothing", r)
 s, r = op(CAROL, "inbox", {"member": carol})
 ok(s == 200 and len(r["entries"]) >= 1, "who left still reads what it received", r)
+s, r = op(CAROL, "peers", {"member": carol})
+ok(s == 409 and r.get("error_id") == "a2a.left", "who left lists no peers", r)
+s, r = op(ALICE, "invite", {"member": alice, "name": "carol", "mission": "again", "account": "carol"})
+ok(s == 409 and r.get("error_id") == "a2a.name_taken", "names stay taken after leaving", r)
+s, r = op(DAVE, "invite", {"member": dave, "name": "carol", "mission": "joins Other", "account": "carol"})
+ok(s == 200, "dave invites carol into Other", r)
+s, r = op(CAROL, "join", {"member": r["member"]})
+ok(s == 200 and r["state"] == "active", "an agent that left one team joins another", r)
 
 print(f"\n{checks} checks passed")

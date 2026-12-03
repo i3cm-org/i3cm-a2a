@@ -41,12 +41,13 @@ cleanup() {
   docker rm -f "$pg" >/dev/null 2>&1 || true
 }
 trap cleanup EXIT INT TERM
-docker run -d --rm --name "$pg" -e POSTGRES_PASSWORD=it -p "127.0.0.1:$pg_port:5432" postgres:17 >/dev/null
+docker run -d --rm --name "$pg" -e POSTGRES_PASSWORD=it -p "127.0.0.1:$pg_port:5432" postgres:17@sha256:97fb53376be3e4fb1a8a61421daa69dcc3bf2fa39bda3259f5245f9a455af1a9 >/dev/null
 i=0
 until docker exec "$pg" pg_isready -U postgres >/dev/null 2>&1; do
   i=$((i + 1)); [ $i -lt 60 ] || { echo "PostgreSQL did not start" >&2; exit 1; }
   sleep 1
 done
+# the image restarts the server once after its first initialisation
 sleep 2
 
 export I3CM_DATABASE_URL="postgres://postgres:it@127.0.0.1:$pg_port/postgres"

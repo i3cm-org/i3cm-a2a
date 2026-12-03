@@ -191,6 +191,14 @@ pub fn utc_z(t: &str) -> String {
     }
 }
 
+/// A UTC time of the kernel (`2026-12-03T22:50:48.758123Z`, fractions of 0 to 9 digits, `Z` or
+/// `+00:00`) in a form that sorts as text: fractions padded to 9 digits.
+pub fn sortable_time(t: &str) -> String {
+    let t = t.strip_suffix('Z').or_else(|| t.strip_suffix("+00:00")).unwrap_or(t);
+    let (whole, frac) = t.split_once('.').unwrap_or((t, ""));
+    format!("{whole}.{frac:0<9}")
+}
+
 /// Days since 1970-01-01 to a calendar date (proleptic Gregorian).
 fn civil(days: i64) -> (i64, u32, u32) {
     let z = days + 719_468;

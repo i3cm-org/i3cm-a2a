@@ -35,8 +35,15 @@ pub fn team_limit() -> usize {
     Limits::default().recipients + 1
 }
 
-/// Members (teams) one account may hold at most.
+/// Active members (teams) one account may hold at most.
 const MEMBERS_PER_ACCOUNT: usize = 20;
+/// Open invitations one account may hold at most; declining frees one.
+const INVITATIONS_PER_ACCOUNT: usize = 20;
+
+/// States of a member.
+const INVITED: &str = "invited";
+const ACTIVE: &str = "active";
+const LEFT: &str = "left";
 /// Ids `markHandled` takes in one call.
 const HANDLED_PER_CALL: usize = 100;
 
@@ -68,7 +75,8 @@ pub fn has_type(obj: &Value, t: &str) -> bool {
 
 /// All ids at a reference end, paged through. A page may be shorter than asked while more
 /// follow (the kernel leaves out what the handle cannot read after paging), so this pages by
-/// fixed steps until a page comes back empty.
+/// fixed steps until a page comes back empty. A page of nothing but unreadable targets would end
+/// it early; the module reads only ends whose targets the handle reads in full.
 pub fn all_ends(h: &dyn Host, id: &str, end: &str) -> Result<Vec<String>, String> {
     const PAGE: u32 = 500;
     let mut out = Vec::new();
@@ -109,7 +117,7 @@ fn now(h: &dyn Host) -> Result<String, String> {
     let ms = h.now_ms()?;
     // before 2020: the clock is not set
     if ms < 1_577_836_800_000 {
-        return Err(error("a2a.no_clock", 500, "the module cannot read the time", "Report this to the tenant administrator.", json!({})));
+        return Err(error("a2a.no_clock", 422, "the module cannot read the time", "Report this to the tenant administrator.", json!({})));
     }
     Ok(rules::timestamp(ms))
 }
@@ -142,8 +150,8 @@ fn own_member(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Me, String
 fn active_member(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Me, String> {
     let me = own_member(caller, sys, p)?;
     match me.state.as_str() {
-        "active" => Ok(me),
-        "invited" => Err(error("a2a.not_joined", 409, "this member has not joined its team yet", "Call a2a:join with this member first, or a2a:leave to decline.", json!({ "member": me.id }))),
+        ACTIVE => Ok(me),
+        INVITED => Err(error("a2a.not_joined", 409, "this member has not joined its team yet", "Call a2a:join with this member first, or a2a:leave to decline.", json!({ "member": me.id }))),
         _ => Err(error("a2a.left", 409, "this member has left its team", "Ask a member of the team to invite you again under another name.", json!({ "member": me.id }))),
     }
 }
@@ -185,24 +193,46 @@ fn is_agent(obj: &Value) -> bool {
     !has_type(obj, "base:PersonAccount")
 }
 
+/// A member an account holds.
+struct Held {
+    id: String,
+    state: String,
+    team: String,
+}
+
 /// The members of an account with their state and team, read as the carrier.
-fn members_of(sys: &dyn Host, account_id: &str) -> Result<Vec<(String, String, String)>, String> {
+fn members_of(sys: &dyn Host, account_id: &str) -> Result<Vec<Held>, String> {
     let mut out = Vec::new();
     for id in all_ends(sys, account_id, "a2aMembers")? {
         let m = sys.get(&id)?;
-        out.push((id, attr_str(&m, "a2a:Member", "state"), first_ref(&m, "team").unwrap_or_default()));
+        out.push(Held { state: attr_str(&m, "a2a:Member", "state"), team: first_ref(&m, "team").unwrap_or_default(), id });
     }
     Ok(out)
 }
 
-/// The value of `slot`, unique in the tenant: an active member of an agent account holds the
-/// account's slot, so the kernel refuses a second one even when two calls race.
-fn slot(state: &str, agent: bool, account_id: &str, member_key: &str, member_id: &str) -> String {
-    match state {
-        "active" if agent => format!("agent:{account_id}"),
-        "left" => format!("left:{member_id}"),
-        _ => format!("member:{member_key}"),
-    }
+fn count(held: &[Held], state: &str) -> usize {
+    held.iter().filter(|h| h.state == state).count()
+}
+
+// Values of `slot`, unique in the tenant, so that the kernel refuses a second member even when two
+// calls race: the active member of an agent account holds the account's slot (one team), every
+// other member that has not left holds the slot of its team and account (once per team).
+fn agent_slot(account_id: &str) -> String {
+    format!("agent:{account_id}")
+}
+fn team_slot(team_id: &str, account_id: &str) -> String {
+    format!("team:{team_id}:{account_id}")
+}
+fn left_slot(member_id: &str) -> String {
+    format!("left:{member_id}")
+}
+
+fn too_many_invitations() -> String {
+    error("a2a.too_many_invitations", 409, "this account holds as many open invitations as allowed", "Ask the account to join or decline its invitations first.", json!({ "max": INVITATIONS_PER_ACCOUNT }))
+}
+
+fn too_many_members() -> String {
+    error("a2a.too_many_members", 409, "this account is active in as many teams as allowed", "Leave a team you no longer need.", json!({ "max": MEMBERS_PER_ACCOUNT }))
 }
 
 fn agent_already_member() -> String {
@@ -212,8 +242,9 @@ fn agent_already_member() -> String {
 // ---------------------------------------------------------------------------------------------
 // Operations that write (as the carrier)
 
-/// Creates a team with its first member, active at once. A caller creates one for its own
-/// account; for another account it must be able to write that account (a tenant administrator).
+/// Creates a team with its first member. A caller creates one for its own account, whose member is
+/// active at once; for another account it must be able to write that account (a tenant
+/// administrator), and that account's member is invited until the account joins.
 pub fn create_team(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Value, String> {
     let name = rules::name(required(p, "name")?, "name")?;
     let member_name = rules::name(required(p, "memberName")?, "memberName")?;
@@ -225,7 +256,8 @@ pub fn create_team(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Value
             // one answer for "no such account" and "not yours", so that the call reveals nothing
             let not_allowed = || error("a2a.not_allowed", 404, "you may create a team only for your own account or one you administer", "Leave out `account`, or ask a tenant administrator.", json!({ "account": given }));
             let (id, obj) = account(sys, given).map_err(|_| not_allowed())?;
-            if !caller.may(&id, "write")? {
+            // the caller's own login names the caller
+            if id != me && !caller.may(&id, "write")? {
                 return Err(not_allowed());
             }
             (id, obj)
@@ -235,12 +267,16 @@ pub fn create_team(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Value
         return Err(error("a2a.unknown_account", 404, "teams are for agent and person accounts", "Call it with the token of an agent or a person.", json!({})));
     }
     let agent = is_agent(&account_obj);
+    let own = account_id == me;
     let held = members_of(sys, &account_id)?;
-    if agent && held.iter().any(|(_, s, _)| s == "active") {
+    if own && agent && count(&held, ACTIVE) > 0 {
         return Err(agent_already_member());
     }
-    if held.len() >= MEMBERS_PER_ACCOUNT {
-        return Err(error("a2a.too_many_members", 409, "this account holds as many members as allowed", "Leave a team you no longer need; names stay taken.", json!({ "max": MEMBERS_PER_ACCOUNT })));
+    if own && count(&held, ACTIVE) >= MEMBERS_PER_ACCOUNT {
+        return Err(too_many_members());
+    }
+    if !own && count(&held, INVITED) >= INVITATIONS_PER_ACCOUNT {
+        return Err(too_many_invitations());
     }
     let team_key = rules::key(&name);
     let found = sys.query("a2a:Team", &json!({ "equals": { "key": team_key } }))?;
@@ -248,14 +284,24 @@ pub fn create_team(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Value
         return Err(error("a2a.name_taken", 409, "a team with this name exists", "Choose another name; names stay taken for good.", json!({ "name": name })));
     }
     let member_key = format!("{team_key}/{}", rules::key(&member_name));
+    // the team's id is known only after its creation: the first slot names the team by its key
+    let (state, first_slot) = match (own, agent) {
+        (true, true) => (ACTIVE, agent_slot(&account_id)),
+        _ => (if own { ACTIVE } else { INVITED }, team_slot(&format!("key:{team_key}"), &account_id)),
+    };
     let ops = json!([
         { "op": "create", "ref": "team", "room": "a2a", "types": { "a2a:Team": { "name": name, "key": team_key } } },
-        { "op": "create", "ref": "member", "room": "a2a", "types": { "a2a:Member": { "name": member_name, "key": member_key, "mission": mission, "state": "active", "slot": slot("active", agent, &account_id, &member_key, "") } } },
+        { "op": "create", "ref": "member", "room": "a2a", "types": { "a2a:Member": { "name": member_name, "key": member_key, "mission": mission, "state": state, "slot": first_slot } } },
         { "op": "link", "reference": "a2a:Member.team", "from": "member", "to": "team" },
         { "op": "link", "reference": "a2a:Member.account", "from": "member", "to": account_id },
     ]);
     let done = sys.order(&ops)?;
-    Ok(json!({ "team": done["team"], "member": done["member"], "name": name, "memberName": member_name, "state": "active" }))
+    if !first_slot.starts_with("agent:") {
+        // now that the team has its id: the slot every later check uses
+        let (team, member) = (done["team"].as_str().unwrap_or_default(), done["member"].as_str().unwrap_or_default());
+        sys.order(&json!([{ "op": "update", "id": member, "types": { "a2a:Member": { "slot": team_slot(team, &account_id) } } }]))?;
+    }
+    Ok(json!({ "team": done["team"], "member": done["member"], "name": name, "memberName": member_name, "state": state }))
 }
 
 /// Invites an existing account (made by a tenant administrator, with its token) into the
@@ -267,15 +313,15 @@ pub fn invite(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Value, Str
     let mission = rules::mission(required(p, "mission")?, "mission")?;
     let (account_id, _) = account(sys, required(p, "account")?)?;
     let held = members_of(sys, &account_id)?;
-    if held.iter().any(|(_, s, t)| *t == me.team && s != "left") {
+    if held.iter().any(|h| h.team == me.team && h.state != LEFT) {
         return Err(error("a2a.already_in_team", 409, "this account is already member of the team or invited to it", "Call a2a:peers for the members of your team.", json!({})));
     }
-    if held.len() >= MEMBERS_PER_ACCOUNT {
-        return Err(error("a2a.too_many_members", 409, "this account holds as many members as allowed", "Ask the account to leave a team it no longer needs.", json!({ "max": MEMBERS_PER_ACCOUNT })));
+    if count(&held, INVITED) >= INVITATIONS_PER_ACCOUNT {
+        return Err(too_many_invitations());
     }
     let mut in_team = 0;
     for id in all_ends(sys, &me.team, "members")? {
-        if attr_str(&sys.get(&id)?, "a2a:Member", "state") != "left" {
+        if attr_str(&sys.get(&id)?, "a2a:Member", "state") != LEFT {
             in_team += 1;
         }
     }
@@ -289,42 +335,51 @@ pub fn invite(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Value, Str
         return Err(error("a2a.name_taken", 409, "this name is taken in the team", "Choose another name; names stay taken for good.", json!({ "name": name })));
     }
     let ops = json!([
-        { "op": "create", "ref": "member", "room": "a2a", "types": { "a2a:Member": { "name": name, "key": key, "mission": mission, "state": "invited", "slot": slot("invited", false, &account_id, &key, "") } } },
+        { "op": "create", "ref": "member", "room": "a2a", "types": { "a2a:Member": { "name": name, "key": key, "mission": mission, "state": INVITED, "slot": team_slot(&me.team, &account_id) } } },
         { "op": "link", "reference": "a2a:Member.team", "from": "member", "to": me.team },
         { "op": "link", "reference": "a2a:Member.account", "from": "member", "to": account_id },
     ]);
-    let done = sys.order(&ops)?;
-    Ok(json!({ "member": done["member"], "name": name, "team": me.team, "state": "invited" }))
+    let done = sys.order(&ops).map_err(|e| if kernel_error_id(&e).is_some_and(|id| id.ends_with("not_unique")) { error("a2a.already_in_team", 409, "this account is already member of the team or invited to it", "Call a2a:peers for the members of your team.", json!({})) } else { e })?;
+    Ok(json!({ "member": done["member"], "name": name, "team": me.team, "state": INVITED }))
 }
 
 /// Accepts an invitation: the member becomes active and receives messages from then on.
 pub fn join(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Value, String> {
     let me = own_member(caller, sys, p)?;
     match me.state.as_str() {
-        "active" => return Ok(json!({ "member": me.id, "state": "active" })),
-        "left" => return Err(error("a2a.left", 409, "this member has left its team", "Ask a member of the team to invite you again under another name.", json!({ "member": me.id }))),
+        ACTIVE => return Ok(json!({ "member": me.id, "state": ACTIVE })),
+        LEFT => return Err(error("a2a.left", 409, "this member has left its team", "Ask a member of the team to invite you again under another name.", json!({ "member": me.id }))),
         _ => {}
     }
     let account_id = caller.me();
     let agent = is_agent(&sys.get(&account_id)?);
-    if agent && members_of(sys, &account_id)?.iter().any(|(id, s, _)| s == "active" && *id != me.id) {
+    let held = members_of(sys, &account_id)?;
+    if agent && held.iter().any(|h| h.state == ACTIVE && h.id != me.id) {
         return Err(agent_already_member());
     }
-    let new_slot = slot("active", agent, &account_id, &me.key, &me.id);
-    sys.order(&json!([{ "op": "update", "id": me.id, "types": { "a2a:Member": { "state": "active", "slot": new_slot } } }]))
-        .map_err(|e| if e.contains("not_unique") { agent_already_member() } else { e })?;
-    Ok(json!({ "member": me.id, "state": "active" }))
+    if count(&held, ACTIVE) >= MEMBERS_PER_ACCOUNT {
+        return Err(too_many_members());
+    }
+    let new_slot = if agent { agent_slot(&account_id) } else { team_slot(&me.team, &account_id) };
+    sys.order(&json!([{ "op": "update", "id": me.id, "types": { "a2a:Member": { "state": ACTIVE, "slot": new_slot } } }]))
+        .map_err(|e| if kernel_error_id(&e).is_some_and(|id| id.ends_with("not_unique")) { agent_already_member() } else { e })?;
+    Ok(json!({ "member": me.id, "state": ACTIVE }))
 }
 
 /// Leaves the team, or declines an invitation. The member keeps its name and its history; it
 /// receives nothing more. Repeating it changes nothing.
 pub fn leave(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Value, String> {
     let me = own_member(caller, sys, p)?;
-    if me.state != "left" {
-        let s = slot("left", false, "", &me.key, &me.id);
-        sys.order(&json!([{ "op": "update", "id": me.id, "types": { "a2a:Member": { "state": "left", "slot": s } } }]))?;
+    if me.state != LEFT {
+        sys.order(&json!([{ "op": "update", "id": me.id, "types": { "a2a:Member": { "state": LEFT, "slot": left_slot(&me.id) } } }]))?;
     }
-    Ok(json!({ "member": me.id, "state": "left" }))
+    Ok(json!({ "member": me.id, "state": LEFT }))
+}
+
+/// The `error_id` of an error the kernel answered as JSON.
+fn kernel_error_id(e: &str) -> Option<String> {
+    // the kernel may also answer plain text
+    serde_json::from_str::<Value>(e).ok()?.get("error_id")?.as_str().map(String::from)
 }
 
 /// Sends a message to active members of the sender's team. An empty `to` means every other active
@@ -355,11 +410,14 @@ pub fn send(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Value, Strin
     let mut members = Vec::new();
     for id in all_ends(sys, &me.team, "members")? {
         let m = sys.get(&id)?;
-        if attr_str(&m, "a2a:Member", "state") == "active" {
+        if attr_str(&m, "a2a:Member", "state") == ACTIVE {
             members.push(rules::Peer { id: id.clone(), name: attr_str(&m, "a2a:Member", "name"), account: first_ref(&m, "account").unwrap_or_default() });
         }
     }
     let resolved = rules::resolve(&to, &me.id, &members)?;
+    if resolved.len() > limits.recipients {
+        return Err(bad("a2a.too_many_recipients", "too many recipients for one message", "Send to fewer at a time.", json!({ "max": limits.recipients, "given": resolved.len() })));
+    }
     let mut warnings = Vec::new();
     if resolved.is_empty() && to.is_empty() {
         warnings.push(json!({ "warning_id": "a2a.nobody_else", "description": "nobody else in your team is active: the message reached nobody", "hint": "Invite somebody first, then send." }));
@@ -483,9 +541,9 @@ pub fn mark_handled(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Valu
         let delivery = if has_type(&obj, "a2a:Delivery") {
             (first_ref(&obj, "recipient").as_deref() == Some(me.id.as_str())).then(|| (id.clone(), obj))
         } else if has_type(&obj, "a2a:Message") {
-            // a message has at most as many deliveries as a message has recipients
+            // read as the caller, the end lists only the caller's own deliveries (one per member)
             let mut found = None;
-            for d in all_ends(sys, id, "deliveries")? {
+            for d in all_ends(caller, id, "deliveries")? {
                 let o = sys.get(&d)?;
                 if first_ref(&o, "recipient").as_deref() == Some(me.id.as_str()) {
                     found = Some((d, o));
@@ -549,6 +607,11 @@ fn member_entry(id: &str, m: &Value) -> Value {
 /// The others in the member's team that have not left, with their state.
 pub fn peers(caller: &dyn Host, p: &Value) -> Result<Value, String> {
     let (id, m) = readable_own_member(caller, p)?;
+    match attr_str(&m, "a2a:Member", "state").as_str() {
+        LEFT => return Err(error("a2a.left", 409, "this member has left its team", "Its messages stay readable through a2a:inbox and a2a:outbox.", json!({ "member": id }))),
+        INVITED => return Err(error("a2a.not_joined", 409, "this member has not joined its team yet", "Call a2a:join with this member first, or a2a:leave to decline.", json!({ "member": id }))),
+        _ => {}
+    }
     let team = first_ref(&m, "team").unwrap_or_default();
     let mut out = Vec::new();
     for other in all_ends(caller, &team, "members")? {
@@ -556,7 +619,7 @@ pub fn peers(caller: &dyn Host, p: &Value) -> Result<Value, String> {
             continue;
         }
         let o = caller.get(&other)?;
-        if attr_str(&o, "a2a:Member", "state") != "left" {
+        if attr_str(&o, "a2a:Member", "state") != LEFT {
             out.push(member_entry(&other, &o));
         }
     }
@@ -587,7 +650,7 @@ pub fn inbox(caller: &dyn Host, p: &Value) -> Result<Value, String> {
             .into_iter()
             .filter(|d| first_ref(d, "recipient").as_deref() == Some(id.as_str()))
             .collect();
-        open.sort_by(|a, b| created(b).cmp(created(a)).then_with(|| b["id"].as_str().cmp(&a["id"].as_str())));
+        open.sort_by(|a, b| created(b).cmp(&created(a)).then_with(|| b["id"].as_str().cmp(&a["id"].as_str())));
         for d in open.iter().skip(offset).take(limit) {
             out.push(inbox_entry(caller, d)?);
         }
@@ -604,8 +667,8 @@ pub fn inbox(caller: &dyn Host, p: &Value) -> Result<Value, String> {
     Ok(json!({ "entries": out }))
 }
 
-fn created(o: &Value) -> &str {
-    o.get("created_at").and_then(Value::as_str).unwrap_or_default()
+fn created(o: &Value) -> String {
+    rules::sortable_time(o.get("created_at").and_then(Value::as_str).unwrap_or_default())
 }
 
 fn inbox_entry(caller: &dyn Host, d: &Value) -> Result<Value, String> {

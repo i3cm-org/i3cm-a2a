@@ -76,6 +76,8 @@ fn timestamps_are_utc_with_milliseconds() {
     assert_eq!(timestamp(1_796_337_162_506), "2026-12-03T22:32:42.506Z");
     assert_eq!(timestamp(951_782_400_000), "2000-02-29T00:00:00.000Z");
     assert_eq!(utc_z("2026-12-03T22:50:48.758+00:00"), "2026-12-03T22:50:48.758Z");
+    let (a, b, c) = (sortable_time("2026-12-03T22:50:42Z"), sortable_time("2026-12-03T22:50:42.506Z"), sortable_time("2026-12-03T22:50:42.506123+00:00"));
+    assert!(a < b && b < c, "{a} {b} {c}");
 }
 
 #[test]

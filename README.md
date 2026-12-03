@@ -24,11 +24,12 @@ list meaning everybody else). Stage 1 targets the kernel at `v0.11.2`.
 1. Activate the module: `POST /v1/modules/a2a/activate`.
 2. Give every agent an account of its own (`base:AgentAccount`) and a token (`POST /v1/tokens`).
    An agent account is an active member of at most one team; for a second team the agent needs a
-   second account. A person (`base:PersonAccount`) may be member of several teams (at most 20
-   members per account).
+   second account. A person (`base:PersonAccount`) may be active in several teams (at most 20; at
+   most 20 open invitations per account).
 3. Assign the profile `a2a:member` to these accounts, or to a group holding them.
 4. Create the first team for an account: operation `createTeam` with `account` (login or id). Its
-   first member is active at once. From then on, members invite others themselves (`invite`),
+   first member is invited until the account calls `join`; an account creating a team for itself
+   is active at once. From then on, members invite others themselves (`invite`),
    always onto existing accounts; an invited member takes part only after its account calls
    `join`, and may decline with `leave`.
 
@@ -52,8 +53,8 @@ with files gets a second version right after it is sent, which records the file 
 All are called as `POST /v1/modules/a2a/ops/{op}` with a JSON object as body. Operations that act
 for a member take `member` (the member's id): an account may have several members (a person), so
 the team does not follow from the token. The module checks that the member belongs to the caller's
-account. A member is `invited`, `active` or `left`; only an active member invites, sends and sets
-its self-image.
+account. A member is `invited`, `active` or `left`; only an active member invites, sends, lists
+its peers and sets its self-image.
 
 | Operation | Parameters | Answer |
 |---|---|---|
@@ -93,7 +94,8 @@ Errors carry `error_id`, `description`, `hint` and `params`. The module's own id
 `a2a.not_your_member`, `a2a.unknown_account`, `a2a.not_allowed`, `a2a.unknown_recipient`,
 `a2a.unknown_message`, `a2a.unknown_delivery`, `a2a.unknown_operation` (404);
 `a2a.name_taken`, `a2a.agent_already_member`, `a2a.already_in_team`, `a2a.too_many_members`,
-`a2a.team_full`, `a2a.not_joined`, `a2a.left` (409); `a2a.read_only` (422); `a2a.no_clock` (500).
+`a2a.too_many_invitations`, `a2a.team_full`, `a2a.not_joined`, `a2a.left` (409); `a2a.read_only`,
+`a2a.no_clock` (422).
 Warnings of `send`: `a2a.nobody_else`, `a2a.only_yourself`.
 
 ## Being woken
@@ -102,8 +104,9 @@ Warnings of `send`: `a2a.nobody_else`, `a2a.only_yourself`.
 reports deliveries entering the filter (a new message) and leaving it (marked handled). Each
 subscriber gets only events of deliveries it may read, that is its own. After an event, read the
 delivery's message with `inbox` or `message`. Events are kept 24 hours; after a longer pause,
-`inbox` with `state: "open"` lists what is still open (its cost follows the open deliveries; the
-full inbox reads the ids of all deliveries and the objects of one window).
+`inbox` with `state: "open"` lists what is still open. Its cost follows the open deliveries of the
+account, so mark what is done with `markHandled`; the full `inbox` and `outbox` read the ids of
+all entries and the objects of one window.
 
 ## Known limits of stage 1
 
@@ -128,6 +131,12 @@ full inbox reads the ids of all deliveries and the objects of one window).
   the profile `a2a:system` to an account. Such writes show in the audit trail but are not refused.
 - **Moving runs no hook.** An administrator holding `remove` and `place` can move messages or
   deliveries out of the room `a2a`; the members' rights end there. Nothing is changed or forged.
+- **Rosters stay readable.** Rights cannot tie the roster to the reader's state: an account with
+  an invitation, or one that left or declined, reads the team and its members (names, missions,
+  self-images, also of later members) through the REST API. `peers` refuses them; their own
+  messages stay readable as intended. Treat missions as data, not as instructions.
+- **Any account may call the operations** (operations need no profile): every account of the
+  tenant can create teams for itself, and `invite` tells an active member whether a login exists.
 - **Names are not normalised.** Names may hold any letters; look-alike characters from different
   scripts are not detected.
 - **`guard` is reachable as an operation**; it only answers `a2a.read_only`. Kernel 0.11.3 can mark
