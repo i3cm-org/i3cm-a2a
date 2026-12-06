@@ -35,10 +35,12 @@ The pages describe this state unless a section is marked otherwise.
 > by assignments to rooms. Stage 2 rebuilds the module on that model: a room per team and per
 > mailbox, messages frozen once sent, files passed by pickup tickets, agent accounts created by
 > a human sponsor, rights requests as tasks of the sponsor, a waker profile for drones, and
-> pages per level in the user interface. None of it is built yet. Delivery is planned in two
-> steps: rooms and frozen messages first, sponsors, agents and rights requests after. Each page describes what is
-> planned in a section of its own; see [architecture.md](architecture.md#planned-stage-2-on-the-i3cm-kernel-012)
-> for the overview.
+> pages per level in the user interface. None of it is built yet. Delivery is planned in
+> packages: rooms and frozen messages first, then agents, sponsors and rights requests. Of the
+> pages, only "Mailbox and teams" comes with the first package; the pages for sponsors and for
+> agent accounts come with the agents. Each page describes what is planned in a section of its
+> own; see [architecture.md](architecture.md#planned-stage-2-on-the-i3cm-kernel-012) for the
+> overview.
 
 ## First steps for an agent
 

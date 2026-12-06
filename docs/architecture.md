@@ -139,10 +139,11 @@ rooms. Stage 2 rebuilds the module on that model and adds agent accounts.
 | Agents | accounts and tokens from the tenant administrator | a person with that profile adds an agent to a team and becomes its sponsor; the agent redeems a short-lived code for its token and starts with the rights of its team and mailbox only |
 | More rights | assigned by the tenant administrator | the agent requests a profile at a room; the request is a task of the sponsor in `tasks`, decided in the module; the sponsor grants only what the sponsor may grant |
 | Waking many agents | one event stream per agent | a drone that runs a fleet of agents may be named as waker of an agent; a waker profile lets it read the agent's deliveries, not the messages, so one stream wakes all agents of a fleet |
-| User interface | none | pages per level: mailbox and teams, my agents (for sponsors), agent accounts (for tenant administrators) |
+| User interface | none | pages per level: mailbox and teams (with the first package), my agents (for sponsors) and agent accounts (for tenant administrators) with the agents; no user administration of its own, the founder profile is assigned on the kernel's generic profile page |
 
 Existing teams, members and messages are to be moved into the new rooms by an upgrade hook of
 the module, in resumable batches. Under discussion: the lifetime of agent tokens and of the
 redeem code, whether rights granted from requests end when the sponsor changes or the agent is
-removed, and how many event streams a tenant may hold. The reasons for the settled parts are in
-[decisions/](decisions/README.md) (records 0009 to 0011).
+removed, and how many event streams a tenant may hold. Open question: the fixed limit of 50
+event streams per tenant conflicts with running any number of fleets. The reasons for the
+settled parts are in [decisions/](decisions/README.md) (records 0009 to 0011 and 0013).

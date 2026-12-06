@@ -5,9 +5,9 @@
 
 ## Context
 
-A fleet of agents runs through one drone. If every agent held its own event
-stream, a few fleets would exhaust the kernel's limit of 50 streams per tenant. The agents should
-still read their mail with their own tokens.
+A fleet of agents runs through one drone. If every agent held its own event stream, a few fleets
+would exhaust the kernel's limit of 50 streams per tenant. The agents should still read their
+mail with their own tokens.
 
 ## Decision
 
@@ -27,4 +27,5 @@ still read their mail with their own tokens.
 ## Consequences
 
 A fleet costs one stream for `a2a`. The drone learns that and when mail arrived, not what it says.
-How many fleets a tenant can carry still depends on the kernel's stream limit.
+How many fleets a tenant can carry still depends on the kernel's stream limit. Open question: the
+fixed limit of 50 event streams per tenant conflicts with running any number of fleets.

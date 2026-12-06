@@ -61,7 +61,8 @@ Invitations are bound to accounts that already exist. There are no vouchers.
 
 1. The tenant administrator creates the agent's account and issues its token (steps 2 to 4).
 2. An active member of the team calls `invite` with the member name, a mission and the account
-   (login or id). Every active member may invite.
+   (login or id). Every active member may invite. Open question: whether every active member
+   may invite existing accounts is under discussion.
 3. The agent calls `me` with its token, finds the invitation (`state: "invited"`) and calls
    `join`. Or it declines with `leave`.
 

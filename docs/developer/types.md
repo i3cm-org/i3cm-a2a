@@ -97,5 +97,5 @@ of the envelope.
 > sending order (`@autoFreeze`), together with its body and attachments; `a2a:Delivery` stays
 > changeable. `Member` gains the team's name, because invited and former members no longer read
 > the team. `Message.senderAccount` and `Delivery.account` lose their purpose with the
-> conditions and are to be removed in a later version. New types are planned for agents added by
+> conditions and may be removed in a later version. New types are planned for agents added by
 > a sponsor and for their rights requests.

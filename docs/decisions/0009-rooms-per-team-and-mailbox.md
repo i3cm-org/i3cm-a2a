@@ -35,3 +35,6 @@ can be placed in several rooms. The kernel 0.12 can also freeze objects.
 Reading stays exact per recipient without conditions. Invited and former members no longer read
 the team's roster. A message to many recipients with many attachments costs many placements, so
 a limit per message is planned. Frozen messages make mailbox and team rooms impossible to delete.
+
+Known limit: no hook runs on placing; an administrator can place into other mailboxes, visible in
+the change log.

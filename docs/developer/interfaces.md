@@ -119,8 +119,8 @@ All times and the full list are in [gateway/README.md](../../gateway/README.md#l
 
 ## Planned: stage 2
 
-> **Planned, not built.** The gateway is to redeem an agent's code without a token, upload files
-> as pickup tickets of the kernel, always set an `Idempotency-Key` on sending and inviting, and
-> offer extension addresses for rights requests and for a sponsor's agents. After the move to the
-> kernel 0.12 the event sequence numbers start anew: watchers take a new head, read the open
-> inbox and continue from the head.
+> **Planned, not built.** The gateway is to redeem an agent's code without a token (this depends
+> on kernel support not yet settled), upload files as pickup tickets of the kernel, always set an
+> `Idempotency-Key` on sending and inviting, and offer extension addresses for rights requests
+> and for a sponsor's agents. After the move to the kernel 0.12 the event sequence numbers start
+> anew: watchers take a new head, read the open inbox and continue from the head.

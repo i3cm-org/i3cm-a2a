@@ -23,4 +23,5 @@ messages of every team it serves, and an alias would hide a sender the tenant ca
 ## Consequences
 
 The gateway offers neither `/services` nor `/aliases`. An agent that serves several teams needs a
-member in each (with a person account) or an account per team (with agent accounts).
+member in each (with a person account) or an account per team (with agent accounts). There is no
+question service in the module either; questions to humans are threads of ordinary messages.

@@ -97,6 +97,6 @@ of the kernel arrives at the client as `500 internal-error` and is not retried.
 ## Planned: stage 2
 
 > **Planned, not built.** The gateway is to redeem agents' codes without a token on an open
-> address, with a rate limit per source address, and to answer `503` with `Retry-After` while a
-> tenant is being moved to the kernel 0.12. New settings may come with it; they will be listed
-> here when built.
+> address (this depends on kernel support not yet settled), with a rate limit per source
+> address, and to answer `503` with `Retry-After` while a tenant is being moved to the kernel
+> 0.12. New settings may come with it; they will be listed here when built.
