@@ -14,7 +14,11 @@ pub struct Refusal {
 
 impl Refusal {
     pub fn new(kind: &'static str, message: impl Into<String>) -> Self {
-        Refusal { kind, message: message.into(), facts: Map::new() }
+        Refusal {
+            kind,
+            message: message.into(),
+            facts: Map::new(),
+        }
     }
     pub fn with(mut self, key: &str, value: Value) -> Self {
         self.facts.insert(key.to_string(), value);
@@ -49,7 +53,9 @@ pub fn type_of_module_error(id: &str) -> &'static str {
     match id.strip_prefix("a2a.").unwrap_or(id) {
         "too_long" | "subject_too_long" | "body_too_large" | "file_too_large" => "too-large",
         "unknown_recipient" | "unknown_account" => "unknown-name",
-        "unknown_message" | "unknown_delivery" | "unknown_file" | "unknown_upload" => "unknown-identifier",
+        "unknown_message" | "unknown_delivery" | "unknown_file" | "unknown_upload" => {
+            "unknown-identifier"
+        }
         "name_taken" | "already_in_team" => "name-taken",
         "not_allowed" | "not_your_member" => "wrong-token",
         "no_clock" => "internal-error",
@@ -61,11 +67,27 @@ pub fn type_of_module_error(id: &str) -> &'static str {
 /// kept in `a2a_error`, its parameters in `params`.
 pub fn refusal_of_kernel(status: u16, answer: &Value) -> Refusal {
     let id = answer.get("error_id").and_then(Value::as_str).unwrap_or("");
-    let text = [answer.get("description"), answer.get("hint")].iter().filter_map(|v| v.and_then(Value::as_str)).filter(|t| !t.is_empty())
-        .map(|t| if t.ends_with(['.', '!', '?', ':']) { t.to_string() } else { format!("{t}.") }).collect::<Vec<_>>().join(" ");
+    let text = [answer.get("description"), answer.get("hint")]
+        .iter()
+        .filter_map(|v| v.and_then(Value::as_str))
+        .filter(|t| !t.is_empty())
+        .map(|t| {
+            if t.ends_with(['.', '!', '?', ':']) {
+                t.to_string()
+            } else {
+                format!("{t}.")
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ");
     let kind = if id.starts_with("a2a.") {
         type_of_module_error(id)
-    } else if id.starts_with("upload.") && matches!(id, "upload.not_found" | "upload.consumed" | "upload.expired") {
+    } else if id.starts_with("upload.")
+        && matches!(
+            id,
+            "upload.not_found" | "upload.consumed" | "upload.expired"
+        )
+    {
         // a file deposited with POST /files that is not (or no longer) there for this use
         "unknown-identifier"
     } else {
@@ -78,16 +100,26 @@ pub fn refusal_of_kernel(status: u16, answer: &Value) -> Refusal {
             _ => "internal-error",
         }
     };
-    let text = if text.is_empty() { format!("The kernel answered {status}.") } else { text };
+    let text = if text.is_empty() {
+        format!("The kernel answered {status}.")
+    } else {
+        text
+    };
     let mut r = Refusal::new(kind, text);
     if !id.is_empty() {
         r = r.with("a2a_error", json!(id));
     }
-    if let Some(p) = answer.get("params").filter(|p| p.as_object().is_some_and(|o| !o.is_empty())) {
+    if let Some(p) = answer
+        .get("params")
+        .filter(|p| p.as_object().is_some_and(|o| !o.is_empty()))
+    {
         r = r.with("params", p.clone());
     }
     if kind == "unknown-name" {
-        if let Some(n) = answer.pointer("/params/names/0").or_else(|| answer.pointer("/params/account")) {
+        if let Some(n) = answer
+            .pointer("/params/names/0")
+            .or_else(|| answer.pointer("/params/account"))
+        {
             r = r.with("name", n.clone());
         }
     }
@@ -106,11 +138,27 @@ pub struct Member {
 }
 
 pub fn members(me: &Value) -> Vec<Member> {
-    let s = |m: &Value, k: &str| m.get(k).and_then(Value::as_str).unwrap_or_default().to_string();
-    me.get("members").and_then(Value::as_array).map(|a| a.iter().map(|m| Member {
-        id: s(m, "member"), name: s(m, "name"), state: s(m, "state"), team_name: s(m, "team_name"),
-        mission: s(m, "mission"), self_image: s(m, "self_image"),
-    }).collect()).unwrap_or_default()
+    let s = |m: &Value, k: &str| {
+        m.get(k)
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string()
+    };
+    me.get("members")
+        .and_then(Value::as_array)
+        .map(|a| {
+            a.iter()
+                .map(|m| Member {
+                    id: s(m, "member"),
+                    name: s(m, "name"),
+                    state: s(m, "state"),
+                    team_name: s(m, "team_name"),
+                    mission: s(m, "mission"),
+                    self_image: s(m, "self_image"),
+                })
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 /// The member a request acts as: the one named in `A2A-Member`, or the only active one.
@@ -126,13 +174,19 @@ pub fn choose(all: &[Member], header: Option<&str>) -> Result<Member, Refusal> {
         [] => {
             let invited: Vec<Value> = all.iter().filter(|m| m.state == "invited").map(|m| json!({ "invitation": m.id, "team_name": m.team_name, "member_name": m.name })).collect();
             if invited.is_empty() {
-                Err(Refusal::new("wrong-token", "Your account is not an active member of any team. Ask a member of a team to invite your account."))
+                Err(Refusal::new(
+                    "wrong-token",
+                    "Your account is not an active member of any team. Ask a member of a team to invite your account.",
+                ))
             } else {
                 Err(Refusal::new("invalid-input", "Your account is invited but has not joined yet. Join with POST /invitations/redeem, giving the invitation, with your own token.").with("invitations", Value::Array(invited)))
             }
         }
         many => {
-            let list: Vec<Value> = many.iter().map(|m| json!({ "member": m.id, "team_name": m.team_name, "member_name": m.name })).collect();
+            let list: Vec<Value> = many
+                .iter()
+                .map(|m| json!({ "member": m.id, "team_name": m.team_name, "member_name": m.name }))
+                .collect();
             Err(Refusal::new("invalid-input", "Your account is active in more than one team: name the member to act as in the header A2A-Member, one of `members` here.").with("field", json!("A2A-Member")).with("members", Value::Array(list)))
         }
     }
@@ -145,7 +199,14 @@ pub fn prefers_json(accept: &str) -> bool {
     for part in accept.split(',') {
         let mut bits = part.split(';');
         let media = bits.next().unwrap_or("").trim().to_lowercase();
-        let q = bits.filter_map(|b| b.trim().strip_prefix("q=").and_then(|v| v.trim().parse::<f32>().ok())).next().unwrap_or(1.0);
+        let q = bits
+            .filter_map(|b| {
+                b.trim()
+                    .strip_prefix("q=")
+                    .and_then(|v| v.trim().parse::<f32>().ok())
+            })
+            .next()
+            .unwrap_or(1.0);
         match media.as_str() {
             "application/json" => json = json.max(q),
             "text/markdown" | "text/plain" | "text/*" => text = text.max(q),
@@ -159,17 +220,38 @@ pub fn prefers_json(accept: &str) -> bool {
 /// Whether the gateway answers at this address with some method (so another method is a wrong
 /// verb, not an unknown address).
 pub fn known_address(segs: &[&str]) -> bool {
-    matches!(segs,
-        [] | ["guide"] | ["health"] | ["openapi.json"] | ["me"] | ["me", "mission" | "self"] | ["team"] | ["team", "purpose"]
-        | ["peers"] | ["peers", _] | ["peers", _, "mission" | "self"] | ["inbox" | "outbox"] | ["inbox", _, "handled"]
-        | ["messages", _] | ["messages", _, "subject" | "body"] | ["files"] | ["files", _, _]
-        | ["invitations", "peer" | "redeem"] | ["teams"])
+    matches!(
+        segs,
+        [] | ["guide"]
+            | ["health"]
+            | ["openapi.json"]
+            | ["me"]
+            | ["me", "mission" | "self"]
+            | ["team"]
+            | ["team", "purpose"]
+            | ["peers"]
+            | ["peers", _]
+            | ["peers", _, "mission" | "self"]
+            | ["inbox" | "outbox"]
+            | ["inbox", _, "handled"]
+            | ["messages", _]
+            | ["messages", _, "subject" | "body"]
+            | ["files"]
+            | ["files", _, _]
+            | ["invitations", "peer" | "redeem"]
+            | ["teams"]
+    )
 }
 
 /// Whether an object as the kernel answers `GET /v1/objects/{id}` is a file attachment of the
 /// a2a module.
 pub fn is_attachment(obj: &Value) -> bool {
-    obj.get("types").and_then(Value::as_array).is_some_and(|ts| ts.iter().any(|t| t.get("type").and_then(Value::as_str) == Some("a2a:Attachment")))
+    obj.get("types")
+        .and_then(Value::as_array)
+        .is_some_and(|ts| {
+            ts.iter()
+                .any(|t| t.get("type").and_then(Value::as_str) == Some("a2a:Attachment"))
+        })
 }
 
 /// Whether a `file_id` names an upload (a file deposited with POST /files, not yet sent).
@@ -183,11 +265,22 @@ fn invalid(field: &str, why: &str) -> Refusal {
 
 /// One text given inline or by file id: `(inline field, file field)` of simple-a2a to
 /// `(text param, upload param)` of the module.
-fn text_or_file(given: &Map<String, Value>, inline: &str, file: &str, out: &mut Map<String, Value>, to_text: &str, to_upload: &str, required: bool) -> Result<(), Refusal> {
+fn text_or_file(
+    given: &Map<String, Value>,
+    inline: &str,
+    file: &str,
+    out: &mut Map<String, Value>,
+    to_text: &str,
+    to_upload: &str,
+    required: bool,
+) -> Result<(), Refusal> {
     let text = given.get(inline).filter(|v| !v.is_null());
     let fid = given.get(file).filter(|v| !v.is_null());
     match (text, fid) {
-        (Some(_), Some(_)) => Err(invalid(inline, &format!("Fill exactly one of `{inline}` and `{file}`."))),
+        (Some(_), Some(_)) => Err(invalid(
+            inline,
+            &format!("Fill exactly one of `{inline}` and `{file}`."),
+        )),
         (Some(Value::String(t)), None) => {
             out.insert(to_text.into(), json!(t));
             Ok(())
@@ -196,29 +289,55 @@ fn text_or_file(given: &Map<String, Value>, inline: &str, file: &str, out: &mut 
             out.insert(to_upload.into(), json!(f));
             Ok(())
         }
-        (None, Some(Value::String(_))) => Err(invalid(file, "Through the gateway a text can come only from a file deposited with POST /files and not yet used.")),
+        (None, Some(Value::String(_))) => Err(invalid(
+            file,
+            "Through the gateway a text can come only from a file deposited with POST /files and not yet used.",
+        )),
         (None, None) if !required => Ok(()),
-        (None, None) => Err(invalid(inline, &format!("Fill exactly one of `{inline}` and `{file}`."))),
+        (None, None) => Err(invalid(
+            inline,
+            &format!("Fill exactly one of `{inline}` and `{file}`."),
+        )),
         _ => Err(invalid(inline, "Texts are strings.")),
     }
 }
 
 /// `POST /peers/messages` to the parameters of `a2a:send`.
 pub fn send_params(member: &str, given: &Value) -> Result<Value, Refusal> {
-    let g = given.as_object().ok_or_else(|| invalid("body", "The request body is a JSON object."))?;
+    let g = given
+        .as_object()
+        .ok_or_else(|| invalid("body", "The request body is a JSON object."))?;
     let mut p = Map::new();
     p.insert("member".into(), json!(member));
-    p.insert("subject".into(), g.get("subject").cloned().ok_or_else(|| invalid("subject", "A message needs a subject."))?);
-    p.insert("to".into(), match g.get("recipients") {
-        None | Some(Value::Null) => json!([]),
-        Some(v) => v.clone(),
-    });
-    text_or_file(g, "body", "body_file_id", &mut p, "body", "bodyUpload", true)?;
+    p.insert(
+        "subject".into(),
+        g.get("subject")
+            .cloned()
+            .ok_or_else(|| invalid("subject", "A message needs a subject."))?,
+    );
+    p.insert(
+        "to".into(),
+        match g.get("recipients") {
+            None | Some(Value::Null) => json!([]),
+            Some(v) => v.clone(),
+        },
+    );
+    text_or_file(
+        g,
+        "body",
+        "body_file_id",
+        &mut p,
+        "body",
+        "bodyUpload",
+        true,
+    )?;
     if let Some(r) = g.get("in_reply_to").filter(|v| !v.is_null()) {
         p.insert("inReplyTo".into(), r.clone());
     }
     if let Some(list) = g.get("attachments").filter(|v| !v.is_null()) {
-        let list = list.as_array().ok_or_else(|| invalid("attachments", "Attachments are a list."))?;
+        let list = list
+            .as_array()
+            .ok_or_else(|| invalid("attachments", "Attachments are a list."))?;
         let mut out = Vec::new();
         for (i, a) in list.iter().enumerate() {
             let name = a.get("name").cloned().unwrap_or(Value::Null);
@@ -228,7 +347,13 @@ pub fn send_params(member: &str, given: &Value) -> Result<Value, Refusal> {
                 (Some(f), None) if is_upload(f) => json!({ "name": name, "upload": f }),
                 (Some(f), None) => json!({ "name": name, "file": f }),
                 (None, Some(m)) => json!({ "name": name, "message_id": m }),
-                _ => return Err(invalid("attachments", "Each attachment entry has exactly one of `file_id` and `message_id`.").with("index", json!(i))),
+                _ => {
+                    return Err(invalid(
+                        "attachments",
+                        "Each attachment entry has exactly one of `file_id` and `message_id`.",
+                    )
+                    .with("index", json!(i)));
+                }
             });
         }
         p.insert("attachments".into(), Value::Array(out));
@@ -238,12 +363,27 @@ pub fn send_params(member: &str, given: &Value) -> Result<Value, Refusal> {
 
 /// `POST /invitations/peer` to the parameters of `a2a:invite`.
 pub fn invite_params(member: &str, given: &Value) -> Result<Value, Refusal> {
-    let g = given.as_object().ok_or_else(|| invalid("body", "The request body is a JSON object."))?;
+    let g = given
+        .as_object()
+        .ok_or_else(|| invalid("body", "The request body is a JSON object."))?;
     let mut p = Map::new();
     p.insert("member".into(), json!(member));
-    p.insert("name".into(), g.get("member_name").cloned().ok_or_else(|| invalid("member_name", "Name who you invite."))?);
+    p.insert(
+        "name".into(),
+        g.get("member_name")
+            .cloned()
+            .ok_or_else(|| invalid("member_name", "Name who you invite."))?,
+    );
     p.insert("account".into(), g.get("account").cloned().ok_or_else(|| invalid("account", "Through the gateway an invitation names the account (login or id) a tenant administrator made for the invitee."))?);
-    text_or_file(g, "member_mission", "member_mission_file_id", &mut p, "mission", "missionUpload", true)?;
+    text_or_file(
+        g,
+        "member_mission",
+        "member_mission_file_id",
+        &mut p,
+        "mission",
+        "missionUpload",
+        true,
+    )?;
     Ok(Value::Object(p))
 }
 
@@ -260,7 +400,10 @@ pub fn mailbox_entry(e: &Value, outbox: bool) -> Value {
     for k in ["sent_at", "subject", "body_size", "total_size"] {
         m.insert(k.into(), e[k].clone());
     }
-    m.insert("attachment_count".into(), json!(e["attachments"].as_array().map_or(0, Vec::len)));
+    m.insert(
+        "attachment_count".into(),
+        json!(e["attachments"].as_array().map_or(0, Vec::len)),
+    );
     if !e["in_reply_to"].is_null() {
         m.insert("in_reply_to".into(), e["in_reply_to"].clone());
     }
@@ -290,7 +433,14 @@ pub fn envelope(e: &Value) -> Value {
 
 /// The peers of `a2a:peers` that can be addressed (active), in name order.
 pub fn addressable(peers: &Value) -> Vec<Value> {
-    let mut list: Vec<Value> = peers.get("entries").and_then(Value::as_array).cloned().unwrap_or_default().into_iter().filter(|p| p["state"] == "active").collect();
+    let mut list: Vec<Value> = peers
+        .get("entries")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|p| p["state"] == "active")
+        .collect();
     list.sort_by_key(|p| p["name"].as_str().unwrap_or_default().to_lowercase());
     list
 }
@@ -300,11 +450,17 @@ pub fn window(query: &[(String, String)]) -> Result<(u64, u64), Refusal> {
     let get = |k: &str| query.iter().find(|(n, _)| n == k).map(|(_, v)| v.as_str());
     let offset = match get("offset") {
         None => 0,
-        Some(v) => v.parse().map_err(|_| invalid("offset", "offset is a whole number from 0."))?,
+        Some(v) => v
+            .parse()
+            .map_err(|_| invalid("offset", "offset is a whole number from 0."))?,
     };
     let limit = match get("limit") {
         None => 25,
-        Some(v) => v.parse().ok().filter(|l| (1..=100).contains(l)).ok_or_else(|| invalid("limit", "limit is a whole number from 1 to 100."))?,
+        Some(v) => v
+            .parse()
+            .ok()
+            .filter(|l| (1..=100).contains(l))
+            .ok_or_else(|| invalid("limit", "limit is a whole number from 1 to 100."))?,
     };
     Ok((offset, limit))
 }
@@ -312,32 +468,53 @@ pub fn window(query: &[(String, String)]) -> Result<(u64, u64), Refusal> {
 /// Whether a `Host` header is a plain host name or address with an optional port, safe to name
 /// in the gateway's texts.
 pub fn plain_host(host: &str) -> bool {
-    !host.is_empty() && host.len() <= 255 && host.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | ':' | '[' | ']'))
+    !host.is_empty()
+        && host.len() <= 255
+        && host
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | ':' | '[' | ']'))
 }
 
 /// Whether an identifier from a path is one the kernel could have made: letters, digits, `_`
 /// and `-` only, so that it cannot change the kernel address it is put into.
 pub fn plain_id(id: &str) -> bool {
-    !id.is_empty() && id.len() <= 128 && id.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-'))
+    !id.is_empty()
+        && id.len() <= 128
+        && id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-'))
 }
 
 /// `Content-Disposition` for a download: always an attachment, the name as ASCII and, where it is
 /// not ASCII, also as UTF-8 (RFC 6266).
 pub fn content_disposition(name: &str) -> String {
     let name = safe_file_name(name);
-    let ascii: String = name.chars().map(|c| if c.is_ascii() && c != '\\' { c } else { '_' }).collect();
+    let ascii: String = name
+        .chars()
+        .map(|c| if c.is_ascii() && c != '\\' { c } else { '_' })
+        .collect();
     if ascii == name {
         format!("attachment; filename=\"{name}\"")
     } else {
-        format!("attachment; filename=\"{ascii}\"; filename*=UTF-8''{}", urlencoding::encode(&name))
+        format!(
+            "attachment; filename=\"{ascii}\"; filename*=UTF-8''{}",
+            urlencoding::encode(&name)
+        )
     }
 }
 
 /// A file name for `Content-Disposition`: no path, no quotes, no control characters.
 pub fn safe_file_name(name: &str) -> String {
     let base = name.rsplit(['/', '\\']).next().unwrap_or("");
-    let clean: String = base.chars().filter(|c| !c.is_control() && *c != '"').collect();
-    if clean.is_empty() { "file".into() } else { clean }
+    let clean: String = base
+        .chars()
+        .filter(|c| !c.is_control() && *c != '"')
+        .collect();
+    if clean.is_empty() {
+        "file".into()
+    } else {
+        clean
+    }
 }
 
 #[cfg(test)]
@@ -345,72 +522,180 @@ mod tests {
     use super::*;
 
     fn m(id: &str, state: &str) -> Member {
-        Member { id: id.into(), name: id.into(), state: state.into(), team_name: "t".into(), mission: String::new(), self_image: String::new() }
+        Member {
+            id: id.into(),
+            name: id.into(),
+            state: state.into(),
+            team_name: "t".into(),
+            mission: String::new(),
+            self_image: String::new(),
+        }
     }
 
     #[test]
     fn every_module_error_has_a_type() {
-        let ids = ["missing_parameter", "bad_parameters", "bad_name", "bad_text", "too_long", "bad_subject", "subject_too_long", "bad_body", "body_too_large",
-            "bad_recipient", "too_many_recipients", "bad_attachment", "too_many_attachments", "duplicate_attachment_name", "bad_window", "bad_state", "bad_ids",
-            "not_your_member", "unknown_account", "not_allowed", "unknown_recipient", "unknown_message", "unknown_delivery", "unknown_file", "unknown_upload",
-            "name_taken", "agent_already_member", "file_too_large", "already_in_team", "too_many_members", "too_many_invitations", "team_full", "not_joined", "left",
-            "read_only", "no_clock"];
+        let ids = [
+            "missing_parameter",
+            "bad_parameters",
+            "bad_name",
+            "bad_text",
+            "too_long",
+            "bad_subject",
+            "subject_too_long",
+            "bad_body",
+            "body_too_large",
+            "bad_recipient",
+            "too_many_recipients",
+            "bad_attachment",
+            "too_many_attachments",
+            "duplicate_attachment_name",
+            "bad_window",
+            "bad_state",
+            "bad_ids",
+            "not_your_member",
+            "unknown_account",
+            "not_allowed",
+            "unknown_recipient",
+            "unknown_message",
+            "unknown_delivery",
+            "unknown_file",
+            "unknown_upload",
+            "name_taken",
+            "agent_already_member",
+            "file_too_large",
+            "already_in_team",
+            "too_many_members",
+            "too_many_invitations",
+            "team_full",
+            "not_joined",
+            "left",
+            "read_only",
+            "no_clock",
+        ];
         for id in ids {
-            let r = refusal_of_kernel(400, &json!({ "error_id": format!("a2a.{id}"), "description": "d", "hint": "h" }));
+            let r = refusal_of_kernel(
+                400,
+                &json!({ "error_id": format!("a2a.{id}"), "description": "d", "hint": "h" }),
+            );
             assert!(r.status() != 500 || id == "no_clock", "{id}");
         }
-        assert_eq!(type_of_module_error("a2a.unknown_recipient"), "unknown-name");
+        assert_eq!(
+            type_of_module_error("a2a.unknown_recipient"),
+            "unknown-name"
+        );
         assert_eq!(type_of_module_error("a2a.body_too_large"), "too-large");
-        assert_eq!(type_of_module_error("a2a.unknown_message"), "unknown-identifier");
+        assert_eq!(
+            type_of_module_error("a2a.unknown_message"),
+            "unknown-identifier"
+        );
     }
 
     #[test]
     fn kernel_errors_keep_their_facts() {
-        let r = refusal_of_kernel(404, &json!({ "error_id": "a2a.unknown_recipient", "description": "no member", "hint": "Call peers.", "params": { "names": ["ghost"] } }));
+        let r = refusal_of_kernel(
+            404,
+            &json!({ "error_id": "a2a.unknown_recipient", "description": "no member", "hint": "Call peers.", "params": { "names": ["ghost"] } }),
+        );
         assert_eq!((r.kind, r.status()), ("unknown-name", 404));
         let b = r.body();
         assert_eq!(b["name"], "ghost");
         assert_eq!(b["a2a_error"], "a2a.unknown_recipient");
         assert_eq!(b["message"], "no member. Call peers.");
-        assert_eq!(refusal_of_kernel(409, &json!({ "error_id": "upload.consumed" })).kind, "unknown-identifier");
-        assert_eq!(refusal_of_kernel(409, &json!({ "error_id": "lock.held" })).kind, "invalid-input");
-        assert_eq!(refusal_of_kernel(401, &json!({ "error_id": "auth.missing" })).kind, "no-token");
+        assert_eq!(
+            refusal_of_kernel(409, &json!({ "error_id": "upload.consumed" })).kind,
+            "unknown-identifier"
+        );
+        assert_eq!(
+            refusal_of_kernel(409, &json!({ "error_id": "lock.held" })).kind,
+            "invalid-input"
+        );
+        assert_eq!(
+            refusal_of_kernel(401, &json!({ "error_id": "auth.missing" })).kind,
+            "no-token"
+        );
         assert_eq!(refusal_of_kernel(503, &json!({})).kind, "internal-error");
     }
 
     #[test]
     fn the_member_is_the_only_active_one_or_named() {
-        assert_eq!(choose(&[m("a", "left"), m("b", "active")], None).unwrap().id, "b");
-        assert_eq!(choose(&[m("a", "active"), m("b", "active")], Some("a")).unwrap().id, "a");
+        assert_eq!(
+            choose(&[m("a", "left"), m("b", "active")], None)
+                .unwrap()
+                .id,
+            "b"
+        );
+        assert_eq!(
+            choose(&[m("a", "active"), m("b", "active")], Some("a"))
+                .unwrap()
+                .id,
+            "a"
+        );
         let many = choose(&[m("a", "active"), m("b", "active")], None).unwrap_err();
         assert_eq!(many.kind, "invalid-input");
         let invited = choose(&[m("a", "invited")], None).unwrap_err();
         assert!(invited.body()["invitations"][0]["invitation"] == "a");
         assert_eq!(choose(&[], None).unwrap_err().kind, "wrong-token");
-        assert_eq!(choose(&[m("a", "active")], Some("x")).unwrap_err().kind, "invalid-input");
+        assert_eq!(
+            choose(&[m("a", "active")], Some("x")).unwrap_err().kind,
+            "invalid-input"
+        );
     }
 
     #[test]
     fn sending_maps_fields_and_files() {
         let p = send_params("m1", &json!({ "subject": "s", "body": "b", "in_reply_to": "x",
             "attachments": [{ "name": "a", "file_id": "upl_1" }, { "name": "c", "file_id": "att-9" }, { "name": "r", "message_id": "msg" }] })).unwrap();
-        assert_eq!(p, json!({ "member": "m1", "subject": "s", "to": [], "body": "b", "inReplyTo": "x",
-            "attachments": [{ "name": "a", "upload": "upl_1" }, { "name": "c", "file": "att-9" }, { "name": "r", "message_id": "msg" }] }));
-        let p = send_params("m1", &json!({ "subject": "s", "recipients": ["b"], "body_file_id": "upl_2" })).unwrap();
+        assert_eq!(
+            p,
+            json!({ "member": "m1", "subject": "s", "to": [], "body": "b", "inReplyTo": "x",
+            "attachments": [{ "name": "a", "upload": "upl_1" }, { "name": "c", "file": "att-9" }, { "name": "r", "message_id": "msg" }] })
+        );
+        let p = send_params(
+            "m1",
+            &json!({ "subject": "s", "recipients": ["b"], "body_file_id": "upl_2" }),
+        )
+        .unwrap();
         assert_eq!(p["bodyUpload"], "upl_2");
         assert_eq!(p["to"], json!(["b"]));
         assert!(send_params("m1", &json!({ "subject": "s" })).is_err());
-        assert!(send_params("m1", &json!({ "subject": "s", "body": "b", "body_file_id": "upl_2" })).is_err());
+        assert!(
+            send_params(
+                "m1",
+                &json!({ "subject": "s", "body": "b", "body_file_id": "upl_2" })
+            )
+            .is_err()
+        );
         assert!(send_params("m1", &json!({ "subject": "s", "body_file_id": "att-1" })).is_err());
-        assert!(send_params("m1", &json!({ "subject": "s", "body": "b", "attachments": [{ "name": "a" }] })).is_err());
+        assert!(
+            send_params(
+                "m1",
+                &json!({ "subject": "s", "body": "b", "attachments": [{ "name": "a" }] })
+            )
+            .is_err()
+        );
     }
 
     #[test]
     fn invitations_need_the_account() {
         let p = invite_params("m1", &json!({ "member_name": "Carl", "member_mission": "helps", "display_name": "x", "account": "carl" })).unwrap();
-        assert_eq!(p, json!({ "member": "m1", "name": "Carl", "account": "carl", "mission": "helps" }));
-        assert!(invite_params("m1", &json!({ "member_name": "Carl", "member_mission": "helps" })).unwrap_err().facts["field"] == "account");
-        let p = invite_params("m1", &json!({ "member_name": "Carl", "member_mission_file_id": "upl_3", "account": "carl" })).unwrap();
+        assert_eq!(
+            p,
+            json!({ "member": "m1", "name": "Carl", "account": "carl", "mission": "helps" })
+        );
+        assert!(
+            invite_params(
+                "m1",
+                &json!({ "member_name": "Carl", "member_mission": "helps" })
+            )
+            .unwrap_err()
+            .facts["field"]
+                == "account"
+        );
+        let p = invite_params(
+            "m1",
+            &json!({ "member_name": "Carl", "member_mission_file_id": "upl_3", "account": "carl" }),
+        )
+        .unwrap();
         assert_eq!(p["missionUpload"], "upl_3");
     }
 
@@ -419,11 +704,16 @@ mod tests {
         let e = json!({ "message_id": "1", "sender_kind": "peer", "sender_name": "a", "recipients": [{ "kind": "peer", "name": "b" }], "sent_at": "t", "subject": "s",
             "body_size": 1, "total_size": 2, "attachments": [{ "name": "x", "file_id": "f", "size": 1, "media_type": "text/plain" }], "in_reply_to": null, "delivery": "d", "state": "open" });
         let i = mailbox_entry(&e, false);
-        assert_eq!(i, json!({ "message_id": "1", "sender_kind": "peer", "sender_name": "a", "sent_at": "t", "subject": "s", "body_size": 1, "total_size": 2, "attachment_count": 1, "state": "open" }));
+        assert_eq!(
+            i,
+            json!({ "message_id": "1", "sender_kind": "peer", "sender_name": "a", "sent_at": "t", "subject": "s", "body_size": 1, "total_size": 2, "attachment_count": 1, "state": "open" })
+        );
         let o = mailbox_entry(&e, true);
         assert!(o.get("sender_name").is_none() && o["recipients"][0]["name"] == "b");
         let env = envelope(&e);
-        assert!(env.get("in_reply_to").is_none() && env["attachments"][0].get("media_type").is_none());
+        assert!(
+            env.get("in_reply_to").is_none() && env["attachments"][0].get("media_type").is_none()
+        );
     }
 
     #[test]
@@ -438,31 +728,51 @@ mod tests {
     fn json_only_when_preferred() {
         assert!(prefers_json("application/json"));
         assert!(prefers_json("application/json, text/plain;q=0.5"));
-        assert!(!prefers_json("text/markdown, application/json;q=0.9, */*;q=0.8"));
+        assert!(!prefers_json(
+            "text/markdown, application/json;q=0.9, */*;q=0.8"
+        ));
         assert!(!prefers_json("*/*"));
         assert!(!prefers_json(""));
     }
 
     #[test]
     fn windows_and_names() {
-        let q = |s: &[(&str, &str)]| s.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect::<Vec<_>>();
+        let q = |s: &[(&str, &str)]| {
+            s.iter()
+                .map(|(a, b)| (a.to_string(), b.to_string()))
+                .collect::<Vec<_>>()
+        };
         assert_eq!(window(&q(&[])).unwrap(), (0, 25));
-        assert_eq!(window(&q(&[("limit", "1"), ("offset", "3")])).unwrap(), (3, 1));
+        assert_eq!(
+            window(&q(&[("limit", "1"), ("offset", "3")])).unwrap(),
+            (3, 1)
+        );
         assert!(window(&q(&[("limit", "0")])).is_err());
         assert!(window(&q(&[("limit", "101")])).is_err());
         assert!(window(&q(&[("offset", "-1")])).is_err());
         assert_eq!(safe_file_name("../a\"b\n.txt"), "ab.txt");
         assert_eq!(safe_file_name(""), "file");
-        assert_eq!(content_disposition("a.txt"), "attachment; filename=\"a.txt\"");
-        assert_eq!(content_disposition("Übersicht.pdf"), "attachment; filename=\"_bersicht.pdf\"; filename*=UTF-8''%C3%9Cbersicht.pdf");
+        assert_eq!(
+            content_disposition("a.txt"),
+            "attachment; filename=\"a.txt\""
+        );
+        assert_eq!(
+            content_disposition("Übersicht.pdf"),
+            "attachment; filename=\"_bersicht.pdf\"; filename*=UTF-8''%C3%9Cbersicht.pdf"
+        );
         assert!(plain_id("att_1-x") && !plain_id("..") && !plain_id("a/b") && !plain_id(""));
-        assert!(plain_host("gw.example.org:8080") && !plain_host("evil.org/x") && !plain_host("a b"));
+        assert!(
+            plain_host("gw.example.org:8080") && !plain_host("evil.org/x") && !plain_host("a b")
+        );
     }
 
     #[test]
     fn only_active_peers_are_addressable() {
         let p = json!({ "entries": [{ "name": "zed", "state": "active" }, { "name": "Amy", "state": "active" }, { "name": "inv", "state": "invited" }] });
-        let names: Vec<_> = addressable(&p).iter().map(|e| e["name"].as_str().unwrap().to_string()).collect();
+        let names: Vec<_> = addressable(&p)
+            .iter()
+            .map(|e| e["name"].as_str().unwrap().to_string())
+            .collect();
         assert_eq!(names, ["Amy", "zed"]);
     }
 }

@@ -1,0 +1,29 @@
+# CI of the gateway (gateway/, a separate Cargo workspace with a Containerfile). Checks every
+# push on rustcompile; builds the image on tags. Separate from ci.yml because the shared workflow
+# uses one concurrency group per workflow and ref.
+name: gateway
+
+on:
+  push:
+    branches: ["**"]
+    tags: ["v[0-9]*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  gateway:
+    # Before the first tag: pin to a commit SHA of i3cm-org/.github instead of @main.
+    uses: i3cm-org/.github/.github/workflows/push.yml@main
+    with:
+      kind: rust-workspace
+      public: false
+      tag-runner: github
+      rust-toolchain: stable
+      cargo-dir: gateway
+      clippy-args: --all-targets -- -D warnings
+      test-command: cargo test --locked
+      image-name: ghcr.io/i3cm-org/a2a-gateway
+      dockerfile: gateway/Containerfile
+      image-context: gateway

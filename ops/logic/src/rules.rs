@@ -17,7 +17,13 @@ pub struct Limits {
 
 impl Default for Limits {
     fn default() -> Self {
-        Limits { subject_chars: 256, body_bytes: 1024 * 1024, attachments: 64, attachment_name_chars: 256, recipients: 50 }
+        Limits {
+            subject_chars: 256,
+            body_bytes: 1024 * 1024,
+            attachments: 64,
+            attachment_name_chars: 256,
+            recipients: 50,
+        }
     }
 }
 
@@ -28,12 +34,22 @@ fn bad(id: &str, description: &str, hint: &str, params: Value) -> String {
 /// A name of a team or member: 1 to 64 characters, letters, digits, `_`, `-` and single spaces
 /// inside. Compared without regard to case (see [`key`]).
 pub fn name(given: &str, field: &str) -> Result<String, String> {
-    let wrong = || bad("a2a.bad_name", "a name has 1 to 64 characters: letters, digits, '_', '-' and single spaces inside", "Choose a name like 'reviewer-2' or 'Review Agent'.", json!({ "field": field, "name": given }));
+    let wrong = || {
+        bad(
+            "a2a.bad_name",
+            "a name has 1 to 64 characters: letters, digits, '_', '-' and single spaces inside",
+            "Choose a name like 'reviewer-2' or 'Review Agent'.",
+            json!({ "field": field, "name": given }),
+        )
+    };
     let n = given.chars().count();
     if n == 0 || n > 64 || given.starts_with(' ') || given.ends_with(' ') || given.contains("  ") {
         return Err(wrong());
     }
-    if !given.chars().all(|c| c.is_alphanumeric() || c == '_' || c == '-' || c == ' ') {
+    if !given
+        .chars()
+        .all(|c| c.is_alphanumeric() || c == '_' || c == '-' || c == ' ')
+    {
         return Err(wrong());
     }
     Ok(given.to_string())
@@ -47,10 +63,20 @@ pub fn key(name: &str) -> String {
 /// Mission and self-image: free text, at most 16 KiB, without NUL.
 pub fn mission(text: &str, field: &str) -> Result<String, String> {
     if text.len() > 16 * 1024 {
-        return Err(bad("a2a.too_long", "the text is longer than 16 KiB", "Shorten it.", json!({ "field": field, "bytes": text.len() })));
+        return Err(bad(
+            "a2a.too_long",
+            "the text is longer than 16 KiB",
+            "Shorten it.",
+            json!({ "field": field, "bytes": text.len() }),
+        ));
     }
     if text.contains('\0') {
-        return Err(bad("a2a.bad_text", "the text holds a NUL character", "Remove it.", json!({ "field": field })));
+        return Err(bad(
+            "a2a.bad_text",
+            "the text holds a NUL character",
+            "Remove it.",
+            json!({ "field": field }),
+        ));
     }
     Ok(text.to_string())
 }
@@ -64,20 +90,40 @@ fn invisible(c: char) -> bool {
 /// A subject: one line of plain text, at most 256 characters.
 pub fn subject(given: &str, l: &Limits) -> Result<String, String> {
     if given.chars().count() > l.subject_chars {
-        return Err(bad("a2a.subject_too_long", "the subject is longer than 256 characters", "Put the details into the body.", json!({ "max": l.subject_chars })));
+        return Err(bad(
+            "a2a.subject_too_long",
+            "the subject is longer than 256 characters",
+            "Put the details into the body.",
+            json!({ "max": l.subject_chars }),
+        ));
     }
     if given.chars().any(|c| c.is_control() || invisible(c)) {
-        return Err(bad("a2a.bad_subject", "the subject is one line without control or invisible formatting characters", "Put line breaks into the body.", json!({})));
+        return Err(bad(
+            "a2a.bad_subject",
+            "the subject is one line without control or invisible formatting characters",
+            "Put line breaks into the body.",
+            json!({}),
+        ));
     }
     Ok(given.to_string())
 }
 
 pub fn body(given: &str, l: &Limits) -> Result<(), String> {
     if given.len() > l.body_bytes {
-        return Err(bad("a2a.body_too_large", "the body is larger than 1 MiB", "Send the rest as a file attachment.", json!({ "max": l.body_bytes, "bytes": given.len() })));
+        return Err(bad(
+            "a2a.body_too_large",
+            "the body is larger than 1 MiB",
+            "Send the rest as a file attachment.",
+            json!({ "max": l.body_bytes, "bytes": given.len() }),
+        ));
     }
     if given.contains('\0') {
-        return Err(bad("a2a.bad_text", "the body holds a NUL character", "Remove it.", json!({ "field": "body" })));
+        return Err(bad(
+            "a2a.bad_text",
+            "the body holds a NUL character",
+            "Remove it.",
+            json!({ "field": "body" }),
+        ));
     }
     Ok(())
 }
@@ -88,7 +134,11 @@ pub enum Attach {
     /// A reference to another message.
     Message { name: String, id: String },
     /// A file: a completed upload of the caller.
-    File { name: String, upload: String, media_type: Option<String> },
+    File {
+        name: String,
+        upload: String,
+        media_type: Option<String>,
+    },
     /// A copy of a file attachment the caller may read.
     Copy { name: String, id: String },
 }
@@ -96,7 +146,9 @@ pub enum Attach {
 impl Attach {
     pub fn name(&self) -> &str {
         match self {
-            Attach::Message { name, .. } | Attach::File { name, .. } | Attach::Copy { name, .. } => name,
+            Attach::Message { name, .. }
+            | Attach::File { name, .. }
+            | Attach::Copy { name, .. } => name,
         }
     }
 }
@@ -109,36 +161,83 @@ pub fn attachments(given: Option<&Value>, l: &Limits) -> Result<Vec<Attach>, Str
     let list = match given {
         None | Some(Value::Null) => return Ok(Vec::new()),
         Some(Value::Array(a)) => a,
-        Some(_) => return Err(bad("a2a.bad_attachment", "attachments are a list", "Pass a list of {name, message_id} or {name, upload}.", json!({}))),
+        Some(_) => {
+            return Err(bad(
+                "a2a.bad_attachment",
+                "attachments are a list",
+                "Pass a list of {name, message_id} or {name, upload}.",
+                json!({}),
+            ));
+        }
     };
     if list.len() > l.attachments {
-        return Err(bad("a2a.too_many_attachments", "at most 64 attachments", "Attach fewer, or refer to a message that carries the rest.", json!({ "max": l.attachments })));
+        return Err(bad(
+            "a2a.too_many_attachments",
+            "at most 64 attachments",
+            "Attach fewer, or refer to a message that carries the rest.",
+            json!({ "max": l.attachments }),
+        ));
     }
     let mut seen = Vec::new();
     let mut out = Vec::new();
     for (i, e) in list.iter().enumerate() {
-        let wrong = |why: &str| bad("a2a.bad_attachment", why, "Each entry is {name, message_id} or {name, upload, media_type}.", json!({ "index": i }));
-        let o = e.as_object().ok_or_else(|| wrong("an attachment is an object"))?;
+        let wrong = |why: &str| {
+            bad(
+                "a2a.bad_attachment",
+                why,
+                "Each entry is {name, message_id} or {name, upload, media_type}.",
+                json!({ "index": i }),
+            )
+        };
+        let o = e
+            .as_object()
+            .ok_or_else(|| wrong("an attachment is an object"))?;
         if o.contains_key("size") {
             return Err(wrong("size is output, not input"));
         }
-        let raw = o.get("name").and_then(Value::as_str).ok_or_else(|| wrong("an attachment needs a name"))?;
+        let raw = o
+            .get("name")
+            .and_then(Value::as_str)
+            .ok_or_else(|| wrong("an attachment needs a name"))?;
         let name = raw.rsplit(['/', '\\']).next().unwrap_or("").to_string();
-        if name.is_empty() || name.chars().count() > l.attachment_name_chars || name.chars().any(|c| c.is_control() || invisible(c)) {
-            return Err(wrong("a name has 1 to 256 characters, no control characters and no line breaks"));
+        if name.is_empty()
+            || name.chars().count() > l.attachment_name_chars
+            || name.chars().any(|c| c.is_control() || invisible(c))
+        {
+            return Err(wrong(
+                "a name has 1 to 256 characters, no control characters and no line breaks",
+            ));
         }
         let k = name.to_lowercase();
         if seen.contains(&k) {
-            return Err(bad("a2a.duplicate_attachment_name", "attachment names are unique without regard to case", "Rename one of them.", json!({ "name": name })));
+            return Err(bad(
+                "a2a.duplicate_attachment_name",
+                "attachment names are unique without regard to case",
+                "Rename one of them.",
+                json!({ "name": name }),
+            ));
         }
         seen.push(k);
         let message = o.get("message_id").and_then(Value::as_str);
         let upload = o.get("upload").and_then(Value::as_str);
         let file = o.get("file").and_then(Value::as_str);
         out.push(match (message, upload, file) {
-            (Some(id), None, None) => Attach::Message { name, id: id.to_string() },
-            (None, Some(u), None) => Attach::File { name, upload: u.to_string(), media_type: o.get("media_type").and_then(Value::as_str).map(String::from) },
-            (None, None, Some(f)) => Attach::Copy { name, id: f.to_string() },
+            (Some(id), None, None) => Attach::Message {
+                name,
+                id: id.to_string(),
+            },
+            (None, Some(u), None) => Attach::File {
+                name,
+                upload: u.to_string(),
+                media_type: o
+                    .get("media_type")
+                    .and_then(Value::as_str)
+                    .map(String::from),
+            },
+            (None, None, Some(f)) => Attach::Copy {
+                name,
+                id: f.to_string(),
+            },
             _ => return Err(wrong("exactly one of message_id, upload and file")),
         });
     }
@@ -173,7 +272,13 @@ pub fn resolve(to: &[String], sender: &str, members: &[Peer]) -> Result<Vec<Peer
         }
     }
     if !unknown.is_empty() {
-        return Err(error("a2a.unknown_recipient", 404, "no member of your team with this name", "Call a2a:peers for the names in your team.", json!({ "names": unknown })));
+        return Err(error(
+            "a2a.unknown_recipient",
+            404,
+            "no member of your team with this name",
+            "Call a2a:peers for the names in your team.",
+            json!({ "names": unknown }),
+        ));
     }
     Ok(out)
 }
@@ -185,7 +290,12 @@ pub fn timestamp(ms: i64) -> String {
     let days = secs.div_euclid(86_400);
     let rest = secs.rem_euclid(86_400);
     let (y, m, d) = civil(days);
-    format!("{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}.{milli:03}Z", rest / 3600, rest % 3600 / 60, rest % 60)
+    format!(
+        "{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}.{milli:03}Z",
+        rest / 3600,
+        rest % 3600 / 60,
+        rest % 60
+    )
 }
 
 /// A UTC time as the kernel answers it (`…+00:00`) in the form of simple-a2a (`…Z`).
@@ -199,7 +309,10 @@ pub fn utc_z(t: &str) -> String {
 /// A UTC time of the kernel (`2026-12-03T22:50:48.758123Z`, fractions of 0 to 9 digits, `Z` or
 /// `+00:00`) in a form that sorts as text: fractions padded to 9 digits.
 pub fn sortable_time(t: &str) -> String {
-    let t = t.strip_suffix('Z').or_else(|| t.strip_suffix("+00:00")).unwrap_or(t);
+    let t = t
+        .strip_suffix('Z')
+        .or_else(|| t.strip_suffix("+00:00"))
+        .unwrap_or(t);
     let (whole, frac) = t.split_once('.').unwrap_or((t, ""));
     format!("{whole}.{frac:0<9}")
 }
@@ -220,7 +333,14 @@ fn civil(days: i64) -> (i64, u32, u32) {
 
 /// `offset` and `limit` of a listing window: limit 1 to 100, 20 by default.
 pub fn window(p: &Value) -> Result<(usize, usize), String> {
-    let wrong = || bad("a2a.bad_window", "offset is a whole number from 0, limit one from 1 to 100", "Page with offset and limit.", json!({ "offset": p.get("offset"), "limit": p.get("limit") }));
+    let wrong = || {
+        bad(
+            "a2a.bad_window",
+            "offset is a whole number from 0, limit one from 1 to 100",
+            "Page with offset and limit.",
+            json!({ "offset": p.get("offset"), "limit": p.get("limit") }),
+        )
+    };
     let number = |name: &str, default: u64| match p.get(name) {
         None | Some(Value::Null) => Some(default),
         Some(v) => v.as_u64(),
@@ -234,5 +354,12 @@ pub fn window(p: &Value) -> Result<(usize, usize), String> {
 }
 
 pub fn looks_like_uuid(s: &str) -> bool {
-    s.len() == 36 && s.chars().enumerate().all(|(i, c)| if [8, 13, 18, 23].contains(&i) { c == '-' } else { c.is_ascii_hexdigit() })
+    s.len() == 36
+        && s.chars().enumerate().all(|(i, c)| {
+            if [8, 13, 18, 23].contains(&i) {
+                c == '-'
+            } else {
+                c.is_ascii_hexdigit()
+            }
+        })
 }

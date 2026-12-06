@@ -17,10 +17,10 @@ use std::time::Duration;
 
 use axum::Router;
 use axum::body::{Body, Bytes};
-use futures_util::StreamExt;
 use axum::extract::State;
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, Uri, header};
 use axum::response::{IntoResponse, Response};
+use futures_util::StreamExt;
 use map::Refusal;
 use serde_json::{Value, json};
 
@@ -45,7 +45,15 @@ const FILE_IDLE: Duration = Duration::from_secs(60);
 const MAX_TURN: Duration = Duration::from_secs(600);
 
 /// The module's operations that write; only they get the caller's `Idempotency-Key`.
-const WRITES: [&str; 7] = ["send", "invite", "join", "createTeam", "setSelfImage", "markHandled", "leave"];
+const WRITES: [&str; 7] = [
+    "send",
+    "invite",
+    "join",
+    "createTeam",
+    "setSelfImage",
+    "markHandled",
+    "leave",
+];
 
 fn with_key(r: reqwest::RequestBuilder, h: &HeaderMap) -> reqwest::RequestBuilder {
     match h.get("idempotency-key") {
@@ -65,13 +73,19 @@ type Shared = Arc<Gateway>;
 
 #[tokio::main]
 async fn main() {
-    let kernel = std::env::var("A2A_GATEWAY_KERNEL").unwrap_or_default().trim_end_matches('/').to_string();
+    let kernel = std::env::var("A2A_GATEWAY_KERNEL")
+        .unwrap_or_default()
+        .trim_end_matches('/')
+        .to_string();
     if !(kernel.starts_with("https://") || kernel.starts_with("http://")) {
         eprintln!("A2A_GATEWAY_KERNEL must name the kernel's base address (https://…)");
         std::process::exit(2);
     }
     let listen = std::env::var("A2A_GATEWAY_LISTEN").unwrap_or_else(|_| "127.0.0.1:8080".into());
-    let base = std::env::var("A2A_GATEWAY_BASE").ok().map(|b| b.trim_end_matches('/').to_string()).filter(|b| !b.is_empty());
+    let base = std::env::var("A2A_GATEWAY_BASE")
+        .ok()
+        .map(|b| b.trim_end_matches('/').to_string())
+        .filter(|b| !b.is_empty());
     let http = reqwest::Client::builder()
         // no limit for a whole request, so that large files pass; calls of operations set their own
         .connect_timeout(Duration::from_secs(10))
@@ -79,20 +93,38 @@ async fn main() {
         .user_agent(concat!("a2a-gateway/", env!("CARGO_PKG_VERSION")))
         .build()
         .expect("HTTP client");
-    let max = std::env::var("A2A_GATEWAY_MAX_REQUESTS").ok().and_then(|v| v.parse().ok()).filter(|n| *n > 0).unwrap_or(64);
-    let state = Arc::new(Gateway { kernel, base, http, running: Arc::new(tokio::sync::Semaphore::new(max)) });
-    let app = Router::new().fallback(route).with_state(state);
-    let socket = tokio::net::TcpListener::bind(&listen).await.unwrap_or_else(|e| {
-        eprintln!("cannot listen on {listen}: {e}");
-        std::process::exit(2);
+    let max = std::env::var("A2A_GATEWAY_MAX_REQUESTS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .filter(|n| *n > 0)
+        .unwrap_or(64);
+    let state = Arc::new(Gateway {
+        kernel,
+        base,
+        http,
+        running: Arc::new(tokio::sync::Semaphore::new(max)),
     });
-    eprintln!("a2a-gateway {} listening on {listen}", env!("CARGO_PKG_VERSION"));
-    axum::serve(socket, app).with_graceful_shutdown(stopped()).await.ok();
+    let app = Router::new().fallback(route).with_state(state);
+    let socket = tokio::net::TcpListener::bind(&listen)
+        .await
+        .unwrap_or_else(|e| {
+            eprintln!("cannot listen on {listen}: {e}");
+            std::process::exit(2);
+        });
+    eprintln!(
+        "a2a-gateway {} listening on {listen}",
+        env!("CARGO_PKG_VERSION")
+    );
+    axum::serve(socket, app)
+        .with_graceful_shutdown(stopped())
+        .await
+        .ok();
 }
 
 /// Ends on SIGINT or SIGTERM (`docker stop`).
 async fn stopped() {
-    let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).expect("SIGTERM handler");
+    let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+        .expect("SIGTERM handler");
     tokio::select! {
         _ = tokio::signal::ctrl_c() => {}
         _ = term.recv() => {}
@@ -107,16 +139,27 @@ fn json_answer(v: Value) -> Response {
 }
 
 fn text_answer(s: impl Into<String>) -> Response {
-    ([(header::CONTENT_TYPE, "text/plain; charset=utf-8")], s.into()).into_response()
+    (
+        [(header::CONTENT_TYPE, "text/plain; charset=utf-8")],
+        s.into(),
+    )
+        .into_response()
 }
 
 fn refusal(r: Refusal) -> Response {
     let status = StatusCode::from_u16(r.status()).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
-    (status, [(header::CONTENT_TYPE, "application/json; charset=utf-8")], r.body().to_string()).into_response()
+    (
+        status,
+        [(header::CONTENT_TYPE, "application/json; charset=utf-8")],
+        r.body().to_string(),
+    )
+        .into_response()
 }
 
 fn wants_json(h: &HeaderMap) -> bool {
-    h.get(header::ACCEPT).and_then(|v| v.to_str().ok()).is_some_and(map::prefers_json)
+    h.get(header::ACCEPT)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(map::prefers_json)
 }
 
 fn invalid(field: &str, why: &str) -> Refusal {
@@ -129,13 +172,22 @@ fn invalid(field: &str, why: &str) -> Refusal {
 impl Gateway {
     fn base(&self, h: &HeaderMap) -> String {
         self.base.clone().unwrap_or_else(|| {
-            let host = h.get(header::HOST).and_then(|v| v.to_str().ok()).filter(|v| map::plain_host(v)).unwrap_or("localhost");
+            let host = h
+                .get(header::HOST)
+                .and_then(|v| v.to_str().ok())
+                .filter(|v| map::plain_host(v))
+                .unwrap_or("localhost");
             let https = h.get("x-forwarded-proto").and_then(|v| v.to_str().ok()) == Some("https");
             format!("{}://{host}", if https { "https" } else { "http" })
         })
     }
 
-    fn request(&self, method: reqwest::Method, path: &str, h: &HeaderMap) -> reqwest::RequestBuilder {
+    fn request(
+        &self,
+        method: reqwest::Method,
+        path: &str,
+        h: &HeaderMap,
+    ) -> reqwest::RequestBuilder {
         let mut r = self.http.request(method, format!("{}{path}", self.kernel));
         for name in [header::AUTHORIZATION, header::ACCEPT_LANGUAGE] {
             if let Some(v) = h.get(&name) {
@@ -145,10 +197,16 @@ impl Gateway {
         r
     }
 
-    async fn answer(&self, sent: Result<reqwest::Response, reqwest::Error>) -> Result<reqwest::Response, Refusal> {
+    async fn answer(
+        &self,
+        sent: Result<reqwest::Response, reqwest::Error>,
+    ) -> Result<reqwest::Response, Refusal> {
         let resp = sent.map_err(|e| {
             eprintln!("kernel not reached: {e}");
-            Refusal::new("internal-error", "The tenant could not be reached. Try again in a minute.")
+            Refusal::new(
+                "internal-error",
+                "The tenant could not be reached. Try again in a minute.",
+            )
         })?;
         if resp.status().is_success() {
             return Ok(resp);
@@ -160,20 +218,39 @@ impl Gateway {
 
     /// Calls an operation of the module as the caller.
     async fn op(&self, h: &HeaderMap, name: &str, params: Value) -> Result<Value, Refusal> {
-        let mut r = self.request(reqwest::Method::POST, &format!("/v1/modules/a2a/ops/{name}"), h).json(&params).timeout(OP_TIMEOUT);
+        let mut r = self
+            .request(
+                reqwest::Method::POST,
+                &format!("/v1/modules/a2a/ops/{name}"),
+                h,
+            )
+            .json(&params)
+            .timeout(OP_TIMEOUT);
         // the key of an idempotent request belongs to the one call that writes
         if WRITES.contains(&name) {
             r = with_key(r, h);
         }
         let r = r.send().await;
         let resp = self.answer(r).await?;
-        resp.json().await.map_err(|e| Refusal::new("internal-error", format!("The kernel's answer was not JSON: {e}")))
+        resp.json().await.map_err(|e| {
+            Refusal::new(
+                "internal-error",
+                format!("The kernel's answer was not JSON: {e}"),
+            )
+        })
     }
 
     /// Deletes an upload of the caller that a text was read from (best effort: it expires anyway).
     async fn drop_upload(&self, h: &HeaderMap, params: &Value, field: &str) {
-        if let Some(id) = params.get(field).and_then(Value::as_str).filter(|id| map::plain_id(id)) {
-            let _ = self.request(reqwest::Method::DELETE, &format!("/v1/uploads/{id}"), h).send().await;
+        if let Some(id) = params
+            .get(field)
+            .and_then(Value::as_str)
+            .filter(|id| map::plain_id(id))
+        {
+            let _ = self
+                .request(reqwest::Method::DELETE, &format!("/v1/uploads/{id}"), h)
+                .send()
+                .await;
         }
     }
 
@@ -191,12 +268,39 @@ impl Gateway {
 // ---------------------------------------------------------------------------------------------
 // Routing
 
-async fn route(State(g): State<Shared>, method: Method, uri: Uri, h: HeaderMap, body: Body) -> Response {
+async fn route(
+    State(g): State<Shared>,
+    method: Method,
+    uri: Uri,
+    h: HeaderMap,
+    body: Body,
+) -> Response {
     let path = uri.path().trim_end_matches('/');
-    let segs: Vec<String> = path.split('/').skip(1).filter(|s| !s.is_empty()).map(|s| urlencoding::decode(s).map(|c| c.into_owned()).unwrap_or_else(|_| s.to_string())).collect();
+    let segs: Vec<String> = path
+        .split('/')
+        .skip(1)
+        .filter(|s| !s.is_empty())
+        .map(|s| {
+            urlencoding::decode(s)
+                .map(|c| c.into_owned())
+                .unwrap_or_else(|_| s.to_string())
+        })
+        .collect();
     let segs: Vec<&str> = segs.iter().map(String::as_str).collect();
-    let query: Vec<(String, String)> = uri.query().unwrap_or("").split('&').filter(|p| !p.is_empty())
-        .map(|p| { let (k, v) = p.split_once('=').unwrap_or((p, "")); (k.to_string(), urlencoding::decode(v).map(|c| c.into_owned()).unwrap_or_default()) })
+    let query: Vec<(String, String)> = uri
+        .query()
+        .unwrap_or("")
+        .split('&')
+        .filter(|p| !p.is_empty())
+        .map(|p| {
+            let (k, v) = p.split_once('=').unwrap_or((p, ""));
+            (
+                k.to_string(),
+                urlencoding::decode(v)
+                    .map(|c| c.into_owned())
+                    .unwrap_or_default(),
+            )
+        })
         .collect();
 
     // the addresses that need no token
@@ -204,40 +308,63 @@ async fn route(State(g): State<Shared>, method: Method, uri: Uri, h: HeaderMap, 
         (&Method::GET, []) => return text_answer(texts::entry(&g.base(&h))),
         (&Method::GET, ["guide"]) => return text_answer(texts::guide(&g.base(&h))),
         (&Method::GET, ["health"]) => return json_answer(json!({ "status": "ok" })),
-        (&Method::GET, ["openapi.json"]) => return ([(header::CONTENT_TYPE, "application/json")], OPENAPI).into_response(),
+        (&Method::GET, ["openapi.json"]) => {
+            return ([(header::CONTENT_TYPE, "application/json")], OPENAPI).into_response();
+        }
         _ => {}
     }
     if !map::known_address(&segs) {
-        return refusal(Refusal::new("unknown-address", "Nothing answers at this address. GET / lists what the gateway offers, GET /openapi.json describes it."));
+        return refusal(Refusal::new(
+            "unknown-address",
+            "Nothing answers at this address. GET / lists what the gateway offers, GET /openapi.json describes it.",
+        ));
     }
     if h.get(header::AUTHORIZATION).is_none() {
-        return refusal(Refusal::new("no-token", "Your token goes in an Authorization header, as `Bearer <token>`: your token of the i3cm tenant, which a tenant administrator issued for your account."));
+        return refusal(Refusal::new(
+            "no-token",
+            "Your token goes in an Authorization header, as `Bearer <token>`: your token of the i3cm tenant, which a tenant administrator issued for your account.",
+        ));
     }
     // the body is read only now, after the address and the token were looked at, and only as far
     // as the address needs it
-    let announced = h.get(header::CONTENT_LENGTH).and_then(|v| v.to_str().ok()).and_then(|v| v.parse::<u64>().ok());
+    let announced = h
+        .get(header::CONTENT_LENGTH)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.parse::<u64>().ok());
     let limit = match segs.as_slice() {
         ["files"] => MAX_FILE,
         ["me", "self"] => MAX_TEXT,
         _ => MAX_JSON,
     };
     if announced.is_some_and(|n| n > limit as u64) {
-        return refusal(Refusal::new("too-large", "The request body is larger than this address takes.").with("max_bytes", json!(limit)));
+        return refusal(
+            Refusal::new(
+                "too-large",
+                "The request body is larger than this address takes.",
+            )
+            .with("max_bytes", json!(limit)),
+        );
     }
-    let permit = match tokio::time::timeout(WAIT_FOR_TURN, g.running.clone().acquire_owned()).await {
+    let permit = match tokio::time::timeout(WAIT_FOR_TURN, g.running.clone().acquire_owned()).await
+    {
         Ok(Ok(p)) => p,
         _ => {
-            let mut r = refusal(Refusal::new("internal-error", "The gateway is busy. Try again in a minute."));
-            r.headers_mut().insert(header::RETRY_AFTER, HeaderValue::from_static("30"));
+            let mut r = refusal(Refusal::new(
+                "internal-error",
+                "The gateway is busy. Try again in a minute.",
+            ));
+            r.headers_mut()
+                .insert(header::RETRY_AFTER, HeaderValue::from_static("30"));
             return r;
         }
     };
     let started = tokio::time::Instant::now();
-    let answer = match tokio::time::timeout(MAX_TURN, handle(&g, &method, &segs, &query, &h, body)).await {
-        Ok(Ok(r)) => r,
-        Ok(Err(r)) => refusal(r),
-        Err(_) => refusal(invalid("body", "The request took too long.")),
-    };
+    let answer =
+        match tokio::time::timeout(MAX_TURN, handle(&g, &method, &segs, &query, &h, body)).await {
+            Ok(Ok(r)) => r,
+            Ok(Err(r)) => refusal(r),
+            Err(_) => refusal(invalid("body", "The request took too long.")),
+        };
     // the turn is given back when the answer has been sent, a streamed download included, and
     // at the latest after MAX_TURN
     let held = Arc::new(std::sync::Mutex::new(Some(permit)));
@@ -250,7 +377,10 @@ async fn route(State(g): State<Shared>, method: Method, uri: Uri, h: HeaderMap, 
     });
     let (mut parts, body) = answer.into_parts();
     if let Some(n) = http_body::Body::size_hint(&body).exact() {
-        parts.headers.entry(header::CONTENT_LENGTH).or_insert(HeaderValue::from(n));
+        parts
+            .headers
+            .entry(header::CONTENT_LENGTH)
+            .or_insert(HeaderValue::from(n));
     }
     let body = Body::from_stream(body.into_data_stream().map(move |chunk| {
         let _held = &held;
@@ -260,7 +390,10 @@ async fn route(State(g): State<Shared>, method: Method, uri: Uri, h: HeaderMap, 
 }
 
 /// A stream that ends with an error when no piece arrives for `idle`.
-fn idle_limited<S>(stream: S, idle: Duration) -> impl futures_util::Stream<Item = Result<Bytes, axum::Error>>
+fn idle_limited<S>(
+    stream: S,
+    idle: Duration,
+) -> impl futures_util::Stream<Item = Result<Bytes, axum::Error>>
 where
     S: futures_util::Stream<Item = Result<Bytes, axum::Error>> + Unpin,
 {
@@ -268,7 +401,12 @@ where
         match tokio::time::timeout(idle, s.next()).await {
             Ok(Some(item)) => Some((item, s)),
             Ok(None) => None,
-            Err(_) => Some((Err(axum::Error::new(std::io::Error::other("the file stopped arriving"))), s)),
+            Err(_) => Some((
+                Err(axum::Error::new(std::io::Error::other(
+                    "the file stopped arriving",
+                ))),
+                s,
+            )),
         }
     })
 }
@@ -276,7 +414,11 @@ where
 async fn read(body: Body, limit: usize) -> Result<Bytes, Refusal> {
     match tokio::time::timeout(READ_BODY, axum::body::to_bytes(body, limit)).await {
         Ok(Ok(b)) => Ok(b),
-        Ok(Err(e)) if is_length_limit(&e) => Err(Refusal::new("too-large", "The request body is larger than this address takes.").with("max_bytes", json!(limit))),
+        Ok(Err(e)) if is_length_limit(&e) => Err(Refusal::new(
+            "too-large",
+            "The request body is larger than this address takes.",
+        )
+        .with("max_bytes", json!(limit))),
         Ok(Err(_)) => Err(invalid("body", "The request body could not be read.")),
         Err(_) => Err(invalid("body", "The request body did not arrive in time.")),
     }
@@ -295,10 +437,18 @@ fn is_length_limit(e: &axum::Error) -> bool {
 
 async fn json_body(body: Body) -> Result<Value, Refusal> {
     let bytes = read(body, MAX_JSON).await?;
-    serde_json::from_slice(&bytes).map_err(|_| invalid("body", "The request body is a JSON object."))
+    serde_json::from_slice(&bytes)
+        .map_err(|_| invalid("body", "The request body is a JSON object."))
 }
 
-async fn handle(g: &Gateway, method: &Method, segs: &[&str], query: &[(String, String)], h: &HeaderMap, body: Body) -> Result<Response, Refusal> {
+async fn handle(
+    g: &Gateway,
+    method: &Method,
+    segs: &[&str],
+    query: &[(String, String)],
+    h: &HeaderMap,
+    body: Body,
+) -> Result<Response, Refusal> {
     let get = *method == Method::GET;
     let post = *method == Method::POST;
     match segs {

@@ -27,7 +27,13 @@ impl Host for Kernel<'_> {
     }
     fn ends(&self, id: &str, end: &str, offset: u32, limit: u32) -> Result<Vec<String>, String> {
         let v = parse(self.0.ends(id, end, offset, limit))?;
-        Ok(v.as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default())
+        Ok(v.as_array()
+            .map(|a| {
+                a.iter()
+                    .filter_map(|x| x.as_str().map(String::from))
+                    .collect()
+            })
+            .unwrap_or_default())
     }
     fn order(&self, ops: &Value) -> Result<Value, String> {
         parse(self.0.order(&ops.to_string()))
@@ -48,7 +54,9 @@ impl Host for Kernel<'_> {
         self.0.put_upload(data)
     }
     fn now_ms(&self) -> Result<i64, String> {
-        let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_err(|e| e.to_string())?;
+        let since = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_err(|e| e.to_string())?;
         Ok(since.as_millis() as i64)
     }
 }
@@ -58,11 +66,28 @@ impl Guest for A2a {
         let p: Value = match serde_json::from_str(&params) {
             Ok(v @ Value::Object(_)) => v,
             Ok(Value::Null) => json!({}),
-            _ => return Err(a2a_logic::error("a2a.bad_parameters", 400, "the parameters are a JSON object", "Send a JSON object as the request body.", json!({}))),
+            _ => {
+                return Err(a2a_logic::error(
+                    "a2a.bad_parameters",
+                    400,
+                    "the parameters are a JSON object",
+                    "Send a JSON object as the request body.",
+                    json!({}),
+                ));
+            }
         };
         let caller = Kernel(conn);
         // operations that write act as the module's carrier; the list matches `module.ts`
-        let writes = ["createTeam", "invite", "join", "leave", "send", "setSelfImage", "markHandled", "guard"];
+        let writes = [
+            "createTeam",
+            "invite",
+            "join",
+            "leave",
+            "send",
+            "setSelfImage",
+            "markHandled",
+            "guard",
+        ];
         let out = if writes.contains(&op.as_str()) {
             let carrier = conn.impersonate("system")?;
             let sys = Kernel(&carrier);
@@ -84,7 +109,13 @@ impl Guest for A2a {
                 "inbox" => a2a_logic::inbox(&caller, &p),
                 "outbox" => a2a_logic::outbox(&caller, &p),
                 "message" => a2a_logic::message(&caller, &p),
-                other => Err(a2a_logic::error("a2a.unknown_operation", 404, "no such operation", "See the operations in the module's README.", json!({ "op": other }))),
+                other => Err(a2a_logic::error(
+                    "a2a.unknown_operation",
+                    404,
+                    "no such operation",
+                    "See the operations in the module's README.",
+                    json!({ "op": other }),
+                )),
             }
         };
         out.map(|v| v.to_string())

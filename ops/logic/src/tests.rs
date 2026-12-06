@@ -2,14 +2,26 @@ use super::rules::*;
 use super::*;
 
 fn peer(id: &str, name: &str) -> Peer {
-    Peer { id: id.into(), name: name.into(), account: format!("acc-{id}") }
+    Peer {
+        id: id.into(),
+        name: name.into(),
+        account: format!("acc-{id}"),
+    }
 }
 
 #[test]
 fn names_follow_the_rules() {
     assert!(name("reviewer-2", "name").is_ok());
     assert!(name("Review Agent", "name").is_ok());
-    for wrong in ["", " lead", "lead ", "two  spaces", "a/b", "tab\there", &"x".repeat(65)] {
+    for wrong in [
+        "",
+        " lead",
+        "lead ",
+        "two  spaces",
+        "a/b",
+        "tab\there",
+        &"x".repeat(65),
+    ] {
         assert!(name(wrong, "name").is_err(), "{wrong:?}");
     }
     assert_eq!(key("Review Agent"), "review agent");
@@ -17,15 +29,27 @@ fn names_follow_the_rules() {
 
 #[test]
 fn an_empty_list_means_everybody_else() {
-    let team = vec![peer("1", "planner"), peer("2", "Reviewer"), peer("3", "tester")];
+    let team = vec![
+        peer("1", "planner"),
+        peer("2", "Reviewer"),
+        peer("3", "tester"),
+    ];
     let r = resolve(&[], "1", &team).unwrap();
-    assert_eq!(r.iter().map(|p| p.id.as_str()).collect::<Vec<_>>(), ["2", "3"]);
+    assert_eq!(
+        r.iter().map(|p| p.id.as_str()).collect::<Vec<_>>(),
+        ["2", "3"]
+    );
 }
 
 #[test]
 fn names_resolve_without_case_once_and_without_the_sender() {
     let team = vec![peer("1", "planner"), peer("2", "Reviewer")];
-    let r = resolve(&["reviewer".into(), "REVIEWER".into(), "planner".into()], "1", &team).unwrap();
+    let r = resolve(
+        &["reviewer".into(), "REVIEWER".into(), "planner".into()],
+        "1",
+        &team,
+    )
+    .unwrap();
     assert_eq!(r, vec![peer("2", "Reviewer")]);
     let alone = resolve(&["planner".into()], "1", &team).unwrap();
     assert!(alone.is_empty());
@@ -35,7 +59,10 @@ fn names_resolve_without_case_once_and_without_the_sender() {
 fn unknown_recipients_are_named() {
     let team = vec![peer("1", "planner")];
     let e = resolve(&["ghost".into()], "1", &team).unwrap_err();
-    assert!(e.contains("a2a.unknown_recipient") && e.contains("ghost"), "{e}");
+    assert!(
+        e.contains("a2a.unknown_recipient") && e.contains("ghost"),
+        "{e}"
+    );
 }
 
 #[test]
@@ -55,20 +82,67 @@ fn subject_and_body_limits() {
 #[test]
 fn attachment_lists() {
     let l = Limits::default();
-    let ok = attachments(Some(&json!([
-        { "name": "dir/report.pdf", "upload": "upl_1", "media_type": "application/pdf" },
-        { "name": "Plumber order", "message_id": "m-1" },
-    ])), &l).unwrap();
-    assert_eq!(ok[0], Attach::File { name: "report.pdf".into(), upload: "upl_1".into(), media_type: Some("application/pdf".into()) });
-    assert_eq!(ok[1], Attach::Message { name: "Plumber order".into(), id: "m-1".into() });
-    let dup = attachments(Some(&json!([{ "name": "A", "message_id": "1" }, { "name": "a", "message_id": "2" }])), &l).unwrap_err();
+    let ok = attachments(
+        Some(&json!([
+            { "name": "dir/report.pdf", "upload": "upl_1", "media_type": "application/pdf" },
+            { "name": "Plumber order", "message_id": "m-1" },
+        ])),
+        &l,
+    )
+    .unwrap();
+    assert_eq!(
+        ok[0],
+        Attach::File {
+            name: "report.pdf".into(),
+            upload: "upl_1".into(),
+            media_type: Some("application/pdf".into())
+        }
+    );
+    assert_eq!(
+        ok[1],
+        Attach::Message {
+            name: "Plumber order".into(),
+            id: "m-1".into()
+        }
+    );
+    let dup = attachments(
+        Some(&json!([{ "name": "A", "message_id": "1" }, { "name": "a", "message_id": "2" }])),
+        &l,
+    )
+    .unwrap_err();
     assert!(dup.contains("duplicate_attachment_name"));
-    assert!(attachments(Some(&json!([{ "name": "a", "message_id": "1", "size": 3 }])), &l).is_err());
-    assert!(attachments(Some(&json!([{ "name": "a", "message_id": "1", "upload": "u" }])), &l).is_err());
+    assert!(
+        attachments(
+            Some(&json!([{ "name": "a", "message_id": "1", "size": 3 }])),
+            &l
+        )
+        .is_err()
+    );
+    assert!(
+        attachments(
+            Some(&json!([{ "name": "a", "message_id": "1", "upload": "u" }])),
+            &l
+        )
+        .is_err()
+    );
     assert!(attachments(Some(&json!([{ "name": "a" }])), &l).is_err());
-    assert_eq!(attachments(Some(&json!([{ "name": "c.txt", "file": "att-1" }])), &l).unwrap()[0], Attach::Copy { name: "c.txt".into(), id: "att-1".into() });
-    assert!(attachments(Some(&json!([{ "name": "a", "file": "f", "upload": "u" }])), &l).is_err());
-    let many: Vec<Value> = (0..65).map(|i| json!({ "name": format!("n{i}"), "message_id": "x" })).collect();
+    assert_eq!(
+        attachments(Some(&json!([{ "name": "c.txt", "file": "att-1" }])), &l).unwrap()[0],
+        Attach::Copy {
+            name: "c.txt".into(),
+            id: "att-1".into()
+        }
+    );
+    assert!(
+        attachments(
+            Some(&json!([{ "name": "a", "file": "f", "upload": "u" }])),
+            &l
+        )
+        .is_err()
+    );
+    let many: Vec<Value> = (0..65)
+        .map(|i| json!({ "name": format!("n{i}"), "message_id": "x" }))
+        .collect();
     assert!(attachments(Some(&Value::Array(many)), &l).is_err());
 }
 
@@ -77,18 +151,32 @@ fn timestamps_are_utc_with_milliseconds() {
     assert_eq!(timestamp(0), "1970-01-01T00:00:00.000Z");
     assert_eq!(timestamp(1_796_337_162_506), "2026-12-03T22:32:42.506Z");
     assert_eq!(timestamp(951_782_400_000), "2000-02-29T00:00:00.000Z");
-    assert_eq!(utc_z("2026-12-03T22:50:48.758+00:00"), "2026-12-03T22:50:48.758Z");
-    let (a, b, c) = (sortable_time("2026-12-03T22:50:42Z"), sortable_time("2026-12-03T22:50:42.506Z"), sortable_time("2026-12-03T22:50:42.506123+00:00"));
+    assert_eq!(
+        utc_z("2026-12-03T22:50:48.758+00:00"),
+        "2026-12-03T22:50:48.758Z"
+    );
+    let (a, b, c) = (
+        sortable_time("2026-12-03T22:50:42Z"),
+        sortable_time("2026-12-03T22:50:42.506Z"),
+        sortable_time("2026-12-03T22:50:42.506123+00:00"),
+    );
     assert!(a < b && b < c, "{a} {b} {c}");
 }
 
 #[test]
 fn windows() {
     assert_eq!(window(&json!({})).unwrap(), (0, 20));
-    assert_eq!(window(&json!({ "offset": 5, "limit": 100 })).unwrap(), (5, 100));
+    assert_eq!(
+        window(&json!({ "offset": 5, "limit": 100 })).unwrap(),
+        (5, 100)
+    );
     assert!(window(&json!({ "limit": 0 })).is_err());
     assert!(window(&json!({ "limit": 101 })).is_err());
-    for wrong in [json!({ "limit": "5" }), json!({ "limit": 5.5 }), json!({ "offset": -1 })] {
+    for wrong in [
+        json!({ "limit": "5" }),
+        json!({ "limit": 5.5 }),
+        json!({ "offset": -1 }),
+    ] {
         assert!(window(&wrong).is_err(), "{wrong}");
     }
 }
@@ -110,29 +198,61 @@ fn reading_kernel_answers() {
 /// A host that answers only `me`: enough for the guard.
 struct Only(&'static str);
 impl Host for Only {
-    fn me(&self) -> String { self.0.into() }
-    fn get(&self, _: &str) -> Result<Value, String> { Err("no".into()) }
-    fn query(&self, _: &str, _: &Value) -> Result<Value, String> { Err("no".into()) }
-    fn ends(&self, _: &str, _: &str, _: u32, _: u32) -> Result<Vec<String>, String> { Err("no".into()) }
-    fn order(&self, _: &Value) -> Result<Value, String> { Err("no".into()) }
-    fn text(&self, _: &str, _: &str) -> Result<String, String> { Err("no".into()) }
-    fn may(&self, _: &str, _: &str) -> Result<bool, String> { Ok(false) }
-    fn now_ms(&self) -> Result<i64, String> { Ok(0) }
-    fn upload(&self, _: &str) -> Result<Vec<u8>, String> { Err("no".into()) }
-    fn content(&self, _: &str) -> Result<Vec<u8>, String> { Err("no".into()) }
-    fn put_upload(&self, _: &[u8]) -> Result<String, String> { Err("no".into()) }
+    fn me(&self) -> String {
+        self.0.into()
+    }
+    fn get(&self, _: &str) -> Result<Value, String> {
+        Err("no".into())
+    }
+    fn query(&self, _: &str, _: &Value) -> Result<Value, String> {
+        Err("no".into())
+    }
+    fn ends(&self, _: &str, _: &str, _: u32, _: u32) -> Result<Vec<String>, String> {
+        Err("no".into())
+    }
+    fn order(&self, _: &Value) -> Result<Value, String> {
+        Err("no".into())
+    }
+    fn text(&self, _: &str, _: &str) -> Result<String, String> {
+        Err("no".into())
+    }
+    fn may(&self, _: &str, _: &str) -> Result<bool, String> {
+        Ok(false)
+    }
+    fn now_ms(&self) -> Result<i64, String> {
+        Ok(0)
+    }
+    fn upload(&self, _: &str) -> Result<Vec<u8>, String> {
+        Err("no".into())
+    }
+    fn content(&self, _: &str) -> Result<Vec<u8>, String> {
+        Err("no".into())
+    }
+    fn put_upload(&self, _: &[u8]) -> Result<String, String> {
+        Err("no".into())
+    }
 }
 
 #[test]
 fn the_guard_lets_only_the_carrier_write() {
     assert!(guard(&Only("carrier"), &Only("carrier"), &json!({})).is_ok());
-    let e = guard(&Only("admin"), &Only("carrier"), &json!({ "on": "update", "type": "a2a:Message" })).unwrap_err();
+    let e = guard(
+        &Only("admin"),
+        &Only("carrier"),
+        &json!({ "on": "update", "type": "a2a:Message" }),
+    )
+    .unwrap_err();
     assert!(e.contains("a2a.read_only") && e.contains("422"), "{e}");
 }
 
 #[test]
 fn a_member_of_somebody_else_is_refused() {
-    let e = send(&Only("me"), &Only("carrier"), &json!({ "member": "m1", "subject": "s" })).unwrap_err();
+    let e = send(
+        &Only("me"),
+        &Only("carrier"),
+        &json!({ "member": "m1", "subject": "s" }),
+    )
+    .unwrap_err();
     assert!(e.contains("a2a.not_your_member"), "{e}");
 }
 
@@ -148,7 +268,13 @@ struct Store {
 
 impl Store {
     fn new(me: &str) -> Self {
-        Store { me: me.into(), objects: Default::default(), ends: Default::default(), hidden: Vec::new(), orders: Default::default() }
+        Store {
+            me: me.into(),
+            objects: Default::default(),
+            ends: Default::default(),
+            hidden: Vec::new(),
+            orders: Default::default(),
+        }
     }
     fn object(&mut self, id: &str, t: &str, attrs: Value, refs: Value) {
         self.objects.insert(id.into(), json!({ "id": id, "types": [{ "type": t }], "parts": [{ "type": t, "attributes": attrs }], "references": refs }));
@@ -156,23 +282,63 @@ impl Store {
 }
 
 impl Host for Store {
-    fn me(&self) -> String { self.me.clone() }
-    fn get(&self, id: &str) -> Result<Value, String> { self.objects.get(id).cloned().ok_or_else(|| "not found".into()) }
-    fn query(&self, _: &str, _: &Value) -> Result<Value, String> { Ok(json!([])) }
-    fn ends(&self, id: &str, end: &str, offset: u32, limit: u32) -> Result<Vec<String>, String> {
-        let all = self.ends.get(&(id.to_string(), end.to_string())).cloned().unwrap_or_default();
-        Ok(all.into_iter().skip(offset as usize).take(limit as usize).filter(|x| !self.hidden.contains(x)).collect())
+    fn me(&self) -> String {
+        self.me.clone()
     }
-    fn order(&self, ops: &Value) -> Result<Value, String> { self.orders.borrow_mut().push(ops.clone()); Ok(json!({})) }
-    fn text(&self, _: &str, _: &str) -> Result<String, String> { Ok(String::new()) }
-    fn may(&self, _: &str, _: &str) -> Result<bool, String> { Ok(false) }
-    fn now_ms(&self) -> Result<i64, String> { Ok(1_796_337_162_506) }
-    fn upload(&self, h: &str) -> Result<Vec<u8>, String> { if h == "upl_text" { Ok(b"from an upload".to_vec()) } else { Err("no".into()) } }
+    fn get(&self, id: &str) -> Result<Value, String> {
+        self.objects
+            .get(id)
+            .cloned()
+            .ok_or_else(|| "not found".into())
+    }
+    fn query(&self, _: &str, _: &Value) -> Result<Value, String> {
+        Ok(json!([]))
+    }
+    fn ends(&self, id: &str, end: &str, offset: u32, limit: u32) -> Result<Vec<String>, String> {
+        let all = self
+            .ends
+            .get(&(id.to_string(), end.to_string()))
+            .cloned()
+            .unwrap_or_default();
+        Ok(all
+            .into_iter()
+            .skip(offset as usize)
+            .take(limit as usize)
+            .filter(|x| !self.hidden.contains(x))
+            .collect())
+    }
+    fn order(&self, ops: &Value) -> Result<Value, String> {
+        self.orders.borrow_mut().push(ops.clone());
+        Ok(json!({}))
+    }
+    fn text(&self, _: &str, _: &str) -> Result<String, String> {
+        Ok(String::new())
+    }
+    fn may(&self, _: &str, _: &str) -> Result<bool, String> {
+        Ok(false)
+    }
+    fn now_ms(&self) -> Result<i64, String> {
+        Ok(1_796_337_162_506)
+    }
+    fn upload(&self, h: &str) -> Result<Vec<u8>, String> {
+        if h == "upl_text" {
+            Ok(b"from an upload".to_vec())
+        } else {
+            Err("no".into())
+        }
+    }
     fn content(&self, id: &str) -> Result<Vec<u8>, String> {
-        let size = self.objects.get(id).and_then(|o| o.pointer("/content/size")).and_then(Value::as_u64).ok_or("no")?;
+        let size = self
+            .objects
+            .get(id)
+            .and_then(|o| o.pointer("/content/size"))
+            .and_then(Value::as_u64)
+            .ok_or("no")?;
         Ok(vec![b'x'; size as usize])
     }
-    fn put_upload(&self, _: &[u8]) -> Result<String, String> { Err("no".into()) }
+    fn put_upload(&self, _: &[u8]) -> Result<String, String> {
+        Err("no".into())
+    }
 }
 
 #[test]
@@ -180,20 +346,59 @@ fn files_are_copied_only_from_the_team_and_within_the_limit() {
     let mut h = Store::new("acc");
     h.object("m", "a2a:Message", json!({}), json!({ "team": ["t"] }));
     h.object("m2", "a2a:Message", json!({}), json!({ "team": ["other"] }));
-    h.object("f", "a2a:Attachment", json!({}), json!({ "message": ["m"] }));
+    h.object(
+        "f",
+        "a2a:Attachment",
+        json!({}),
+        json!({ "message": ["m"] }),
+    );
     h.objects.get_mut("f").unwrap()["content"] = json!({ "size": 10, "mediaType": "text/plain" });
-    h.object("r", "a2a:Attachment", json!({}), json!({ "message": ["m"], "ref": ["m2"] }));
-    h.object("g", "a2a:Attachment", json!({}), json!({ "message": ["m2"] }));
+    h.object(
+        "r",
+        "a2a:Attachment",
+        json!({}),
+        json!({ "message": ["m"], "ref": ["m2"] }),
+    );
+    h.object(
+        "g",
+        "a2a:Attachment",
+        json!({}),
+        json!({ "message": ["m2"] }),
+    );
     h.objects.get_mut("g").unwrap()["content"] = json!({ "size": 10 });
-    h.object("big", "a2a:Attachment", json!({}), json!({ "message": ["m"] }));
+    h.object(
+        "big",
+        "a2a:Attachment",
+        json!({}),
+        json!({ "message": ["m"] }),
+    );
     h.objects.get_mut("big").unwrap()["content"] = json!({ "size": COPY_BYTES_PER_MESSAGE });
     let mut copied = 0;
     let (bytes, media) = team_file(&h, &h, "f", "t", &mut copied).unwrap();
-    assert_eq!((bytes.len(), media.as_str(), copied), (10, "text/plain", 10));
-    assert!(team_file(&h, &h, "r", "t", &mut copied).unwrap_err().contains("a2a.unknown_file"));
-    assert!(team_file(&h, &h, "g", "t", &mut copied).unwrap_err().contains("a2a.unknown_file"));
-    assert!(team_file(&h, &h, "m", "t", &mut copied).unwrap_err().contains("a2a.unknown_file"));
-    assert!(team_file(&h, &h, "big", "t", &mut copied).unwrap_err().contains("a2a.file_too_large"));
+    assert_eq!(
+        (bytes.len(), media.as_str(), copied),
+        (10, "text/plain", 10)
+    );
+    assert!(
+        team_file(&h, &h, "r", "t", &mut copied)
+            .unwrap_err()
+            .contains("a2a.unknown_file")
+    );
+    assert!(
+        team_file(&h, &h, "g", "t", &mut copied)
+            .unwrap_err()
+            .contains("a2a.unknown_file")
+    );
+    assert!(
+        team_file(&h, &h, "m", "t", &mut copied)
+            .unwrap_err()
+            .contains("a2a.unknown_file")
+    );
+    assert!(
+        team_file(&h, &h, "big", "t", &mut copied)
+            .unwrap_err()
+            .contains("a2a.file_too_large")
+    );
     assert_eq!(copied, 10);
 }
 
@@ -201,7 +406,8 @@ fn files_are_copied_only_from_the_team_and_within_the_limit() {
 fn short_pages_do_not_end_the_listing() {
     let mut h = Store::new("x");
     let ids: Vec<String> = (0..1200).map(|i| format!("d{i}")).collect();
-    h.ends.insert(("m".into(), "deliveries".into()), ids.clone());
+    h.ends
+        .insert(("m".into(), "deliveries".into()), ids.clone());
     // the first page loses one entry the handle cannot read
     h.hidden.push("d7".into());
     let got = all_ends(&h, "m", "deliveries").unwrap();
@@ -211,11 +417,29 @@ fn short_pages_do_not_end_the_listing() {
 
 fn handled_setup() -> Store {
     let mut h = Store::new("acc-bob");
-    h.object("bob", "a2a:Member", json!({ "name": "bob", "state": "active", "key": "crew/bob" }), json!({ "account": ["acc-bob"], "team": ["t"] }));
+    h.object(
+        "bob",
+        "a2a:Member",
+        json!({ "name": "bob", "state": "active", "key": "crew/bob" }),
+        json!({ "account": ["acc-bob"], "team": ["t"] }),
+    );
     h.object("msg", "a2a:Message", json!({}), json!({}));
-    h.object("d-carol", "a2a:Delivery", json!({ "state": "open" }), json!({ "recipient": ["carol"], "message": ["msg"] }));
-    h.object("d-bob", "a2a:Delivery", json!({ "state": "open" }), json!({ "recipient": ["bob"], "message": ["msg"] }));
-    h.ends.insert(("msg".into(), "deliveries".into()), vec!["d-carol".into(), "d-bob".into()]);
+    h.object(
+        "d-carol",
+        "a2a:Delivery",
+        json!({ "state": "open" }),
+        json!({ "recipient": ["carol"], "message": ["msg"] }),
+    );
+    h.object(
+        "d-bob",
+        "a2a:Delivery",
+        json!({ "state": "open" }),
+        json!({ "recipient": ["bob"], "message": ["msg"] }),
+    );
+    h.ends.insert(
+        ("msg".into(), "deliveries".into()),
+        vec!["d-carol".into(), "d-bob".into()],
+    );
     h
 }
 
@@ -247,7 +471,12 @@ fn mark_handled_refuses_foreign_deliveries_and_other_objects() {
 #[test]
 fn only_active_members_send() {
     let mut h = Store::new("acc-dan");
-    h.object("dan", "a2a:Member", json!({ "name": "dan", "state": "invited", "key": "crew/dan" }), json!({ "account": ["acc-dan"], "team": ["t"] }));
+    h.object(
+        "dan",
+        "a2a:Member",
+        json!({ "name": "dan", "state": "invited", "key": "crew/dan" }),
+        json!({ "account": ["acc-dan"], "team": ["t"] }),
+    );
     let e = send(&h, &h, &json!({ "member": "dan", "subject": "s" })).unwrap_err();
     assert!(e.contains("a2a.not_joined"), "{e}");
 }
@@ -255,10 +484,59 @@ fn only_active_members_send() {
 #[test]
 fn texts_come_inline_or_from_an_upload() {
     let h = Store::new("x");
-    assert_eq!(text_param(&h, &json!({ "body": "hi" }), "body", "bodyUpload", 10).unwrap().as_deref(), Some("hi"));
-    assert_eq!(text_param(&h, &json!({ "bodyUpload": "upl_text" }), "body", "bodyUpload", 100).unwrap().as_deref(), Some("from an upload"));
-    assert!(text_param(&h, &json!({ "body": "x", "bodyUpload": "upl_text" }), "body", "bodyUpload", 100).unwrap_err().contains("a2a.bad_text"));
-    assert!(text_param(&h, &json!({ "bodyUpload": "upl_text" }), "body", "bodyUpload", 5).unwrap_err().contains("a2a.too_long"));
-    assert!(text_param(&h, &json!({ "bodyUpload": "upl_other" }), "body", "bodyUpload", 100).unwrap_err().contains("a2a.unknown_upload"));
-    assert_eq!(text_param(&h, &json!({}), "body", "bodyUpload", 100).unwrap(), None);
+    assert_eq!(
+        text_param(&h, &json!({ "body": "hi" }), "body", "bodyUpload", 10)
+            .unwrap()
+            .as_deref(),
+        Some("hi")
+    );
+    assert_eq!(
+        text_param(
+            &h,
+            &json!({ "bodyUpload": "upl_text" }),
+            "body",
+            "bodyUpload",
+            100
+        )
+        .unwrap()
+        .as_deref(),
+        Some("from an upload")
+    );
+    assert!(
+        text_param(
+            &h,
+            &json!({ "body": "x", "bodyUpload": "upl_text" }),
+            "body",
+            "bodyUpload",
+            100
+        )
+        .unwrap_err()
+        .contains("a2a.bad_text")
+    );
+    assert!(
+        text_param(
+            &h,
+            &json!({ "bodyUpload": "upl_text" }),
+            "body",
+            "bodyUpload",
+            5
+        )
+        .unwrap_err()
+        .contains("a2a.too_long")
+    );
+    assert!(
+        text_param(
+            &h,
+            &json!({ "bodyUpload": "upl_other" }),
+            "body",
+            "bodyUpload",
+            100
+        )
+        .unwrap_err()
+        .contains("a2a.unknown_upload")
+    );
+    assert_eq!(
+        text_param(&h, &json!({}), "body", "bodyUpload", 100).unwrap(),
+        None
+    );
 }

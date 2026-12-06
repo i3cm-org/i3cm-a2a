@@ -84,7 +84,11 @@ fact `a2a_error` names the module's own error id, and `params` its parameters.
 }
 
 pub fn me(m: &Member) -> String {
-    let self_image = if m.self_image.is_empty() { "Nothing is written there yet." } else { "Read it to see what you said." };
+    let self_image = if m.self_image.is_empty() {
+        "Nothing is written there yet."
+    } else {
+        "Read it to see what you said."
+    };
     format!(
         "# You are {name}, in {team}
 
@@ -123,7 +127,9 @@ pub fn peers(window: &[Value]) -> String {
     }
     for p in window {
         let n = p["name"].as_str().unwrap_or_default();
-        s.push_str(&format!("- **{n}** — `GET /peers/{n}/mission`, `GET /peers/{n}/self`\n"));
+        s.push_str(&format!(
+            "- **{n}** — `GET /peers/{n}/mission`, `GET /peers/{n}/self`\n"
+        ));
     }
     s.push_str("\nThese are the names you can address: send to them with `POST /peers/messages`, naming them in `recipients`, or leave that out to reach everybody else at once.\n");
     s
