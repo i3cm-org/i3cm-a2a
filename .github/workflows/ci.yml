@@ -1,0 +1,59 @@
+# CI of the a2a module (i3cm/ declarative part, ops/ WASM component) and of the gateway
+# (gateway/, a separate Cargo workspace with a Containerfile). Checks every push on rustcompile;
+# on a tag v<x.y.z> packs the module (unsigned) in the build, then signs it on a GitHub-hosted
+# runner and publishes it. Built against kernel v0.11.2 (stage 1).
+name: ci
+
+on:
+  push:
+    branches: ["**"]
+    tags: ["v[0-9]*"]
+
+permissions:
+  contents: read
+
+jobs:
+  ci:
+    # Before the first tag: pin to a commit SHA of i3cm-org/.github instead of @main.
+    uses: i3cm-org/.github/.github/workflows/push.yml@main
+    with:
+      kind: module
+      public: false
+      tag-runner: github
+      rust-toolchain: stable
+      typecat: true
+      kernel-ref: v0.11.2
+      test-command: cargo test --locked -p a2a-logic
+      clippy-args: -p a2a-logic --all-targets -- -D warnings
+
+  gateway:
+    # Before the first tag: pin to a commit SHA of i3cm-org/.github instead of @main.
+    uses: i3cm-org/.github/.github/workflows/push.yml@main
+    with:
+      kind: rust-workspace
+      public: false
+      tag-runner: github
+      rust-toolchain: stable
+      cargo-dir: gateway
+      clippy-args: --all-targets -- -D warnings
+      test-command: cargo test --locked
+      image-name: ghcr.io/i3cm-org/a2a-gateway
+      dockerfile: gateway/Containerfile
+      image-context: gateway
+
+  release:
+    needs: ci
+    if: github.ref_type == 'tag' && github.event_name == 'push'
+    # Before the first tag: pin to a commit SHA of i3cm-org/.github instead of @main.
+    uses: i3cm-org/.github/.github/workflows/release.yml@main
+    permissions:
+      contents: write
+    with:
+      kind: module
+      package-name: a2a
+      package-sha256: ${{ needs.ci.outputs.package-sha256 }}
+      package-artifact: ${{ needs.ci.outputs.package-artifact }}
+      tuf-entry: false                   # until the signed list exists
+    secrets:
+      I3CM_SIGNING_KEY: ${{ secrets.I3CM_SIGNING_KEY }}
+      I3CM_REGISTRY_TOKEN: ${{ secrets.I3CM_REGISTRY_TOKEN }}
