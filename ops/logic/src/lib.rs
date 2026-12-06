@@ -339,11 +339,10 @@ fn account(sys: &dyn Host, given: &str) -> Result<(String, Value), String> {
                 .and_then(Value::as_array)
                 .and_then(|a| a.first())
                 .cloned()
+                && let Some(id) = item.get("id").and_then(Value::as_str)
             {
-                if let Some(id) = item.get("id").and_then(Value::as_str) {
-                    hit = Some((id.to_string(), item));
-                    break;
-                }
+                hit = Some((id.to_string(), item));
+                break;
             }
         }
         hit

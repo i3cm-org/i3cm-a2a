@@ -115,13 +115,12 @@ pub fn refusal_of_kernel(status: u16, answer: &Value) -> Refusal {
     {
         r = r.with("params", p.clone());
     }
-    if kind == "unknown-name" {
-        if let Some(n) = answer
+    if kind == "unknown-name"
+        && let Some(n) = answer
             .pointer("/params/names/0")
             .or_else(|| answer.pointer("/params/account"))
-        {
-            r = r.with("name", n.clone());
-        }
+    {
+        r = r.with("name", n.clone());
     }
     r
 }
