@@ -49,6 +49,7 @@ jobs:
     uses: i3cm-org/.github/.github/workflows/release.yml@main
     permissions:
       contents: write
+      packages: write                    # release.yml job image-push requests it
     with:
       kind: module
       package-name: a2a
