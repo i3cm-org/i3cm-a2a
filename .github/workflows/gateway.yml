@@ -1,5 +1,5 @@
 # CI of the gateway (gateway/, a separate Cargo workspace with a Containerfile). Checks every
-# push on rustcompile; builds the image on tags. Separate from ci.yml because the shared workflow
+# push on the shared runners; builds the image on tags. Separate from ci.yml because the shared workflow
 # uses one concurrency group per workflow and ref.
 name: gateway
 

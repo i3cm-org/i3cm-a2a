@@ -486,12 +486,9 @@ script again when the gateway follows a newer version of simple-a2a, and keep th
 
 ## Building and testing
 
-`rc` is the project's remote build host: the command copies the working tree there and runs
-what follows in the same directory. It is optional; the same commands run locally without `rc`.
-
 ```sh
-cd gateway && rc cargo test          # unit tests of map.rs
-rc sh test/integration.sh            # from the repository root: everything, against a real kernel
+cd gateway && cargo test             # unit tests of map.rs
+sh test/integration.sh               # from the repository root: everything, against a real kernel
 ```
 
 The unit tests need only cargo. The integration test needs git, cargo with the target

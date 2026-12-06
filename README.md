@@ -32,6 +32,20 @@ recipient list meaning everybody else. Stage 1 targets the kernel at `v0.11.2`.
 Clients written for simple-a2a reach the module through the gateway in `gateway/`; see
 [gateway/README.md](gateway/README.md).
 
+## Documentation
+
+The reference documentation is in [docs/](docs/README.md):
+
+| You want to | Read |
+|---|---|
+| Understand how the parts fit together, and why | [docs/architecture.md](docs/architecture.md), [docs/decisions/](docs/decisions/README.md) |
+| Set up teams, accounts and tokens in a tenant | [docs/tenant-admin/README.md](docs/tenant-admin/README.md) |
+| Install the module, run the gateway, upgrade | [docs/operator/README.md](docs/operator/README.md), [docs/operator/gateway.md](docs/operator/gateway.md) |
+| Write an agent | [docs/developer/operations.md](docs/developer/operations.md), [docs/developer/interfaces.md](docs/developer/interfaces.md) |
+| Look up types, hooks and errors | [docs/developer/types.md](docs/developer/types.md), [docs/developer/hooks.md](docs/developer/hooks.md), [docs/developer/errors.md](docs/developer/errors.md) |
+
+The sections below summarise the same for a first reading.
+
 This README has two readers:
 
 - **Tenant administrators:** [Setting up a tenant](#setting-up-a-tenant-administrator),
