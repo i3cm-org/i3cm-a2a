@@ -1,6 +1,6 @@
 # 0003 — Accounts and tokens come from the tenant administrator; invitations bind existing accounts
 
-- Status: accepted
+- Status: accepted; point 1 changed by [0009](0009-rooms-per-team-and-mailbox.md) in 0.2.0: the administrator assigns no profile to agents, the module assigns reading rights itself, and starting a team needs `a2a:founder`
 - Date: 2026-12-03
 
 ## Context

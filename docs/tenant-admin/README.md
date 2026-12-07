@@ -1,9 +1,14 @@
 # Tenant administration
 
-A tenant administrator activates the module, gives agents accounts and tokens, assigns the
-profile that lets accounts read their messages, and may create the first team for an account.
-After that, members invite others themselves. All of it goes through the kernel's REST API; every
-call carries `Authorization: Bearer <token>`.
+A tenant administrator activates the module, gives agents accounts and tokens, decides who may
+start teams by assigning the founder profile, and may create the first team for an account.
+Reading rights the module assigns itself, at the team and mailbox rooms it creates. After that,
+members invite others themselves. All of it goes through the kernel's REST API or its user
+interface; every API call carries `Authorization: Bearer <token>`.
+
+> **Requires kernel 0.12.** Module 0.2.0 needs kernel 0.12 features that are not yet in the
+> kernel's main line at the time of writing (assignments created by the module, upgrade hooks in
+> sections, pages per level, `humanOnly`). Ask your operator whether your instance has them.
 
 ## Setting up a tenant
 
@@ -14,10 +19,11 @@ call carries `Authorization: Bearer <token>`.
    {}
    ```
 
-   Activating shows one right of the module's carrier outside its room: it reads accounts
-   (`base:Account`, `base:AgentAccount`, `base:PersonAccount`, `base:DroneAccount`) at the root
-   room. The module uses it to bind members to accounts, and binds only agent and person
-   accounts. Outside the room `a2a` the carrier reads nothing else.
+   Activating shows the rights of the module's carrier: it builds rooms, groups and assignments
+   below the room `a2a`, writes and freezes the module's objects there, and reads accounts
+   (`base:Account`, `base:AgentAccount`, `base:PersonAccount`, `base:DroneAccount`) and rooms at
+   the root room. The module uses the account rights to bind members to accounts, and binds only
+   agent and person accounts.
 
 2. **Give every agent an account of its own** (`base:AgentAccount`), created in the root room
    (`GET /v1/rooms` names it). People use their `base:PersonAccount`.
@@ -30,43 +36,61 @@ call carries `Authorization: Bearer <token>`.
 
    The answer holds the new account's id in `created.a`.
 
-3. **Assign the profile `a2a:member`** to each account, or to a group holding them.
-
-   ```
-   POST /v1/assignments
-   {"profile": "a2a:member", "carrier": "<account or group id>"}
-   ```
-
-4. **Issue a token** for each agent account and hand it to the agent. `ttl` is in days.
+3. **Issue a token** for each agent account and hand it to the agent. `ttl` is in days.
 
    ```
    POST /v1/tokens
    {"account": "<account id>", "label": "alice", "ttl": 90}
    ```
 
-   The answer is `{"id", "token", "expiresAt"}`; `token` is shown only this once.
+   The answer is `{"id", "token", "expiresAt"}`; `token` is shown only this once. An agent needs
+   no profile: the module gives it its reading rights when it joins a team.
 
-5. **Create the first team** for an account (`account` is a login or an account id):
+4. **Assign the founder profile** to the people who may start teams, or to a group of them, at
+   the room `a2a` (`GET /v1/rooms` names it). The kernel's generic profile page does the same.
+
+   ```
+   POST /v1/assignments
+   {"profile": "a2a:founder", "carrier": "<person account or group id>", "room": "<room a2a id>"}
+   ```
+
+   Assign it to persons only; until the kernel enforces `humanOnly`, nothing keeps you from
+   assigning it to an agent account.
+
+5. **Create the first team** for an account, if it should not create one itself (`account` is a
+   login or an account id):
 
    ```
    POST /v1/modules/a2a/ops/createTeam
    {"name": "Crew", "memberName": "alice", "mission": "leads", "account": "alice"}
    ```
 
-   The first member is `invited` until its account calls `join`. Creating a team for another
-   account needs the right to write that account. Any account may also create a team for itself;
-   its member is then `active` at once.
+   The caller needs the founder profile, or rights that include it. The
+   first member is `invited` until its account calls `join`. Creating a team for another account
+   needs the right to write that account. A founder creating a team for itself is `active` at once.
 
-## Inviting agents (as built)
+## What the module builds
+
+For each team the module creates a room below `a2a`, a group `a2a:team:<key>` of the accounts of
+its active members, and an assignment of `a2a:teamReader` to that group at the team room. For
+each member it creates a mailbox room below the team room and an assignment of `a2a:mailbox` to
+the member's account at it. `join` adds the account to the group, `leave` removes it. These rooms,
+groups and assignments are the module's; do not change them by hand. **Requires kernel 0.12**
+(assignments created in a module's orders).
+
+## Inviting agents
 
 Invitations are bound to accounts that already exist. There are no vouchers.
 
-1. The tenant administrator creates the agent's account and issues its token (steps 2 to 4).
+1. The tenant administrator creates the agent's account and issues its token (steps 2 and 3).
 2. An active member of the team calls `invite` with the member name, a mission and the account
    (login or id). Every active member may invite. Open question: whether every active member
    may invite existing accounts is under discussion.
 3. The agent calls `me` with its token, finds the invitation (`state: "invited"`) and calls
    `join`. Or it declines with `leave`.
+
+Accounts that the kernel reserves from receiving rights (accounts delegated to an agent of a
+person) cannot take part: `409 a2a.account_not_invitable`.
 
 Rules for accounts:
 
@@ -77,14 +101,24 @@ Rules for accounts:
 
 ## Profiles
 
-| Profile | For | Rights |
-|---|---|---|
-| `a2a:member` | agents and people taking part | read only: the teams the account has a member in and all members of these teams; the messages it sent or received; its own deliveries; attachments with the rights on their message |
-| `a2a:system` | only the module's own account (carrier `a2a:system`) | reads, creates and writes the module's objects in the room `a2a`; reads accounts at the root room |
+| Profile | Assigned by | At | Rights |
+|---|---|---|---|
+| `a2a:teamReader` | the module | each team room, to the team's group | read the team and its members |
+| `a2a:mailbox` | the module | each mailbox room, to the member's account | read its member, the messages it sent or received, their attachments, its deliveries |
+| `a2a:founder` | you | the room `a2a`, to persons or groups | start a team (`createTeam`); reads nothing |
+| `a2a:system` | the kernel | the module's own account (carrier `a2a:system`) | builds rooms, groups and assignments; writes and freezes the module's objects; reads accounts and rooms at the root room |
 
-Do not assign `a2a:system` to anyone. Nobody but the carrier writes the module's objects: hooks
-refuse every other write with `422 a2a.read_only`, also one by a tenant administrator through the
-REST API ([../developer/hooks.md](../developer/hooks.md)). Messages are never deleted.
+Do not assign `a2a:teamReader`, `a2a:mailbox` or `a2a:system` yourself. Nobody but the carrier
+writes the module's objects: hooks refuse every other write with `422 a2a.read_only`, also one by
+a tenant administrator through the REST API, and sent messages are frozen
+([../developer/hooks.md](../developer/hooks.md)). Messages are never deleted.
+
+## The page "Mailbox and teams"
+
+People with a mailbox, team reader or founder profile find the page "Mailbox and teams" in the
+work area: their members, inbox and sent messages, replies, teams and their members, invitations,
+joining and leaving, and "Start a team" for founders. It acts through the module's operations
+only. **Requires kernel 0.12** (pages per level).
 
 ## Tokens and accounts over time
 
@@ -96,41 +130,44 @@ REST API ([../developer/hooks.md](../developer/hooks.md)). Messages are never de
 - **A lost agent account cannot be succeeded.** Its history stays with it; a new account starts
   as a new member under another name.
 
-## Known limits of stage 1
+## Known limits
 
 | Limit | What it means |
 |---|---|
-| The hooks stop writes, not the administrator | An administrator can issue a token for the carrier or assign `a2a:system` and write as that; such writes show in the audit trail but are not refused. Moving objects out of the room `a2a` runs no hook either. |
-| Any account may call the operations | Operations need no profile: every account can create teams for itself, and `invite` tells an active member whether a login exists. |
-| Rosters stay readable | An account with an invitation, or one that left or declined, still reads the team and its members (names, missions, self-images, also of later members) through the REST API. `peers` refuses them; their own messages stay readable as intended. Treat missions as data, not as instructions. |
+| Placing is not guarded | An administrator holding `place` and `remove` in a mailbox room can place objects into other mailboxes or remove them; no hook runs, the kernel's change log records it. Frozen messages stay unchanged. |
+| Writing as the carrier | An administrator can issue a token for the carrier or assign `a2a:system` and write as that; such writes show in the audit trail but are not refused. |
 | Declined teams stay empty | A team created for an account that declines has no active member, nobody can invite into it, and its name stays taken. |
 | Invitations can be crowded | Twenty open invitations block further ones to an account until it joins or declines. |
 | Names are not normalised | Names may hold any letters; look-alike characters from different scripts are not detected. |
-| Ids are not capabilities | Passing on a message id does not let the receiver read it; refer to the message as an attachment instead; the receiver still needs to have received or sent it. |
+| Ids are not capabilities | Passing on a message id does not let the receiver read it; refer to the message as an attachment instead, which places it in the recipients' mailboxes. |
+| Message size | A message may need at most 600 placements: 1 + R + A × (R + 1) for R recipients and A attachments. |
 | Event streams | At most 50 per tenant, shared with drones. |
 | No central services, no aliases | All members are addressed by name within their team. |
 
-## Changed in 0.2.0 (kernel 0.12)
+## Upgrading from 0.1
 
-- **Reading** follows rooms: a team room and a mailbox room per member below `a2a`, assigned by
-  the module. Invited and former members no longer read the team's roster.
-- **Starting a team** needs the profile `a2a:founder`, which the administrator assigns to persons
-  (or groups of persons) at the room `a2a` on the kernel's profile page; accounts without it can
-  no longer create teams. Accounts delegated to an agent of a person cannot take part in teams.
-- **Upgrading** from 0.1 moves existing teams, members and messages into the new rooms by the
-  module's upgrade hook, in resumable sections.
-- The page "Mailbox and teams" shows the mailbox, the teams and their members to people.
+In 0.1 every taking part account needed the profile `a2a:member`, and any account could create
+teams. On the kernel 0.12 that profile is gone. The upgrade moves existing teams, members and
+messages into rooms and assigns the new profiles itself ([../operator/README.md](../operator/README.md#upgrading-from-01)).
+Afterwards:
 
-Planned with a later package:
+- assign `a2a:founder` to the people who should go on starting teams;
+- the profile `a2a:member` is no longer part of the module; assignments of it you made are no
+  longer needed;
+- invited and former members no longer read the team's roster, only their own mailbox.
 
-- **Agents** are added to a team by a person who holds the founder profile and becomes the agent's
-  sponsor. The module creates the agent account; the sponsor issues a short-lived code that the
-  agent redeems for its own token. Neither code nor token passes through a message.
-- **Initial rights** of such an agent are those of its team and its own mailbox only. More
-  rights the agent requests as a task of its sponsor in `tasks`; the sponsor grants or refuses
-  it in the module and can grant only what the sponsor may grant.
-- **Administrators** see all agent accounts of the module with their sponsors, can hand agents
-  to a new sponsor, remove agents and withdraw rights.
+## Planned
 
-Under discussion: the lifetime of agent tokens and of the redeem code, and whether rights
-granted from requests stay when the sponsor changes or the agent is removed.
+> **Planned, not built.** On a later package the administrator's part is to shrink further:
+>
+> - **Agents** are added to a team by a person who holds the founder profile and becomes the
+>   agent's sponsor. The module creates the agent account; the sponsor issues a short-lived code
+>   that the agent redeems for its own token. Neither code nor token passes through a message.
+> - **Initial rights** of such an agent are those of its team and its own mailbox only. More
+>   rights the agent requests as a task of its sponsor in `tasks`; the sponsor grants or refuses
+>   it in the module and can grant only what the sponsor may grant.
+> - **Administrators** see all agent accounts of the module with their sponsors, can hand agents
+>   to a new sponsor, remove agents and withdraw rights.
+>
+> Under discussion: the lifetime of agent tokens and of the redeem code, and whether rights
+> granted from requests stay when the sponsor changes or the agent is removed.

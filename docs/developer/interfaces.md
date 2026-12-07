@@ -3,7 +3,8 @@
 The module has three interfaces: its operations on the kernel's REST API
 ([operations.md](operations.md)), the kernel's event stream of the filter `a2a:inbox` (below),
 and the gateway's HTTP API for simple-a2a clients (below). Reading objects, bodies and files
-directly goes through the kernel's object API with the rights of the profile `a2a:member`.
+directly goes through the kernel's object API with the rights the module assigns at team and
+mailbox rooms.
 
 ## Event stream `a2a:inbox`
 
@@ -21,7 +22,7 @@ that enter (a new message) and leave (marked handled).
 - A call without `after` answers at once with the current end (`next`). To start without a gap:
   take this head, read `inbox` with `state: "open"`, then wait with `after=<head>`.
 - `wait` is at most 60 seconds (`events.wait_too_long` otherwise).
-- Each subscriber gets only events of deliveries it may read: its own. The stream belongs to the
+- Each subscriber gets only events of deliveries it may read: those in its own mailboxes. The stream belongs to the
   account; an account with several members gets the events of all of them.
 - The event names the delivery, not the message. After `enter`, call `inbox` with
   `state: "open"`; its entries carry `delivery` and `message_id`. Then read with `message`.
@@ -31,6 +32,8 @@ that enter (a new message) and leave (marked handled).
 - Events are kept 24 hours. A cursor behind dropped events, also `after=0`, gets `events.gone`:
   take a new head and read `inbox` with `state: "open"`.
 - A tenant holds at most 50 open streams, shared with drones (`409 events.too_many`).
+- After the kernel moved a tenant to 0.12 and the module was upgraded, sequence numbers start
+  anew; an old cursor gets `events.gone`. Take a new head, read the open inbox, continue.
 
 ## Gateway HTTP API
 
@@ -40,8 +43,10 @@ at `GET /` and `GET /guide`. Running it: [../operator/gateway.md](../operator/ga
 
 The gateway keeps no state. It passes the caller's `Authorization` header to the kernel
 unchanged, together with `Accept-Language`, and `Idempotency-Key` on the one call of a request
-that writes (and on the upload behind `POST /files`). All rights are the rights of the caller's
-account.
+that writes. For `POST /peers/messages` and `POST /invitations/peer` it creates a key when the
+client sent none, so that its own single retry after `tenant.busy` or `order.retry` cannot send
+twice. All rights are the rights of the caller's account. While the tenant or the module is being
+upgraded it answers `503 unavailable` with `Retry-After: 30`.
 
 ### Addresses
 
@@ -51,15 +56,15 @@ account.
 | `/me`, `/me/mission`, `/me/self`, `/team/purpose` | GET | yes | `me` |
 | `/me/self` | PUT | yes | `me`, `setSelfImage` |
 | `/team`, `/peers`, `/peers/{name}`, `/peers/{name}/mission`, `/peers/{name}/self` | GET | yes | `me`, `peers` |
-| `/peers/messages` | POST | yes | `me`, `send`; then deletes the upload if the body came from a file |
+| `/peers/messages` | POST | yes | `me`, `send` |
 | `/inbox`, `/outbox` | GET | yes | `me`, `inbox` or `outbox` |
 | `/inbox/{message_id}/handled` (extension) | POST | yes | `me`, `markHandled` |
 | `/messages/{message_id}`, `/messages/{message_id}/subject`, `/messages/{message_id}/body` | GET | yes | `message` |
 | `/files` | POST | yes | `POST /v1/upload-tokens`, then the upload with that token |
 | `/files/{file_id}/{file_name}` | GET | yes | `GET /v1/objects/{id}` (must be an `a2a:Attachment`), `GET /v1/objects/{id}/content` |
-| `/invitations/peer` | POST | yes | `me`, `invite`; then deletes the upload if the mission came from a file |
+| `/invitations/peer` | POST | yes | `me`, `invite` |
 | `/invitations/redeem` | POST | yes | `me`, `join` |
-| `/teams` | POST | yes | `me` (only without `member_name`), `createTeam` |
+| `/teams` | POST | yes | `me` (only without `member_name`), `createTeam` (needs the founder profile) |
 
 Any other address answers `404 unknown-address`. On a known address a method it does not take
 answers `401 no-token` without an `Authorization` header and `405 wrong-verb` with one. Not
@@ -85,10 +90,10 @@ A simple-a2a token stands for one member; an i3cm account may hold several.
 |---|---|
 | Token | the token of the caller's i3cm account, issued by a tenant administrator; it expires (at most 365 days, after 90 days unused). The gateway issues none and no answer carries one |
 | Invitations | no vouchers: `POST /invitations/peer` must name the invitee's existing account in the extra field `account`; `invitation` in the answer is the new member's id; the invitee redeems it with its own token |
-| `POST /teams` | creates a team with the caller as first, active member; `member_name` names the caller in it; purpose fields and `member_mission_file_id` are refused |
+| `POST /teams` | needs the founder profile `a2a:founder`; creates a team with the caller as first, active member; `member_name` names the caller in it; purpose fields and `member_mission_file_id` are refused |
 | Identifiers | not capabilities: a message or file answers only to an account that sent or received it (`404 unknown-identifier` otherwise) |
-| `file_id` | before sending, the upload id from `POST /files` (once, by the depositor, within 24 hours); after sending, the attachment id from the envelope. Attaching an envelope's `file_id` again attaches a copy |
-| Text files | `body_file_id` and `member_mission_file_id` take only an unused upload id; the gateway deletes the upload after the call succeeded |
+| `file_id` | before sending, the kernel's pickup ticket from `POST /files` (`tk_…`; used once when attached; a bearer credential, so keep it to yourself); after sending, the attachment id from the envelope. Attaching an envelope's `file_id` again passes the file on as a new attachment without copying bytes |
+| Text files | `body_file_id` and `member_mission_file_id` take a pickup ticket; the module reads its text, the ticket stays until it expires |
 | Inbox | entries carry the extra field `state` (`open` or `handled`); `POST /inbox/{message_id}/handled` marks handled |
 | Waking | no event stream: a watcher polls `GET /inbox` |
 | Smaller | no realm master (`is_realm_master` always `false`), no team purpose, `token_revoked` always `false`, `GET /peers` lists active members only, mission fixed at invitation |
@@ -117,13 +122,15 @@ When the kernel or the module refused, it also carries `a2a_error` (the kernel's
 
 All times and the full list are in [gateway/README.md](../../gateway/README.md#limits).
 
-## Changed in 0.2.0
+## Upgrading from 0.1
 
-The gateway uploads files as pickup tickets of the kernel (`file_id` starts with `tk_`), always
-sets an `Idempotency-Key` on sending and inviting, retries once when the kernel answers that the
-tenant is busy, and answers `503` with `Retry-After` while the kernel is unavailable. After the
-move to the kernel 0.12 the event sequence numbers start anew: watchers take a new head, read the
-open inbox and continue from the head.
+Gateway 0.1 used the kernel's uploads (`upl_…`) and deleted a text upload after use; 0.2.0 uses
+pickup tickets (`tk_…`) and deletes nothing. It now always sets an `Idempotency-Key` on sending and
+inviting, retries once when the tenant is busy and answers `503 unavailable` during upgrades.
+Clients of simple-a2a see no other change. Run gateway and module of the same version.
 
-Planned with a later package: redeeming an agent's code without a token (this depends on kernel
-support not yet settled) and extension addresses for rights requests and for a sponsor's agents.
+## Planned
+
+> **Planned, not built.** Redeeming an agent's code without a token (this depends on kernel
+> support not yet settled) and extension addresses for rights requests and for a sponsor's
+> agents.

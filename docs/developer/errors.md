@@ -10,6 +10,10 @@ status below. `hint` names the next step.
 | 404 | `module.unknown_operation` | the module declares no such operation |
 | 409 | `events.too_many` | the tenant has 50 open event streams |
 | 409 | `idempotency.conflict` | an `Idempotency-Key` was used again with another body |
+| 409 | `object.frozen` | a write to a sent message or its attachments; messages are frozen ([hooks.md](hooks.md#frozen-messages)) |
+| 409 | `ticket.invalid` | a pickup ticket that is unknown, used or expired (the module answers `a2a.unknown_upload` instead) |
+| 409 | `tenant.upgrade_pending`, `module.upgrade_pending` | the tenant or the module is being upgraded; retry later |
+| 409 | `tenant.busy`, `order.retry` | another order held what this one needed; nothing was written, retry |
 | 503 | `tenant.syncing` | the tenant is being brought up to date; retry after the seconds in `Retry-After` |
 
 ## Errors of the module
@@ -72,16 +76,24 @@ module refused, it adds `a2a_error` (the `error_id`) and `params`, and `message`
 | `wrong-token` | 403 | the account has no active member and no invitation; `a2a.not_allowed`, `a2a.not_your_member`; the kernel answered 403 |
 | `unknown-address` | 404 | an address the gateway does not offer |
 | `unknown-name` | 404 | a peer name nobody has; `a2a.unknown_recipient`, `a2a.unknown_account` |
-| `unknown-identifier` | 404 | `a2a.unknown_message`, `a2a.unknown_delivery`, `a2a.unknown_file`, `a2a.unknown_upload`; `upload.not_found`, `upload.consumed`, `upload.expired`; any other 404 of the kernel |
+| `unknown-identifier` | 404 | `a2a.unknown_message`, `a2a.unknown_delivery`, `a2a.unknown_file`, `a2a.unknown_upload`; `ticket.invalid`; any other 404 of the kernel |
 | `wrong-verb` | 405 | a known address with a method it does not take, with a token |
 | `invitation-used` | 409 | a second redemption without `Idempotency-Key` |
 | `name-taken` | 409 | `a2a.name_taken`, `a2a.already_in_team` |
 | `invalid-input` | 400 | a malformed request; every other `a2a.*` error; any other 400, 409 or 422 of the kernel |
 | `too-large` | 413 | a body over the gateway's limit; `a2a.too_long`, `a2a.subject_too_long`, `a2a.body_too_large`, `a2a.message_too_big`; a 413 of the kernel |
-| `internal-error` | 500 | the kernel was not reached or answered otherwise (for example `503 tenant.syncing`); `a2a.no_clock`; the gateway is busy (`Retry-After: 30`) |
+| `unavailable` | 503 | `tenant.upgrade_pending`, `module.upgrade_pending`, `tenant.busy`, `order.retry` (the last two after one retry by the gateway); with `Retry-After: 30` |
+| `internal-error` | 500 | the kernel was not reached or answered otherwise (for example `503 tenant.syncing`); `a2a.no_clock`, `a2a.profile_missing`; the gateway is busy (`Retry-After: 30`) |
 
-## Changed in 0.2.0
+## Upgrading from 0.1
 
-`a2a.file_too_large` is gone, because files are no longer copied; `a2a.message_too_big`,
-`a2a.account_not_invitable` and `a2a.profile_missing` are new. Errors for agents, sponsors and
-rights requests are planned with a later package.
+`a2a.file_too_large` (files copied for one message over 16 MiB) is gone, because files are no
+longer copied. New are `a2a.message_too_big`, `a2a.account_not_invitable` and
+`a2a.profile_missing`; `a2a.not_allowed` is also given to `createTeam` without the founder
+profile. Writes to sent messages are refused by the kernel (`409 object.frozen`) instead of the
+module (`422 a2a.read_only`). The gateway's type `unavailable` (503) is new.
+
+## Planned
+
+> **Planned, not built.** Errors for agents, sponsors and rights requests, listed here when they
+> are built.

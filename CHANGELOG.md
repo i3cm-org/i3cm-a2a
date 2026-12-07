@@ -31,7 +31,15 @@ Stage 2, first package: the module on the i3cm kernel 0.12 (WIT world `i3cm:modu
 - Page "Mailbox and teams" in the user interface.
 - Type `a2a:Founding`, errors `a2a.account_not_invitable` and `a2a.profile_missing`.
 
+- Decision record 0014: the choices of this package that go beyond the stage 2 design.
+- `test/scenario.py`, `test/gateway.py` and `test/integration.sh` use upload tokens, pickup
+  tickets and the founder profile, and build the kernel's main line by default.
+
 ### Notes
+
+- Parts of 0.2.0 need kernel 0.12 features not yet in the kernel's main line (assignments in a
+  module's orders, upgrade hooks in sections, pages per level, `humanOnly`); the documentation
+  marks them "requires kernel 0.12".
 
 - After the upgrade the kernel's event sequence numbers start anew: watchers take a new head,
   read the open inbox and continue.

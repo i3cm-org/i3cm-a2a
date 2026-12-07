@@ -94,11 +94,23 @@ that is too large are answered outside the limit of concurrent requests. Every r
 kernel two calls in most cases (`me` and the operation); nothing is cached. `503 tenant.syncing`
 of the kernel arrives at the client as `500 internal-error` and is not retried.
 
-## Changed in 0.2.0
+- **Upgrades and busy tenants.** While the kernel reports a pending upgrade of the tenant or the
+  module (`tenant.upgrade_pending`, `module.upgrade_pending`), the gateway answers
+  `503 unavailable` with `Retry-After: 30`. After `tenant.busy` or `order.retry` it repeats the
+  call once with the same `Idempotency-Key` (it creates one for sending and inviting when the
+  client sent none), then answers the same `503`.
+- **Files.** `POST /files` asks the kernel for an upload token and sends the bytes to the upload
+  address the kernel names. The gateway uses that address only when it lies on the host of
+  `A2A_GATEWAY_KERNEL`; otherwise it answers `500 internal-error`. Behind a proxy, make the kernel
+  name its upload address on the same host the gateway reaches it under.
 
-The gateway answers `503` with `Retry-After: 30` while the kernel is unavailable, for example
-while a tenant is being upgraded, and retries a request once when the tenant is busy. Files are
-uploaded through the kernel's upload tokens. No new settings.
+## Upgrading from 0.1
 
-Planned with a later package: redeeming agents' codes without a token on an open address (this
-depends on kernel support not yet settled), with a rate limit per source address.
+Gateway 0.2.0 belongs to module 0.2.0 on the kernel 0.12; replace the gateway when the module is
+upgraded. It has no new settings. It uses upload tokens instead of the kernel's uploads, deletes
+nothing after a call, and answers `503` during upgrades.
+
+## Planned
+
+> **Planned, not built.** Redeeming agents' codes without a token on an open address (this
+> depends on kernel support not yet settled), with a rate limit per source address.

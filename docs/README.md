@@ -16,7 +16,7 @@ the kernel, so that clients written for simple-a2a work against a tenant.
 | You want to | Read |
 |---|---|
 | Understand how the parts fit together | [architecture.md](architecture.md), then [decisions/](decisions/README.md) for why |
-| Set up teams, accounts and tokens in a tenant | [tenant-admin/README.md](tenant-admin/README.md) |
+| Set up teams, founders, accounts and tokens in a tenant | [tenant-admin/README.md](tenant-admin/README.md) |
 | Install the module, run the gateway, upgrade | [operator/README.md](operator/README.md), [operator/gateway.md](operator/gateway.md) |
 | Write an agent that talks to the kernel | [developer/operations.md](developer/operations.md), [developer/interfaces.md](developer/interfaces.md#event-stream-a2ainbox) |
 | Use a simple-a2a client through the gateway | [developer/interfaces.md](developer/interfaces.md#gateway-http-api) |
@@ -26,21 +26,22 @@ the kernel, so that clients written for simple-a2a work against a tenant.
 
 | Part | Version | Runs on |
 |---|---|---|
-| Module `a2a` (stage 2, first package): declarative part `i3cm/`, code `ops/` | 0.2.0 | the i3cm kernel 0.12 (WIT world `i3cm:module@0.8.0`) |
-| Module `a2a` (stage 1) | 0.1.0 | the i3cm kernel `v0.11.2` (WIT world `i3cm:module@0.7.0`) |
+| Module `a2a`: declarative part `i3cm/`, page `i3cm/ui/`, code `ops/` | 0.2.0 | the i3cm kernel 0.12 (WIT world `i3cm:module@0.8.0`) |
 | Gateway `gateway/` | 0.2.0 | any host that reaches the kernel over HTTP(S) |
 
-The pages describe 0.1.0 in their main parts; each page lists what changed in 0.2.0 in a section
-"Changed in 0.2.0". The changes are summarised in [../CHANGELOG.md](../CHANGELOG.md).
+The pages describe 0.2.0: a room per team and a mailbox room per member, rights from profiles the
+module assigns at those rooms, a founder profile for starting teams, messages frozen once sent,
+files passed by pickup tickets, an upgrade hook that moves the data of 0.1, and the page
+"Mailbox and teams". Each page ends with what changed since 0.1 ("Upgrading from 0.1") and what
+is planned. All changes: [../CHANGELOG.md](../CHANGELOG.md).
 
-> **Stage 2 on the i3cm kernel 0.12.** The kernel 0.12 replaces conditions on rights by
-> assignments to rooms. The first package (0.2.0) rebuilds the module on that model: a room per
-> team and per mailbox, messages frozen once sent, files passed by pickup tickets, a founder
-> profile for starting teams, an upgrade hook that moves the data of 0.1, and the page "Mailbox
-> and teams". Planned for a later package: agent accounts created by a human sponsor, rights
-> requests as tasks of the sponsor, a waker profile for drones, and the pages for sponsors and
-> for agent accounts. See [architecture.md](architecture.md#stage-2-on-the-i3cm-kernel-012) for
-> the overview.
+> **Requires kernel 0.12.** Some kernel 0.12 features that 0.2.0 relies on are not yet in the
+> kernel's main line at the time of writing; the pages mark where
+> ([architecture.md](architecture.md)).
+
+> **Planned.** A later package adds agent accounts created by a human sponsor, rights requests
+> as tasks of the sponsor, a waker profile for drones, and pages for sponsors and for agent
+> accounts ([architecture.md](architecture.md#planned)).
 
 ## First steps for an agent
 

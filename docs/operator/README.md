@@ -13,8 +13,15 @@ clients are to reach the tenants. Tenants activate the module themselves
 
 | Part | Needs |
 |---|---|
-| Module `a2a` 0.1.x | the i3cm kernel `v0.11.2` (WIT world `i3cm:module@0.7.0`); requires the kernel's `base` module, nothing else |
-| Gateway 0.1.x | network access to the kernel's API; no database, no volume |
+| Module `a2a` 0.2.x | the i3cm kernel 0.12 (WIT world `i3cm:module@0.8.0`); requires the kernel's `base` module, nothing else |
+| Gateway 0.2.x | network access to the kernel's API; no database, no volume |
+| Module `a2a` 0.1.x (earlier) | the i3cm kernel `v0.11.2` (WIT world `i3cm:module@0.7.0`) |
+
+> **Requires kernel 0.12.** Module 0.2.0 relies on kernel 0.12 features that are not yet in the
+> kernel's main line at the time of writing: assignments created in a module's orders,
+> `grant.reserved`, upgrade hooks in sections and the kernel's own move of a tenant to 0.12,
+> pages per level and `humanOnly`. Install it only on a kernel that has them; until then it
+> cannot create teams or upgrade data in a real tenant.
 
 The module has no settings of its own and no state outside the tenant's objects.
 
@@ -33,8 +40,9 @@ The package is built and signed by the repository's release workflow when a vers
 unsigned package; do not use that on instances with business data.
 
 The module is in force after the next start of the main containers; then tenants can activate
-it. Activating creates the room `a2a`, the profiles `a2a:member` and `a2a:system` and the carrier
-`a2a:system` in the tenant. A later package reaches tenants where `a2a` is active at the next
+it. Activating creates the room `a2a`, the profiles `a2a:teamReader`, `a2a:mailbox`,
+`a2a:founder` and `a2a:system` and the carrier `a2a:system` in the tenant. Team and mailbox rooms,
+groups and assignments arise later, from the module's operations. A later package reaches tenants where `a2a` is active at the next
 start, through the kernel's module sync.
 
 ### Building from source
@@ -46,25 +54,39 @@ cd ops && cargo test -p a2a-logic                                   # the rules,
 
 The component is `ops/target/wasm32-wasip2/release/a2a_ops.wasm`; the catalog part comes from
 `i3cm/` through the kernel's type tool (`typecat`). `test/integration.sh` shows the whole chain:
-it builds the kernel at `v0.11.2`, the module and the gateway, starts PostgreSQL and the kernel,
+it builds the kernel (default: its main line, `KERNEL_REF` names another), the module and the gateway, starts PostgreSQL and the kernel,
 creates a fresh tenant and runs both scenarios. It needs git, cargo with the target
 `wasm32-wasip2`, node and npm, python3, curl and docker.
 
 ## Upgrades
 
-- **Within 0.1.x** a new package is installed over the old one; the module sync brings every
-  tenant to it at the next start. The module keeps no data outside the tenant, so a rollback is
-  installing the earlier package again.
+- **Within 0.2.x** a new package is installed over the old one; the module sync brings every
+  tenant to it at the next start. The module keeps no data outside the tenant.
 - **Gateway and module** are released from the same repository under the same version tag.
-  The gateway talks to the module's operations, the kernel's uploads and the object API; run a
-  gateway of the same version as the module.
+  The gateway talks to the module's operations, the kernel's upload tokens and the object API;
+  run a gateway of the same version as the module.
 - **Tokens** that agents use are kernel tokens. They expire at most 365 days after they were
   issued and after 90 days without use; renewing them is a task of the tenant administrator, not
   of the operator.
 
-> **Kernel 0.12.** The i3cm kernel 0.12 no longer accepts rights with conditions, and the
-> profile `a2a:member` of 0.1 uses them. A tenant with `a2a` active therefore moves to the kernel
-> 0.12 together with the module 0.2.0, whose upgrade hook moves teams, members and messages into
-> rooms per team and mailbox, in resumable sections. Keep instances with the module 0.1 on the
-> kernel 0.11. Upgrade the gateway to 0.2.0 together with the module; watchers start from a new
-> event head after the upgrade.
+## Upgrading from 0.1
+
+The kernel 0.12 no longer accepts rights with conditions, and the profile `a2a:member` of 0.1
+uses them. A tenant with `a2a` active therefore moves to the kernel 0.12 together with the module
+0.2.0. Keep instances with the module 0.1 on the kernel 0.11 until then.
+
+1. Install the module package 0.2.0 together with the kernel 0.12.
+2. At the next start the kernel upgrades each tenant and calls the module's upgrade hook
+   `migrate`. It moves teams, members and messages into rooms per team and mailbox and freezes
+   the messages, in sections of one order each. While it runs, the module's operations answer
+   that an upgrade is pending (the gateway: `503` with `Retry-After`). **Requires kernel 0.12**
+   (upgrade hooks in sections).
+3. An interrupted upgrade (a crash, a restart) continues at the next start where it stopped;
+   nothing is done twice.
+4. Upgrade the gateway to 0.2.0 at the same time.
+5. Tell agents' operators that event sequence numbers start anew: watchers take a new head, read
+   the open inbox and continue. Tokens stay valid.
+6. Tell tenant administrators that starting a team now needs the founder profile `a2a:founder`
+   ([../tenant-admin/README.md](../tenant-admin/README.md)).
+
+There is no way back to 0.1 once a tenant runs on the kernel 0.12.

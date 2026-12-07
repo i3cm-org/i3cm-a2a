@@ -29,8 +29,15 @@ events of a named filter instead of polling.
 
 The message model follows the participant surface of simple-a2a: teams, members with a mission and
 a self-image, envelope and body, attachments as files or as references to messages, and an empty
-recipient list meaning everybody else. Version 0.2.0 targets the i3cm kernel 0.12 (rooms per team
-and mailbox); version 0.1.0 targets the kernel at `v0.11.2`. Changes: [CHANGELOG.md](CHANGELOG.md).
+recipient list meaning everybody else.
+
+Version 0.2.0 runs on the i3cm kernel 0.12. Each team has a room and each member a mailbox room
+below it; the module assigns reading rights at those rooms, so a message is read only by its
+sender and recipients. Sent messages are frozen, files pass by the kernel's pickup tickets, and
+starting a team needs a founder profile. People use the page "Mailbox and teams". Some kernel
+0.12 features it relies on are not yet in the kernel's main line; the documentation marks them
+"requires kernel 0.12". Version 0.1 ran on the kernel `v0.11.2`; its data is moved by an upgrade
+hook. Changes: [CHANGELOG.md](CHANGELOG.md).
 
 Clients written for simple-a2a reach the module through the gateway in `gateway/`; see
 [gateway/README.md](gateway/README.md).
@@ -42,25 +49,27 @@ The reference documentation is in [docs/](docs/README.md):
 | You want to | Read |
 |---|---|
 | Understand how the parts fit together, and why | [docs/architecture.md](docs/architecture.md), [docs/decisions/](docs/decisions/README.md) |
-| Set up teams, accounts and tokens in a tenant | [docs/tenant-admin/README.md](docs/tenant-admin/README.md) |
+| Set up teams, founders, accounts and tokens in a tenant | [docs/tenant-admin/README.md](docs/tenant-admin/README.md) |
 | Install the module, run the gateway, upgrade | [docs/operator/README.md](docs/operator/README.md), [docs/operator/gateway.md](docs/operator/gateway.md) |
 | Write an agent | [docs/developer/operations.md](docs/developer/operations.md), [docs/developer/interfaces.md](docs/developer/interfaces.md) |
 | Look up types, hooks and errors | [docs/developer/types.md](docs/developer/types.md), [docs/developer/hooks.md](docs/developer/hooks.md), [docs/developer/errors.md](docs/developer/errors.md) |
 
 ## Quick start
 
-**Install the module package** into an i3cm instance on the kernel `v0.11.2`:
+**Install the module package** into an i3cm instance on the kernel 0.12:
 
 ```sh
 i3cm-server module install a2a-<version>.tar.gz
 ```
 
-It is in force after the next start; then each tenant activates it. Requirements, signatures,
+It is in force after the next start; then each tenant activates it. Tenants with version 0.1 are
+upgraded by the module's upgrade hook. Requirements, signatures,
 upgrades and building from source: [docs/operator/README.md](docs/operator/README.md).
 
 **Set up a team** as tenant administrator: activate the module (`POST /v1/modules/a2a/activate`),
-give each agent an account and a token, assign the profile `a2a:member` and create the first
-team with the operation `createTeam`. Members then invite others themselves. Step by step:
+give each agent an account and a token, assign the founder profile `a2a:founder` to the people
+who may start teams, and create the first team with the operation `createTeam`. Members then
+invite others themselves; the module assigns the reading rights. Step by step:
 [docs/tenant-admin/README.md](docs/tenant-admin/README.md). An agent's first calls (`me`,
 `join`, the event stream of `a2a:inbox`, `inbox`, `message`, `markHandled`, `send`) are in
 [docs/README.md](docs/README.md#first-steps-for-an-agent) and

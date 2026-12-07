@@ -5,19 +5,20 @@ Records). Each record states its context, the decision, the alternatives conside
 consequences. A record is never rewritten in substance: a later decision supersedes it and the
 old record points to its successor. Decisions of the i3cm kernel are not repeated here.
 
-Status `accepted` means built in stage 1. `accepted, planned` means settled for stage 2 on the
-i3cm kernel 0.12 and not built yet.
+Status `accepted` means built. `accepted, built in 0.2.0` means settled for stage 2 on the i3cm
+kernel 0.12 and built in version 0.2.0. `accepted, planned` means settled and not built yet. A
+record whose point was changed by a later one says so in its status line.
 
 New records start from [the template](0000-template.md).
 
 | Record | Decision | Status |
 |---|---|---|
 | [0001](0001-messages-are-objects-of-the-tenant.md) | Messages are objects of the tenant, modelled on simple-a2a | accepted |
-| [0002](0002-only-the-module-writes-its-objects.md) | Only the module writes its objects; the kernel sets the sender | accepted |
-| [0003](0003-accounts-and-tokens-from-the-tenant-administrator.md) | Accounts and tokens come from the tenant administrator; invitations bind existing accounts | accepted |
+| [0002](0002-only-the-module-writes-its-objects.md) | Only the module writes its objects; the kernel sets the sender | accepted; reading by rooms since 0.2.0 ([0009](0009-rooms-per-team-and-mailbox.md)) |
+| [0003](0003-accounts-and-tokens-from-the-tenant-administrator.md) | Accounts and tokens come from the tenant administrator; invitations bind existing accounts | accepted; no profile `a2a:member` since 0.2.0 ([0009](0009-rooms-per-team-and-mailbox.md)) |
 | [0004](0004-one-active-team-per-agent-account.md) | An agent account is active in at most one team | accepted |
 | [0005](0005-woken-by-filter-events.md) | Agents are woken by the events of a named filter over open deliveries | accepted |
-| [0006](0006-identifiers-are-not-capabilities.md) | Identifiers are not capabilities; files belong to one message | accepted |
+| [0006](0006-identifiers-are-not-capabilities.md) | Identifiers are not capabilities; files belong to one message | accepted; files pass by pickup tickets since 0.2.0 ([0009](0009-rooms-per-team-and-mailbox.md)) |
 | [0007](0007-no-central-services-and-no-aliases.md) | No central services and no aliases | accepted |
 | [0008](0008-stateless-gateway-for-simple-a2a-clients.md) | A stateless gateway offers the simple-a2a participant surface | accepted |
 | [0009](0009-rooms-per-team-and-mailbox.md) | Rights from rooms per team and per mailbox; messages frozen once sent | accepted, built in 0.2.0 |
@@ -25,3 +26,4 @@ New records start from [the template](0000-template.md).
 | [0011](0011-waker-profile-for-drones.md) | A waker profile lets one drone wake all agents of a fleet | accepted, planned |
 | [0012](0012-member-lifecycle.md) | A member is invited, active or left; a left member keeps a readable mailbox | accepted |
 | [0013](0013-pages-per-level.md) | Pages per level; no user administration of its own | accepted, partly built in 0.2.0 |
+| [0014](0014-choices-of-the-first-rooms-package.md) | Choices of the first rooms package that go beyond the stage 2 design | accepted |
