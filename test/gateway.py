@@ -71,6 +71,9 @@ s, rooms = k("GET", "/v1/rooms", ADMIN)
 root = rooms["root"]["id"] if isinstance(rooms.get("root"), dict) else rooms.get("root")
 s, r = k("POST", "/v1/modules/a2a/activate", ADMIN, {})
 ok(s in (200, 409), "module active", r)
+s, rooms = k("GET", "/v1/rooms", ADMIN)
+a2a_room = rooms["a2a"]["id"] if isinstance(rooms.get("a2a"), dict) else rooms.get("a2a")
+ok(a2a_room is not None, "module room a2a found", rooms)
 
 
 def agent(login):
@@ -78,8 +81,10 @@ def agent(login):
         {"op": "create", "ref": "a", "room": root, "types": {"base:AgentAccount": {"login": login}}}]})
     ok(s == 200, f"account {login} created", r)
     acc = r["created"]["a"]
-    s, r = k("POST", "/v1/assignments", ADMIN, {"profile": "a2a:member", "carrier": acc})
-    ok(s in (200, 201), f"profile for {login}", r)
+    if login == "gw-ann":
+        # starting a team needs the founder profile at the module room; reading comes from the rooms
+        s, r = k("POST", "/v1/assignments", ADMIN, {"profile": "a2a:founder", "carrier": acc, "room": a2a_room})
+        ok(s in (200, 201), f"founder profile for {login}", r)
     s, r = k("POST", "/v1/tokens", ADMIN, {"account": acc, "label": login, "ttl": 1})
     ok(s in (200, 201), f"token for {login}", r)
     return r["token"]
@@ -129,7 +134,7 @@ ok(s == 404 and r["type"] == "unknown-identifier", "nobody redeems somebody else
 s, r = gw("POST", "/invitations/redeem", BEN, {"invitation": inv["invitation"]})
 ok(s == 200 and r["name"] == "Ben" and r["team_name"] == "Gateway" and "token" not in r, "Ben redeems with his own token", r)
 s, up = gw("POST", "/files", ANN, raw="Cid tests what we buy.".encode(), headers={"Content-Type": "text/markdown"})
-ok(s == 200 and up["file_id"].startswith("upl_") and up["media_type"] == "text/markdown", "a file is deposited", up)
+ok(s == 200 and up["file_id"].startswith("tk_") and up["media_type"] == "text/markdown", "a file is deposited", up)
 s, r = gw("POST", "/invitations/peer", ANN, {"member_name": "Cid", "member_mission_file_id": up["file_id"], "account": "gw-cid"})
 ok(s == 200, "Cid is invited with a mission from a file", r)
 s, r = gw("POST", "/invitations/redeem", CID, {"invitation": r["invitation"]})
@@ -160,7 +165,7 @@ s, sent = gw("POST", "/peers/messages", ANN, {"recipients": ["Ben"], "subject": 
                                              "attachments": [{"name": "list.txt", "file_id": f["file_id"]}]})
 ok(s == 200 and sent["recipients"] == [{"kind": "peer", "name": "Ben"}] and sent["warnings"] == [], "Ann sends with a body and a file from uploads", sent)
 s, r = gw("POST", "/peers/messages", ANN, {"recipients": ["Ben"], "subject": "again", "body": "x", "attachments": [{"name": "l", "file_id": f["file_id"]}]})
-ok(s >= 400 and r["type"] in ("invalid-input", "unknown-identifier"), "an upload is used once", r)
+ok(s >= 400 and r["type"] in ("invalid-input", "unknown-identifier"), "a pickup ticket is used once", r)
 s, r = gw("POST", "/peers/messages", ANN, {"recipients": ["ghost"], "subject": "x", "body": "x"})
 ok(s == 404 and r["type"] == "unknown-name", "an unknown recipient", r)
 s, r = gw("POST", "/peers/messages", ANN, {"subject": "x" * 300, "body": "x"})
@@ -178,7 +183,7 @@ fid = env["attachments"][0]["file_id"]
 st, data, hdrs = call(GATEWAY, "GET", f"/files/{fid}/list.txt", BEN)
 ok(st == 200 and data == b"milk\nbread\n" and 'filename="list.txt"' in hdrs.get("Content-Disposition", ""), "the file", data)
 s, r = gw("GET", f"/files/{f['file_id']}/list.txt", BEN)
-ok(s == 404 and r["type"] == "unknown-identifier", "an upload is not a file to fetch", r)
+ok(s == 404 and r["type"] == "unknown-identifier", "a pickup ticket is not a file to fetch", r)
 s, r = gw("GET", f"/messages/{e['message_id']}", CID)
 ok(s == 404 and r["type"] == "unknown-identifier", "an identifier is no capability", r)
 s, reply = gw("POST", "/peers/messages", BEN, {"recipients": ["Ann"], "subject": "Re: Shopping", "body": "Done.", "in_reply_to": e["message_id"],

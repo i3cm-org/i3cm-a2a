@@ -17,7 +17,7 @@ checks = 0
 
 def call(method, path, token, body=None, raw=None, headers=None):
     data = raw if raw is not None else (json.dumps(body).encode() if body is not None else None)
-    h = {"Authorization": "Bearer " + token}
+    h = {"Authorization": "Bearer " + token} if token else {}
     if raw is None and body is not None:
         h["Content-Type"] = "application/json"
     h.update(headers or {})
@@ -69,6 +69,29 @@ ok(root is not None, "root room found", rooms)
 
 s, r = call("POST", "/v1/modules/a2a/activate", ADMIN, {})
 ok(s == 200, "module activated", r)
+s, rooms = call("GET", "/v1/rooms", ADMIN)
+a2a_room = rooms.get("a2a") if isinstance(rooms, dict) else None
+if isinstance(a2a_room, dict):
+    a2a_room = a2a_room.get("id")
+ok(a2a_room is not None, "module room a2a found", rooms)
+
+
+def founder(acc, login):
+    # starting a team needs the founder profile at the module room; reading comes from the rooms
+    s, r = call("POST", "/v1/assignments", ADMIN, {"profile": "a2a:founder", "carrier": acc, "room": a2a_room})
+    ok(s in (200, 201), f"profile a2a:founder for {login}", r)
+
+
+def upload(token, data, media, name):
+    # the kernel's upload path: an upload token, then the bytes; the answer carries a pickup ticket
+    s, t = call("POST", "/v1/upload-tokens", token, {})
+    ok(s in (200, 201) and t.get("token"), "upload token", t)
+    url = t["url"]
+    path = url[url.index("/upload/"):] if "/upload/" in url else url
+    s, r = call("POST", f"{path}?single=1&mediaType={media}", None, raw=data,
+                headers={"Authorization": "Upload " + t["token"], "X-Filename": name, "Content-Type": media})
+    ok(s in (200, 201) and str(r.get("ticket", "")).startswith("tk_"), f"{name} uploaded", r)
+    return r["ticket"]
 
 
 def agent(login):
@@ -76,8 +99,6 @@ def agent(login):
         {"op": "create", "ref": "a", "room": root, "types": {"base:AgentAccount": {"login": login}}}]})
     ok(s == 200, f"account {login} created", r)
     acc = r["created"]["a"]
-    s, r = call("POST", "/v1/assignments", ADMIN, {"profile": "a2a:member", "carrier": acc})
-    ok(s in (200, 201), f"profile a2a:member for {login}", r)
     s, r = call("POST", "/v1/tokens", ADMIN, {"account": acc, "label": login, "ttl": 1})
     ok(s in (200, 201), f"token for {login}", r)
     tok = r.get("token", {}).get("token") if isinstance(r.get("token"), dict) else r.get("token")
@@ -152,7 +173,7 @@ pat_acc = r["created"]["p"]
 s, r = call("POST", "/v1/tokens", ADMIN, {"account": pat_acc, "label": "pat", "ttl": 1})
 PAT = r.get("token", {}).get("token") if isinstance(r.get("token"), dict) else r.get("token")
 ok(PAT is not None, "token for pat", r)
-call("POST", "/v1/assignments", ADMIN, {"profile": "a2a:member", "carrier": pat_acc})
+founder(pat_acc, "pat")
 s, r = op(PAT, "createTeam", {"name": "Pats", "memberName": "pat"})
 ok(s == 200 and r["state"] == "active", "pat creates a team of her own", r)
 s, r = op(PAT, "createTeam", {"name": "Pats Two", "memberName": "pat", "account": "pat"})
@@ -242,9 +263,7 @@ s, r = call("GET", f"/v1/filters/a2a:inbox/events?after={head}&wait=5", BOB)
 ok(s == 200 and any(e["kind"] == "leave" and e["id"] == delivery for e in r["events"]), "handling ends the delivery's stay in a2a:inbox", r)
 
 # --- attachments
-s, up = call("POST", "/v1/uploads?single=1&mediaType=text/plain&filename=note.txt", ALICE, raw=b"0123456789")
-ok(s in (200, 201), "alice uploads a file", up)
-handle = up.get("upload") or up.get("id") or up.get("handle")
+handle = upload(ALICE, b"0123456789", "text/plain", "note.txt")
 s, r = op(ALICE, "send", {"member": alice, "to": ["bob"], "subject": "Files", "body": "see attached",
                           "attachments": [{"name": "docs/note.txt", "upload": handle, "media_type": "text/plain"},
                                           {"name": "First message", "message_id": first}]})
@@ -259,24 +278,23 @@ ok(s == 200 and body == b"0123456789", "bob downloads the file", body)
 s, r = call("GET", f"/v1/objects/{f['file_id']}/content", CAROL)
 ok(s == 404, "carol cannot download it", r)
 s, r = op(BOB, "send", {"member": bob, "to": ["carol"], "subject": "Fwd", "attachments": [{"name": "copy.txt", "file": f["file_id"]}]})
-ok(s == 200, "bob passes the file on as a copy", r)
+ok(s == 200, "bob passes the file on by a pickup ticket", r)
 s, r = op(CAROL, "message", {"id": r["message_id"]})
-ok(s == 200 and r["attachments"][0]["size"] == 10 and r["attachments"][0]["file_id"] != f["file_id"], "carol gets a copy of her own", r)
+ok(s == 200 and r["attachments"][0]["size"] == 10 and r["attachments"][0]["file_id"] != f["file_id"], "carol gets an attachment of her own", r)
 s, r = call("GET", f"/v1/objects/{r['attachments'][0]['file_id']}/content", CAROL)
-ok(s == 200 and r == b"0123456789", "carol downloads the copy", r)
+ok(s == 200 and r == b"0123456789", "carol downloads the file passed on", r)
 s, r = op(CAROL, "send", {"member": carol, "to": ["bob"], "subject": "x", "attachments": [{"name": "x", "file": f["file_id"]}]})
 ok(s == 404 and r.get("error_id") == "a2a.unknown_file", "a file one cannot read cannot be passed on", r)
-s, foreign = call("POST", "/v1/uploads?single=1&mediaType=text/plain&filename=f.txt", CAROL, raw=b"carol's")
-s, r = op(ALICE, "send", {"member": alice, "to": ["bob"], "subject": "x", "attachments": [{"name": "f.txt", "upload": foreign["id"]}]})
-ok(s >= 400 and "upload" in json.dumps(r), "nobody attaches somebody else's upload", r)
-s, r = op(ALICE, "send", {"member": alice, "to": ["bob"], "subject": "x", "bodyUpload": foreign["id"]})
-ok(s == 404 and r.get("error_id") == "a2a.unknown_upload", "nobody sends somebody else's upload as a body", r)
-s, r = op(ALICE, "invite", {"member": alice, "name": "y", "account": "dave", "missionUpload": foreign["id"]})
-ok(s == 404 and r.get("error_id") == "a2a.unknown_upload", "nobody uses somebody else's upload as a mission", r)
+s, r = op(ALICE, "send", {"member": alice, "to": ["bob"], "subject": "x", "attachments": [{"name": "f.txt", "upload": handle}]})
+ok(s == 404 and r.get("error_id") == "a2a.unknown_upload", "a pickup ticket is used once", r)
+s, r = op(ALICE, "send", {"member": alice, "to": ["bob"], "subject": "x", "bodyUpload": "tk_unknown"})
+ok(s == 404 and r.get("error_id") == "a2a.unknown_upload", "an unknown ticket is no body", r)
+s, r = op(ALICE, "invite", {"member": alice, "name": "y", "account": "dave", "missionUpload": "tk_unknown"})
+ok(s == 404 and r.get("error_id") == "a2a.unknown_upload", "an unknown ticket is no mission", r)
 s, r = op(DAVE, "send", {"member": dave, "to": [], "subject": "x", "attachments": [{"name": "f", "file": f["file_id"]}]})
 ok(s == 404 and r.get("error_id") == "a2a.unknown_file", "nobody copies a file of another team", r)
-s, up = call("POST", "/v1/uploads?single=1&mediaType=text/markdown&filename=body.md", ALICE, raw="long *body* äö".encode())
-s, r = op(ALICE, "send", {"member": alice, "to": ["bob"], "subject": "Body from a file", "bodyUpload": up["id"]})
+body_ticket = upload(ALICE, "long *body* äö".encode(), "text/markdown", "body.md")
+s, r = op(ALICE, "send", {"member": alice, "to": ["bob"], "subject": "Body from a file", "bodyUpload": body_ticket})
 ok(s == 200, "a body comes from an upload", r)
 s, r = op(BOB, "message", {"id": r["message_id"], "body": True})
 ok(s == 200 and r["body"] == "long *body* äö" and r["body_size"] == len("long *body* äö".encode()), "bob reads the body from the upload", r)
@@ -314,9 +332,9 @@ s, r = call("POST", "/v1/orders", BOB, {"ops": [{"op": "create", "ref": "m", "ro
                                                   "types": {"a2a:Message": {"subject": "forged"}}}]})
 ok(s in (400, 404, 409, 422), "bob cannot create messages directly", r)
 s, r = call("PATCH", f"/v1/objects/{first}", ADMIN, {"types": {"a2a:Message": {"subject": "changed"}}})
-ok(s == 422 and r.get("error_id") == "a2a.read_only", "not even an administrator changes a message", r)
+ok(s == 409 and r.get("error_id") == "object.frozen", "a sent message is frozen: not even an administrator changes it", r)
 s, r = call("DELETE", f"/v1/objects/{first}", ADMIN)
-ok(s == 422 and r.get("error_id") == "a2a.read_only", "nor deletes it", r)
+ok(s == 409 and r.get("error_id") == "object.frozen", "nor deletes it", r)
 s, r = call("POST", "/v1/references", ADMIN, {"reference": "a2a:Member.account", "from": carol, "to": bob_acc})
 ok(s == 422 and r.get("error_id") == "a2a.read_only", "nor rebinds a member to another account", r)
 s, r = call("PATCH", f"/v1/objects/{delivery}", ADMIN, {"types": {"a2a:Delivery": {"state": "open"}}})
@@ -324,9 +342,9 @@ ok(s == 422 and r.get("error_id") == "a2a.read_only", "nor reopens a delivery", 
 s, r = call("PATCH", f"/v1/objects/{bob}", ADMIN, {"types": {"a2a:Member": {"state": "left"}}})
 ok(s == 422 and r.get("error_id") == "a2a.read_only", "nor changes a member", r)
 s, r = call("PUT", f"/v1/objects/{first}/texts/a2a:body", ADMIN, raw=b"forged", headers={"Content-Type": "text/markdown"})
-ok(s == 422 and r.get("error_id") == "a2a.read_only", "nor rewrites a body", r)
+ok(s == 409 and r.get("error_id") == "object.frozen", "nor rewrites a body", r)
 s, r = call("PUT", f"/v1/objects/{f['file_id']}/content", ADMIN, raw=b"forged", headers={"Content-Type": "text/plain"})
-ok(s == 422 and r.get("error_id") == "a2a.read_only", "nor replaces a file", r)
+ok(s in (409, 422) and r.get("error_id") in ("object.frozen", "a2a.read_only"), "nor replaces a file", r)
 s, r = call("PATCH", f"/v1/objects/{bob}", BOB, {"types": {"a2a:Member": {"mission": "boss"}}})
 ok(s in (403, 404, 422), "bob cannot change his mission", r)
 s, r = op(BOB, "setSelfImage", {"member": bob, "selfImage": "reviews and answers"})
