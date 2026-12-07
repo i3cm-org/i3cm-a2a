@@ -9,10 +9,12 @@
 //! 1. Teams: a team still in `a2a` gets its team room, the group of its active members and the
 //!    assignment `a2a:teamReader`; team and members move there, members get `teamName`.
 //! 2. Members: a member that lies only in its team room gets its mailbox room (the member is
-//!    placed there too) and the assignment `a2a:mailbox`.
+//!    placed there too) and the assignment `a2a:mailbox`. A member without an account (which
+//!    0.1 never left) gets its mailbox room without an assignment and is counted as `orphans`.
 //! 3. Messages: the links `senderAccount` and `Delivery.account` are ended, each delivery moves
 //!    into its recipient's mailbox and the message is placed there; last, in one order, the
-//!    message is placed in the sender's mailbox and taken out of `a2a`. A message counts as done
+//!    message is placed in the sender's mailbox and taken out of `a2a`, and its attachments move
+//!    their own placement from `a2a` into the sender's mailbox. A message counts as done
 //!    when it lies in the sender's mailbox and no longer in `a2a` (the marker); one that lies in
 //!    both is taken out of `a2a`. Large messages are split by recipient across sections.
 //! 4. Freeze: when every message is done, each message not frozen yet is frozen with its parts.
@@ -49,6 +51,8 @@ pub struct Stats {
     pub messages: u64,
     pub cleaned: u64,
     pub frozen: u64,
+    /// Members without an account: mailbox room without assignment.
+    pub orphans: u64,
 }
 
 impl State {
@@ -80,6 +84,7 @@ impl State {
                 messages: n("messages"),
                 cleaned: n("cleaned"),
                 frozen: n("frozen"),
+                orphans: n("orphans"),
             },
         }
     }
@@ -89,7 +94,7 @@ impl State {
         let mut v = json!({
             "step": STEPS.get(self.step).copied().unwrap_or("done"),
             "after": self.after,
-            "stats": { "teams": s.teams, "members": s.members, "messages": s.messages, "cleaned": s.cleaned, "frozen": s.frozen },
+            "stats": { "teams": s.teams, "members": s.members, "messages": s.messages, "cleaned": s.cleaned, "frozen": s.frozen, "orphans": s.orphans },
         });
         if let Some((m, next)) = &self.message {
             v["message"] = json!(m);
@@ -99,10 +104,13 @@ impl State {
     }
 }
 
-/// What one section may still do.
+/// What one section may still do, and the local names given in its order so far. A section is
+/// one order of the kernel: its local names hold across every call of `order`, so each one is
+/// new.
 struct Budget {
     weight: usize,
     objects: usize,
+    names: usize,
 }
 
 impl Budget {
@@ -110,7 +118,13 @@ impl Budget {
         Budget {
             weight: 0,
             objects: 0,
+            names: 0,
         }
+    }
+    /// A local name not used before in this section's order.
+    fn name(&mut self, prefix: &str) -> String {
+        self.names += 1;
+        format!("{prefix}{}", self.names)
     }
     /// Whether `w` more placements fit. The first piece of work of a section always fits, so
     /// that a message heavier than a section still goes on.
@@ -228,23 +242,25 @@ fn teams(sys: &dyn Host, a2a: &str, st: &mut State, b: &mut Budget) -> Result<bo
             let name = attr(&full, "a2a:Team", "name")
                 .cloned()
                 .unwrap_or(json!(key));
+            let (tr, g, ar) = (b.name("tr"), b.name("g"), b.name("ar"));
             let mut ops = vec![
-                rooms::room_op("tr", &key, MODULE_ROOM),
-                rooms::group_op("g", &rooms::group_name(&key), "tr"),
-                json!({ "op": "move", "id": id, "room": "tr", "from": MODULE_ROOM }),
+                rooms::room_op(&tr, &key, MODULE_ROOM),
+                rooms::group_op(&g, &rooms::group_name(&key), &tr),
+                json!({ "op": "move", "id": id, "room": tr, "from": MODULE_ROOM }),
             ];
-            for (i, m) in members.iter().enumerate() {
+            for m in &members {
                 let mo = sys.get(m)?;
                 b.objects += 1;
-                ops.push(json!({ "op": "move", "id": m, "room": "tr", "from": MODULE_ROOM }));
+                ops.push(json!({ "op": "move", "id": m, "room": tr, "from": MODULE_ROOM }));
                 ops.push(json!({ "op": "update", "id": m, "types": { "a2a:Member": { "teamName": name } } }));
                 let active =
                     attr(&mo, "a2a:Member", "state").and_then(Value::as_str) == Some("active");
                 if let (true, Some(acc)) = (active, first_ref(&mo, "account")) {
-                    ops.extend(rooms::membership_ops(&format!("gm{i}"), "g", &acc, "tr"));
+                    let gm = b.name("gm");
+                    ops.extend(rooms::membership_ops(&gm, &g, &acc, &tr));
                 }
             }
-            ops.extend(rooms::assignment_ops("ar", &reader, "g", "tr"));
+            ops.extend(rooms::assignment_ops(&ar, &reader, &g, &tr));
             sys.order(&Value::Array(ops))?;
             b.weight += w;
             st.stats.teams += 1;
@@ -292,13 +308,17 @@ fn members(sys: &dyn Host, a2a: &str, st: &mut State, b: &mut Budget) -> Result<
                 .and_then(Value::as_str)
                 .unwrap_or_default()
                 .to_string();
-            let account =
-                first_ref(&full, "account").ok_or_else(|| format!("member {id} has no account"))?;
+            let (mb, am) = (b.name("mb"), b.name("am"));
             let mut ops = vec![
-                rooms::room_op("mb", &key, &here[0]),
-                json!({ "op": "place", "id": id, "room": "mb" }),
+                rooms::room_op(&mb, &key, &here[0]),
+                json!({ "op": "place", "id": id, "room": mb }),
             ];
-            ops.extend(rooms::assignment_ops("am", &profile_id, &account, "mb"));
+            // 0.1 always bound a member to an account; one without is kept and counted, so that
+            // its messages still find a mailbox, but nobody reads that mailbox
+            match first_ref(&full, "account") {
+                Some(account) => ops.extend(rooms::assignment_ops(&am, &profile_id, &account, &mb)),
+                None => st.stats.orphans += 1,
+            }
             sys.order(&Value::Array(ops))?;
             b.weight += 1;
             st.stats.members += 1;
@@ -307,15 +327,12 @@ fn members(sys: &dyn Host, a2a: &str, st: &mut State, b: &mut Budget) -> Result<
     }
 }
 
-/// The mailbox room of a member: the room it lies in besides the room of its team.
+/// The mailbox room of a member: the one room below its team room it lies in.
 fn mailbox_of(sys: &dyn Host, member: &str) -> Result<String, String> {
     let m = sys.get(member)?;
     let team = first_ref(&m, "team").ok_or_else(|| format!("member {member} has no team"))?;
-    let team_room = rooms::rooms_of(&sys.get(&team)?)
-        .into_iter()
-        .next()
-        .ok_or_else(|| format!("team {team} lies in no room"))?;
-    rooms::mailbox_of(&m, &team_room).ok_or_else(|| format!("member {member} has no mailbox room"))
+    let team_room = rooms::only_room(&sys.get(&team)?, &team)?;
+    rooms::mailbox_below(sys, &m, member, &team_room)
 }
 
 /// Step 3.
@@ -422,6 +439,12 @@ fn one_message(
         b.weight += spent;
         st.message = Some((id.to_string(), deliveries.len()));
         return Ok(false);
+    }
+    // the attachments of 0.1 were created in `a2a` and lie there of their own until this order
+    // (it is the one that marks the message done): that placement moves into the sender's
+    // mailbox, as new attachments have it
+    for a in refs(&m, "attachments") {
+        ops.push(json!({ "op": "move", "id": a, "room": own_box, "from": MODULE_ROOM }));
     }
     // the marker: in the sender's mailbox and out of `a2a`, in the same order
     ops.push(json!({ "op": "place", "id": id, "room": own_box }));

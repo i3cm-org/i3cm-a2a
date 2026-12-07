@@ -304,9 +304,9 @@ fn files_of_the_team_pass_on_as_tickets() {
 #[test]
 fn heavy_messages_are_refused_with_their_weight() {
     assert_eq!(rooms::weight(8, 64), 585);
-    assert!(rooms::check_weight(8, 64).is_ok());
-    assert!(rooms::check_weight(20, 27).is_ok());
-    let e = rooms::check_weight(20, 28).unwrap_err();
+    assert!(rooms::check_weight(8, 64, 0).is_ok());
+    assert!(rooms::check_weight(20, 27, 0).is_ok());
+    let e = rooms::check_weight(20, 28, 0).unwrap_err();
     let v: Value = serde_json::from_str(&e).unwrap();
     assert_eq!(v["error_id"], "a2a.message_too_big");
     assert_eq!(v["status"], 422);
@@ -623,4 +623,299 @@ fn the_state_of_a_section_reads_back() {
     assert_eq!(State::from_json(Some(&st.to_json())), st);
     assert_eq!(State::from_json(None), State::default());
     assert_eq!(State::from_json(Some(&json!("junk"))), State::default());
+}
+
+// ---------------------------------------------------------------------------------------------
+// Local names, weight of messages passed on, agents as founders, rooms set up by hand
+
+#[test]
+fn a_local_name_holds_for_the_whole_open_order() {
+    let w = RefCell::new(World::new());
+    let a2a = w.borrow().a2a.clone();
+    let room = |r: &str| json!([rooms::room_op(r, "x", &a2a)]);
+    w.borrow_mut().apply(&room("r")).unwrap();
+    // a second call of `order` in the same operation: the name is taken
+    let e = w.borrow_mut().apply(&room("r")).unwrap_err();
+    assert!(e.contains("order.duplicate_ref"), "{e}");
+    // after the end of the order the name is free again
+    w.borrow_mut().commit();
+    w.borrow_mut().apply(&room("r")).unwrap();
+}
+
+/// A second team of 0.1, with `n` active members, in the room `a2a`.
+fn add_old_team(w: &mut World, name: &str, n: usize) -> (String, Vec<String>, Vec<String>) {
+    let a2a = w.a2a.clone();
+    let key = name.to_lowercase();
+    let team = w.add("a2a:Team", json!({ "name": name, "key": key }), &[&a2a]);
+    let (mut members, mut accounts) = (Vec::new(), Vec::new());
+    for i in 0..n {
+        let acc = w.person(&format!("{key}{i}"));
+        let m = w.add(
+            "a2a:Member",
+            json!({ "name": format!("p{i}"), "key": format!("{key}/p{i}"), "state": "active", "slot": format!("{key}{i}") }),
+            &[&a2a],
+        );
+        w.link("a2a:Member.team", &m, &team);
+        w.link("a2a:Member.account", &m, &acc);
+        members.push(m);
+        accounts.push(acc);
+    }
+    (team, members, accounts)
+}
+
+#[test]
+fn two_teams_and_their_members_move_in_one_section() {
+    let old = old_data(3, 1);
+    let (team2, members2, accounts2) = add_old_team(&mut old.w.borrow_mut(), "Other", 4);
+    // both teams fall into the first section, whose order gives every local name once
+    upgrade(&old.w, None).unwrap();
+    let wb = old.w.borrow();
+    assert!(!wb.objs[&team2].rooms.contains(&wb.a2a));
+    assert!(!wb.objs[&old.team].rooms.contains(&wb.a2a));
+    for (m, a) in members2.iter().zip(&accounts2) {
+        assert!(wb.reads(a, &team2) && wb.reads(a, m));
+        assert_eq!(wb.objs[m].rooms.len(), 2, "team room and mailbox");
+    }
+    assert!(!wb.reads(&accounts2[0], &old.team));
+    assert_eq!(wb.of_type("base:Group").len(), 2);
+}
+
+#[test]
+fn attachments_of_0_1_leave_a2a_for_the_senders_mailbox() {
+    let old = old_data(2, 2);
+    upgrade(&old.w, None).unwrap();
+    let wb = old.w.borrow();
+    for m in &old.messages {
+        let sender_box = wb.objs[m]
+            .rooms
+            .iter()
+            .find(|r| wb.objs[&old.members[0]].rooms.contains(r))
+            .cloned()
+            .expect("the message lies in the sender's mailbox");
+        for a in wb.targets(m, "attachments") {
+            assert_eq!(wb.objs[&a].rooms, vec![sender_box.clone()], "{a}");
+        }
+    }
+}
+
+#[test]
+fn a_member_without_account_is_counted_not_fatal() {
+    let old = old_data(2, 1);
+    let orphan = old.members[2].clone();
+    old.w
+        .borrow_mut()
+        .links
+        .retain(|l| !(l.from == orphan && l.reference == "a2a:Member.account"));
+    let sys_id = old.w.borrow().carrier.clone();
+    let sys = Handle {
+        w: &old.w,
+        me: sys_id,
+    };
+    let mut state: Option<Value> = None;
+    let stats = loop {
+        let mut p = json!({});
+        if let Some(s) = &state {
+            p["state"] = s.clone();
+        }
+        let r = migrate::migrate(&sys, &p).unwrap();
+        old.w.borrow_mut().commit();
+        if r["done"] == true {
+            break r["stats"].clone();
+        }
+        state = Some(r["state"].clone());
+    };
+    assert_eq!(stats["orphans"], 1);
+    assert_eq!(old.w.borrow().objs[&orphan].rooms.len(), 2);
+}
+
+/// Accounts that read each message and attachment, as version 0.1 decided it: the sender's
+/// account and the recipients' accounts, nothing passed on by reference.
+fn reads_in_0_1(w: &World, messages: &[String]) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    for m in messages {
+        let mut readers = w.targets(m, "senderAccount");
+        for d in w.targets(m, "deliveries") {
+            readers.extend(w.targets(&d, "account"));
+        }
+        let mut objs = vec![m.clone()];
+        objs.extend(w.targets(m, "attachments"));
+        for o in objs {
+            for r in &readers {
+                out.push((r.clone(), o.clone()));
+            }
+        }
+    }
+    out.sort();
+    out.dedup();
+    out
+}
+
+#[test]
+fn every_account_reads_the_same_messages_after_the_upgrade() {
+    let old = old_data(5, 3);
+    // the large message refers to the small one, as 0.1 allowed
+    {
+        let mut w = old.w.borrow_mut();
+        let a2a = w.a2a.clone();
+        let r = w.add(
+            "a2a:Attachment",
+            json!({ "name": "ref", "position": 3 }),
+            &[&a2a],
+        );
+        w.link("a2a:Attachment.message", &r, &old.messages[1]);
+        w.link("a2a:Attachment.ref", &r, &old.messages[0]);
+    }
+    let before = reads_in_0_1(&old.w.borrow(), &old.messages);
+    upgrade(&old.w, None).unwrap();
+    let wb = old.w.borrow();
+    let mut objs: Vec<String> = old.messages.clone();
+    for m in &old.messages {
+        objs.extend(wb.targets(m, "attachments"));
+    }
+    let mut after = Vec::new();
+    for a in &old.accounts {
+        for o in &objs {
+            if wb.reads(a, o) {
+                after.push((a.clone(), o.clone()));
+            }
+        }
+    }
+    after.sort();
+    assert_eq!(after, before);
+}
+
+#[test]
+fn passing_on_counts_in_the_weight_and_reaches_only_the_new_recipients() {
+    assert_eq!(rooms::forward_weight(3, 2), 9);
+    assert!(rooms::check_weight(8, 64, 15).is_ok());
+    let e = rooms::check_weight(8, 64, 16).unwrap_err();
+    assert!(e.contains("\"weight\":601"), "{e}");
+    let c = crew();
+    let w = &c.w;
+    let dave = w.borrow_mut().person("dave");
+    let m_dave = run(
+        w,
+        &c.alice,
+        invite,
+        json!({ "member": c.m_alice, "account": dave, "name": "dave", "mission": "m" }),
+    )
+    .unwrap()["member"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    for (acc, m) in [(&c.bob, &c.m_bob), (&c.carol, &c.m_carol), (&dave, &m_dave)] {
+        run(w, acc, join, json!({ "member": m })).unwrap();
+    }
+    let first = run(
+        w,
+        &c.alice,
+        send,
+        json!({ "member": c.m_alice, "to": ["bob"], "subject": "s",
+                "attachments": [{ "name": "f", "upload": "tk_one" }] }),
+    )
+    .unwrap()["message_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let att = w.borrow().targets(&first, "attachments")[0].clone();
+    run(
+        w,
+        &c.bob,
+        send,
+        json!({ "member": c.m_bob, "to": ["carol"], "subject": "fwd",
+                "attachments": [{ "name": "orig", "message_id": first }] }),
+    )
+    .unwrap();
+    assert!(reads(w, &c.carol, &first) && reads(w, &c.carol, &att));
+    assert!(!reads(w, &dave, &first) && !reads(w, &dave, &att));
+}
+
+#[test]
+fn agents_start_no_team_even_with_the_founder_profile() {
+    let mut world = World::new();
+    let bot = world.agent("bot");
+    world.assign("a2a:founder", &bot);
+    let w = RefCell::new(world);
+    let e = run(
+        &w,
+        &bot,
+        create_team,
+        json!({ "name": "Bots", "memberName": "bot" }),
+    )
+    .unwrap_err();
+    assert!(e.contains("a2a.not_allowed"), "{e}");
+    assert!(w.borrow().of_type("a2a:Team").is_empty());
+}
+
+#[test]
+fn a_member_placed_in_a_second_mailbox_stops_the_module() {
+    let c = crew();
+    let w = &c.w;
+    run(w, &c.bob, join, json!({ "member": c.m_bob })).unwrap();
+    // an administrator places Bob's member into Carol's mailbox as well
+    {
+        let mut wb = w.borrow_mut();
+        let carol_box = wb.objs[&c.m_carol]
+            .rooms
+            .iter()
+            .find(|r| !wb.objs[&c.team].rooms.contains(r))
+            .cloned()
+            .unwrap();
+        wb.objs.get_mut(&c.m_bob).unwrap().rooms.push(carol_box);
+    }
+    let e = run(
+        w,
+        &c.alice,
+        send,
+        json!({ "member": c.m_alice, "to": ["bob"], "subject": "s" }),
+    )
+    .unwrap_err();
+    assert!(e.contains("a2a.rooms_inconsistent"), "{e}");
+}
+
+#[test]
+fn the_guard_refuses_users_and_admins_on_every_hooked_write() {
+    let c = crew();
+    let w = &c.w;
+    let sys_id = w.borrow().carrier.clone();
+    let sys = Handle { w, me: sys_id };
+    let admin = Handle {
+        w,
+        me: c.alice.clone(),
+    };
+    for (on, t) in [
+        ("create", "a2a:Team"),
+        ("update", "a2a:Member"),
+        ("delete", "a2a:Delivery"),
+        ("create", "a2a:Message"),
+        ("link", "a2a:Message"),
+        ("unlink", "a2a:Delivery"),
+        ("content", "a2a:Attachment"),
+    ] {
+        let e = guard(&admin, &sys, &json!({ "on": on, "type": t, "id": "x" })).unwrap_err();
+        assert!(e.contains("a2a.read_only"), "{on} {t}: {e}");
+        assert!(guard(&sys, &sys, &json!({ "on": on, "type": t })).is_ok());
+    }
+}
+
+#[test]
+fn a_ticket_is_used_once_and_survives_a_failed_send() {
+    let c = crew();
+    let w = &c.w;
+    run(w, &c.bob, join, json!({ "member": c.m_bob })).unwrap();
+    // the second attachment refuses the order: nothing stays, the first ticket is still valid
+    let e = run(
+        w,
+        &c.alice,
+        send,
+        json!({ "member": c.m_alice, "to": ["bob"], "subject": "s",
+                "attachments": [{ "name": "a", "upload": "tk_keep" }, { "name": "b", "upload": "bad" }] }),
+    )
+    .unwrap_err();
+    assert!(e.contains("a2a.unknown_upload"), "{e}");
+    let ok = json!({ "member": c.m_alice, "to": ["bob"], "subject": "s",
+                     "attachments": [{ "name": "a", "upload": "tk_keep" }] });
+    run(w, &c.alice, send, ok.clone()).unwrap();
+    let e = run(w, &c.alice, send, ok).unwrap_err();
+    assert!(e.contains("a2a.unknown_upload"), "{e}");
 }

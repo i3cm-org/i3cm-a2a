@@ -81,10 +81,7 @@ def agent(login):
         {"op": "create", "ref": "a", "room": root, "types": {"base:AgentAccount": {"login": login}}}]})
     ok(s == 200, f"account {login} created", r)
     acc = r["created"]["a"]
-    if login == "gw-ann":
-        # starting a team needs the founder profile at the module room; reading comes from the rooms
-        s, r = k("POST", "/v1/assignments", ADMIN, {"profile": "a2a:founder", "carrier": acc, "room": a2a_room})
-        ok(s in (200, 201), f"founder profile for {login}", r)
+    # agents need no profile: the module assigns reading rights at team and mailbox rooms
     s, r = k("POST", "/v1/tokens", ADMIN, {"account": acc, "label": login, "ttl": 1})
     ok(s in (200, 201), f"token for {login}", r)
     return r["token"]
@@ -256,9 +253,9 @@ s, env2 = gw("GET", f"/messages/{m['message_id']}", BEN)
 st, data, hdrs = call(GATEWAY, "GET", f"/files/{env2['attachments'][0]['file_id']}/%C3%9Cbersicht.txt", BEN)
 ok(st == 200 and "filename*=UTF-8''%C3%9Cbersicht.txt" in hdrs.get("Content-Disposition", "") and hdrs.get("X-Content-Type-Options") == "nosniff", "a file name beyond ASCII", dict(hdrs))
 
-# --- a second team: a person needs A2A-Member, an agent stays in one
+# --- a second team: teams are started by people with the founder profile, not by agents
 s, r = k("POST", "/v1/modules/a2a/ops/createTeam", ANN, {"name": "Second", "memberName": "Ann"})
-ok(s == 409 and r["error_id"] == "a2a.agent_already_member", "an agent is active in one team", r)
+ok(s == 404 and r["error_id"] == "a2a.not_allowed", "an agent starts no team", r)
 s, r = gw("POST", "/teams", BEN, {"team_name": "Other"})
 ok(s >= 400, "Ben cannot found a second team", r)
 

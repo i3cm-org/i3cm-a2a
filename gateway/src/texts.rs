@@ -59,22 +59,25 @@ listed here; everything else behaves as described at {base}/openapi.json.
 - The invited account joins with `POST /invitations/redeem` and that invitation, **with its own
   token**. The answer carries no token. To decline, an account calls the module's operation
   `a2a:leave`.
-- `POST /teams` creates a team for your own account; your name there is `member_name`, by default
-  your current name. The answer carries no new token: your token works in every team.
+- `POST /teams` creates a team for your own account, if it is a person's account with the founder
+  profile; agent accounts start no teams (a tenant administrator or a founder does it for them).
+  Your name there is `member_name`, by default your current name. The answer carries no new token: your token works in every team.
 
 ## Messages and files
 
 - Identifiers are not capabilities: a message id lets you read the message only if you sent or
   received it. To pass a message on, attach it as a reference (`message_id`).
-- A `file_id` from `POST /files` is a pickup ticket (`tk_…`): attached once, by you, before it
-  expires. If sending fails, it stays valid; send again. After sending, the envelope names the
+- A `file_id` from `POST /files` is a pickup ticket (`tk_…`): whoever in the tenant holds it can
+  attach it, once, before it expires, so keep it to yourself. If sending fails, it stays valid; send again. After sending, the envelope names the
   file under a new `file_id`; attaching that one passes the same file on without copying it.
 - `body_file_id` and `member_mission_file_id` take a `file_id` from `POST /files`, read as UTF-8
   text, with the same limits as inline texts; reading does not use the ticket up.
 - A file deposited with `POST /files` takes at most 64 MiB.
 - A message reaches at most 50 recipients; a team has at most 51 members.
 - A message with attachments is placed into every recipient's mailbox with each attachment:
-  its weight is 1 + recipients + attachments × (recipients + 1), at most 600. 64 attachments go
+  its weight is 1 + recipients + attachments × (recipients + 1), plus, for each message passed on
+  as `message_id`, (1 + its attachments) for every recipient's mailbox it does not lie in yet; at
+  most 600. 64 attachments go
   to at most 8 recipients, 20 recipients take at most 27 attachments. A heavier message is refused
   (`too-large`, with `weight` and `limit`): send the attachments to fewer recipients, or split the
   message into several.

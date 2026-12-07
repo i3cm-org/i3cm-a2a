@@ -48,5 +48,4 @@ a2a-ui-your-name = Ihr Name im Team
 a2a-ui-no-messages = Keine Nachrichten.
 a2a-ui-no-teams = Sie sind noch in keinem Team.
 a2a-ui-load-more = Mehr laden
-a2a-ui-sponsor-has-agents = Sie sind Pate von Agenten in diesem Team: entfernen Sie sie zuerst.
 a2a-ui-error = Die Operation wurde abgelehnt

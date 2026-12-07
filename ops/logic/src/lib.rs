@@ -262,16 +262,12 @@ fn profile_id(sys: &dyn Host, name: &str) -> Result<String, String> {
 
 /// The room a team lies in (its team room; `a2a` for a team of version 0.1 not yet moved).
 fn team_room(sys: &dyn Host, team: &str) -> Result<String, String> {
-    rooms::rooms_of(&sys.get(team)?)
-        .into_iter()
-        .next()
-        .ok_or_else(|| format!("team {team} lies in no room the module reads"))
+    rooms::only_room(&sys.get(team)?, team)
 }
 
 /// The mailbox room of a member, read as the carrier.
 fn mailbox_room(sys: &dyn Host, member: &str, team_room: &str) -> Result<String, String> {
-    rooms::mailbox_of(&sys.get(member)?, team_room)
-        .ok_or_else(|| format!("member {member} has no mailbox room"))
+    rooms::mailbox_below(sys, &sys.get(member)?, member, team_room)
 }
 
 fn now(h: &dyn Host) -> Result<String, String> {
@@ -505,6 +501,11 @@ pub fn create_team(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Value
     if !caller.may(&a2a, "create@a2a:Founding")? {
         return Err(not_allowed(""));
     }
+    // teams are started by people: an agent or drone account is refused even if it was given
+    // the founder profile (the profile is meant for persons, which the kernel does not enforce)
+    if is_agent(&sys.get(&me)?) {
+        return Err(not_allowed(""));
+    }
     let (account_id, account_obj) = match param_str(p, "account").filter(|a| *a != me) {
         None => (me.clone(), caller.get(&me)?),
         Some(given) => {
@@ -684,21 +685,6 @@ pub fn invite(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Value, Str
     Ok(json!({ "member": done["member"], "name": name, "team": me.team, "state": INVITED }))
 }
 
-/// The group of a team's active members.
-fn team_group(sys: &dyn Host, team_key: &str) -> Result<String, String> {
-    let found = sys.query(
-        "base:Group",
-        &json!({ "equals": { "name": rooms::group_name(team_key) } }),
-    )?;
-    found
-        .as_array()
-        .and_then(|a| a.first())
-        .and_then(|g| g.get("id"))
-        .and_then(Value::as_str)
-        .map(String::from)
-        .ok_or_else(|| format!("the group of team {team_key} is missing"))
-}
-
 /// Accepts an invitation: the member becomes active, its account joins the team's group (and so
 /// reads the team and its members), and it receives messages from then on.
 pub fn join(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Value, String> {
@@ -731,8 +717,8 @@ pub fn join(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Value, Strin
         team_slot(&me.team, &account_id)
     };
     let team_key = me.key.split('/').next().unwrap_or_default().to_string();
-    let group = team_group(sys, &team_key)?;
     let tr = team_room(sys, &me.team)?;
+    let group = rooms::team_group(sys, &team_key, &tr)?;
     let mut ops = vec![
         json!({ "op": "update", "id": me.id, "types": { "a2a:Member": { "state": ACTIVE, "slot": new_slot } } }),
     ];
@@ -760,7 +746,8 @@ pub fn leave(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Value, Stri
         ];
         if me.state == ACTIVE {
             let team_key = me.key.split('/').next().unwrap_or_default().to_string();
-            let group = team_group(sys, &team_key)?;
+            let tr = team_room(sys, &me.team)?;
+            let group = rooms::team_group(sys, &team_key, &tr)?;
             let account_id = caller.me();
             for gm in all_ends(sys, &group, "memberships")? {
                 if first_ref(&sys.get(&gm)?, "member").as_deref() == Some(account_id.as_str()) {
@@ -868,7 +855,8 @@ pub fn send(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Value, Strin
     }
 
     // every part lies in the sender's mailbox and in each recipient's
-    rooms::check_weight(resolved.len(), attachments.len())?;
+    // (messages passed on count as well; they are added once their rooms are known)
+    rooms::check_weight(resolved.len(), attachments.len(), 0)?;
 
     // what the caller refers to must be a message of the same team the caller may read
     let reply_to = param_str(p, "inReplyTo").filter(|s| !s.is_empty());
@@ -882,11 +870,13 @@ pub fn send(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Value, Strin
         prepared.push(match a {
             Attach::Message { id, .. } => {
                 let m = team_message(caller, id, &me.team)?;
+                let full = sys.get(id)?;
                 Prepared::Forward {
                     size: attr(&m, "a2a:Message", "totalSize")
                         .and_then(Value::as_i64)
                         .unwrap_or(0),
-                    rooms: rooms::rooms_of(&sys.get(id)?),
+                    rooms: rooms::rooms_of(&full),
+                    parts: refs(&full, "attachments").len(),
                 }
             }
             Attach::Copy { id, .. } => {
@@ -911,6 +901,18 @@ pub fn send(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Value, Strin
     for r in &resolved {
         boxes.push(mailbox_room(sys, &r.id, &tr)?);
     }
+    // a message passed on goes, with its parts, into every recipient's mailbox it is not in yet
+    let forwarded: usize = prepared
+        .iter()
+        .map(|p| match p {
+            Prepared::Forward { rooms, parts, .. } => {
+                let new = boxes.iter().filter(|b| !rooms.contains(b)).count();
+                rooms::forward_weight(new, *parts)
+            }
+            Prepared::Ticket { .. } => 0,
+        })
+        .sum();
+    rooms::check_weight(resolved.len(), attachments.len(), forwarded)?;
     let sent_at = now(caller)?;
     let body_size = body.len() as i64;
     let names: Vec<&str> = resolved.iter().map(|m| m.name.as_str()).collect();
@@ -931,7 +933,7 @@ pub fn send(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Value, Strin
     for (i, (a, prep)) in attachments.iter().zip(&prepared).enumerate() {
         let r = format!("a{i}");
         match prep {
-            Prepared::Forward { size, rooms } => {
+            Prepared::Forward { size, rooms, .. } => {
                 let id = match a {
                     Attach::Message { id, .. } => id,
                     _ => return Err(format!("attachment {i} was not prepared")),
@@ -1016,7 +1018,11 @@ pub fn send(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Value, Strin
 /// What `send` prepared for one attachment before the order.
 enum Prepared {
     /// A message passed on: its total size and the rooms it lies in.
-    Forward { size: i64, rooms: Vec<String> },
+    Forward {
+        size: i64,
+        rooms: Vec<String>,
+        parts: usize,
+    },
     /// A pickup ticket to attach: one the caller uploaded, or a fresh one for a file of the team.
     Ticket {
         ticket: String,

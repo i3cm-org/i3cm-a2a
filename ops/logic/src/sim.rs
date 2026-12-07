@@ -40,6 +40,11 @@ pub struct World {
     /// Orders so far; with `crash_at`, the order with this number fails.
     pub orders: usize,
     pub crash_at: Option<usize>,
+    /// Local names of the open order: like the kernel, they hold across every call of `order`
+    /// in one operation, and a name created twice refuses the order (`order.duplicate_ref`).
+    pub local: BTreeMap<String, String>,
+    /// Pickup tickets attached so far: a ticket is attached once (`ticket.invalid` after).
+    pub used_tickets: BTreeSet<String>,
 }
 
 /// The opposite end of a reference, seen from its target.
@@ -322,8 +327,20 @@ impl World {
         if self.crash_at == Some(self.orders) {
             return Err(err("test.crash"));
         }
+        let mut local = std::mem::take(&mut self.local);
+        let mut created = BTreeMap::new();
+        let r = self.apply_ops(ops, &mut local, &mut created);
+        self.local = local;
+        r.map(|_| Value::Object(created.into_iter().map(|(k, v)| (k, json!(v))).collect()))
+    }
+
+    fn apply_ops(
+        &mut self,
+        ops: &Value,
+        local: &mut BTreeMap<String, String>,
+        created: &mut BTreeMap<String, String>,
+    ) -> Result<(), String> {
         let list = ops.as_array().cloned().unwrap_or_default();
-        let mut local: BTreeMap<String, String> = BTreeMap::new();
         for op in &list {
             let s = |k: &str| {
                 op.get(k)
@@ -333,7 +350,7 @@ impl World {
             };
             match s("op").as_str() {
                 "create" => {
-                    let room = self.resolve(&local, &s("room"));
+                    let room = self.resolve(local, &s("room"));
                     if !self.objs.contains_key(&room) {
                         return Err(err("room.unknown"));
                     }
@@ -347,11 +364,15 @@ impl World {
                         self.to_freeze.insert(id.clone());
                     }
                     if let Some(r) = op.get("ref").and_then(Value::as_str) {
-                        local.insert(r.into(), id);
+                        if local.contains_key(r) {
+                            return Err(err("order.duplicate_ref"));
+                        }
+                        local.insert(r.into(), id.clone());
+                        created.insert(r.into(), id);
                     }
                 }
                 "update" => {
-                    let id = self.resolve(&local, &s("id"));
+                    let id = self.resolve(local, &s("id"));
                     self.frozen_check(&id)?;
                     let o = self
                         .objs
@@ -364,26 +385,27 @@ impl World {
                     }
                 }
                 "text" => {
-                    let id = self.resolve(&local, &s("id"));
+                    let id = self.resolve(local, &s("id"));
                     self.frozen_check(&id)?;
                     self.objs.get_mut(&id).unwrap().text = Some(s("content"));
                 }
                 "content" => {
-                    let id = self.resolve(&local, &s("id"));
+                    let id = self.resolve(local, &s("id"));
                     self.frozen_check(&id)?;
                     let t = s("ticket");
-                    if !t.starts_with("tk_") {
+                    if !t.starts_with("tk_") || self.used_tickets.contains(&t) {
                         return Err(err("ticket.invalid"));
                     }
+                    self.used_tickets.insert(t.clone());
                     self.objs.get_mut(&id).unwrap().content = Some(t.len() as i64);
                 }
                 "place" | "remove" | "move" => {
-                    let id = self.resolve(&local, &s("id"));
-                    let room = self.resolve(&local, &s("room"));
+                    let id = self.resolve(local, &s("id"));
+                    let room = self.resolve(local, &s("room"));
                     let from = op
                         .get("from")
                         .and_then(Value::as_str)
-                        .map(|f| self.resolve(&local, f));
+                        .map(|f| self.resolve(local, f));
                     let o = self
                         .objs
                         .get_mut(&id)
@@ -418,8 +440,8 @@ impl World {
                     }
                 }
                 "link" => {
-                    let from = self.resolve(&local, &s("from"));
-                    let to = self.resolve(&local, &s("to"));
+                    let from = self.resolve(local, &s("from"));
+                    let to = self.resolve(local, &s("to"));
                     let reference = s("reference");
                     if reference.starts_with("a2a:") {
                         self.frozen_check(&from)?;
@@ -428,32 +450,32 @@ impl World {
                     self.link(&reference, &from, &to);
                 }
                 "unlink" => {
-                    let id = self.resolve(&local, &s("id"));
+                    let id = self.resolve(local, &s("id"));
                     self.frozen_check(&id)?;
                     let end = s("end");
                     self.links
                         .retain(|l| !(l.from == id && forward(&l.reference) == end));
                 }
                 "delete" => {
-                    let id = self.resolve(&local, &s("id"));
+                    let id = self.resolve(local, &s("id"));
                     self.frozen_check(&id)?;
                     self.objs.remove(&id);
                     self.links.retain(|l| l.from != id && l.to != id);
                 }
                 "freeze" => {
-                    let id = self.resolve(&local, &s("id"));
+                    let id = self.resolve(local, &s("id"));
                     self.to_freeze.insert(id);
                 }
                 other => panic!("unknown operation {other}"),
             }
         }
-        Ok(Value::Object(
-            local.into_iter().map(|(k, v)| (k, json!(v))).collect(),
-        ))
+        Ok(())
     }
 
-    /// The end of a module operation: what was marked is frozen.
+    /// The end of a module operation (the open order): what was marked is frozen, local names
+    /// end.
     pub fn commit(&mut self) {
+        self.local.clear();
         for id in std::mem::take(&mut self.to_freeze) {
             if let Some(o) = self.objs.get_mut(&id) {
                 o.frozen = true;
@@ -573,7 +595,7 @@ impl Host for Handle<'_> {
         })
     }
     fn upload(&self, ticket: &str) -> Result<Vec<u8>, String> {
-        if ticket.starts_with("tk_") {
+        if ticket.starts_with("tk_") && !self.w.borrow().used_tickets.contains(ticket) {
             Ok(b"from a ticket".to_vec())
         } else {
             Err(err("ticket.invalid"))

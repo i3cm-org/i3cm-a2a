@@ -1,8 +1,9 @@
 # CI of the a2a module (i3cm/ declarative part, ops/ WASM component); the gateway has its own
 # workflow (gateway.yml), so that the two runs do not share a concurrency group. Checks every push on the shared runners;
 # on a tag v<x.y.z> packs the module (unsigned) in the build, then signs it on a GitHub-hosted
-# runner and publishes it. Built against the kernel 0.12 line (main of i3cm-org/i3cm-base; rooms,
-# freezing, pickup tickets, WIT i3cm:module@0.8.0).
+# runner and publishes it. Built against the kernel 0.12 line, pinned to a commit of the main
+# branch of i3cm-org/i3cm-base (rooms, freezing, pickup tickets, WIT i3cm:module@0.8.0); move the
+# pin on purpose when the kernel's 0.12 work goes on.
 name: ci
 
 on:
@@ -24,7 +25,7 @@ jobs:
       tag-runner: github
       rust-toolchain: stable
       typecat: true
-      kernel-ref: main
+      kernel-ref: 03098c1302dd7ca35dd35dba8e1d244f574dd719
       test-command: cargo test --locked -p a2a-logic
       clippy-args: -p a2a-logic --all-targets -- -D warnings
 

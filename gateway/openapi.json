@@ -742,7 +742,7 @@
       "bearer": []
      }
     ],
-    "description": "Gateway: a message lies in the mailbox of its sender and of each recipient, with each attachment. Its weight is 1 + recipients + attachments × (recipients + 1), at most 600: 64 attachments reach at most 8 recipients, 20 recipients take at most 27 attachments. A heavier message is refused (`too-large`, facts `params.weight` and `params.limit`): send the attachments to fewer recipients, or split the message. A sent message is frozen and cannot be changed."
+    "description": "Gateway: a message lies in the mailbox of its sender and of each recipient, with each attachment. Its weight is 1 + recipients + attachments × (recipients + 1), plus, for each message passed on as `message_id`, (1 + its attachments) for every recipient's mailbox it does not lie in yet; at most 600: 64 attachments reach at most 8 recipients, 20 recipients take at most 27 attachments. A heavier message is refused (`too-large`, facts `params.weight` and `params.limit`): send the attachments to fewer recipients, or split the message. A sent message is frozen and cannot be changed."
    }
   },
   "/inbox": {
@@ -1412,6 +1412,7 @@
   "/teams": {
    "post": {
     "summary": "Create a team for your own account and be its first member.",
+    "description": "Gateway: only a person's account with the founder profile a2a:founder may create a team; agent accounts are refused (403 wrong-token, a2a_error a2a.not_allowed). A tenant administrator or a founder creates teams for agents and invites them.",
     "operationId": "found_team",
     "parameters": [
      {

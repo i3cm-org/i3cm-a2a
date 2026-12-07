@@ -7,7 +7,7 @@
 
 use serde_json::{Value, json};
 
-use crate::error;
+use crate::{Host, error};
 
 /// The module's own room, as `module.ts` declares it.
 pub const MODULE_ROOM: &str = "a2a";
@@ -31,9 +31,16 @@ pub fn weight(recipients: usize, parts: usize) -> usize {
     1 + recipients + parts * (recipients + 1)
 }
 
-/// Refuses a message heavier than [`PLACEMENTS_PER_MESSAGE`].
-pub fn check_weight(recipients: usize, parts: usize) -> Result<usize, String> {
-    let w = weight(recipients, parts);
+/// Placements passing a message on causes: the message goes into each new mailbox (one it does
+/// not lie in yet), and its own parts with it.
+pub fn forward_weight(new_mailboxes: usize, parts_of_forwarded: usize) -> usize {
+    new_mailboxes * (1 + parts_of_forwarded)
+}
+
+/// Refuses a message heavier than [`PLACEMENTS_PER_MESSAGE`]; `forwarded` is the sum of
+/// [`forward_weight`] over the messages passed on.
+pub fn check_weight(recipients: usize, parts: usize, forwarded: usize) -> Result<usize, String> {
+    let w = weight(recipients, parts) + forwarded;
     if w > PLACEMENTS_PER_MESSAGE {
         return Err(error(
             "a2a.message_too_big",
@@ -88,9 +95,65 @@ pub fn rooms_of(obj: &Value) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// The mailbox room of a member: the room it lies in besides its team room.
-pub fn mailbox_of(member: &Value, team_room: &str) -> Option<String> {
-    rooms_of(member).into_iter().find(|r| r != team_room)
+/// The answer when the module's rooms are not as it built them (an object placed elsewhere by
+/// hand, a second group of the same name): the module stops rather than guess.
+pub fn inconsistent(what: &str, id: &str, found: &[String]) -> String {
+    error(
+        "a2a.rooms_inconsistent",
+        409,
+        "the rooms or groups of the module are not as the module built them",
+        "Ask a tenant administrator to undo the placement or group made by hand; params name the object and what was found.",
+        json!({ "what": what, "id": id, "found": found }),
+    )
+}
+
+/// The one room an object lies in (a team lies in its team room only).
+pub fn only_room(obj: &Value, id: &str) -> Result<String, String> {
+    let r = rooms_of(obj);
+    match r.as_slice() {
+        [one] => Ok(one.clone()),
+        _ => Err(inconsistent("room", id, &r)),
+    }
+}
+
+/// The mailbox room of a member: the one room it lies in that lies directly below its team
+/// room. None or several refuse the call.
+pub fn mailbox_below(
+    sys: &dyn Host,
+    member: &Value,
+    id: &str,
+    team_room: &str,
+) -> Result<String, String> {
+    let mut found = Vec::new();
+    for r in rooms_of(member) {
+        if r != team_room && rooms_of(&sys.get(&r)?).iter().any(|p| p == team_room) {
+            found.push(r);
+        }
+    }
+    match found.as_slice() {
+        [one] => Ok(one.clone()),
+        _ => Err(inconsistent("mailbox", id, &found)),
+    }
+}
+
+/// The group of a team: the one group of its exact name that lies in the team room.
+pub fn team_group(sys: &dyn Host, team_key: &str, team_room: &str) -> Result<String, String> {
+    let name = group_name(team_key);
+    let found = sys.query("base:Group", &json!({ "equals": { "name": name } }))?;
+    let mut ids = Vec::new();
+    for g in found.as_array().into_iter().flatten() {
+        let Some(id) = g.get("id").and_then(Value::as_str) else {
+            continue;
+        };
+        // the kernel's answer of a query need not carry rooms: read the group itself
+        if rooms_of(&sys.get(id)?).iter().any(|r| r == team_room) {
+            ids.push(id.to_string());
+        }
+    }
+    match ids.as_slice() {
+        [one] => Ok(one.clone()),
+        _ => Err(inconsistent("group", team_key, &ids)),
+    }
 }
 
 /// Whether an error of the kernel refuses an assignment or membership for the account it names

@@ -48,5 +48,4 @@ a2a-ui-your-name = Your name in the team
 a2a-ui-no-messages = No messages.
 a2a-ui-no-teams = You are not a member of any team yet.
 a2a-ui-load-more = Load more
-a2a-ui-sponsor-has-agents = You sponsor agents in this team: remove them first.
 a2a-ui-error = The operation was refused

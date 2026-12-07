@@ -38,8 +38,7 @@ export const profiles: (ProfileDef & { assign?: Assign })[] = [
     { sign: "+", art: ["read", "create", "place", "remove"], types: ["base:Room"], room: "a2a" },
     { sign: "+", art: ["read", "create", "grant"], types: ["base:Group"], room: "a2a" },
     { sign: "+", art: ["read", "grant", "delete"], types: ["base:GroupMembership"], room: "a2a" },
-    { sign: "+", art: ["read", "grant"], types: ["base:Assignment"], room: "a2a" },
-    { sign: "+", art: ["read"], types: ["base:AgentAccount"], room: "a2a" },
+    { sign: "+", art: ["grant"], types: ["base:Assignment"], room: "a2a" },
     { sign: "+", art: ["read"], types: ["base:Account", "base:AgentAccount", "base:PersonAccount", "base:DroneAccount", "base:Room"], room: "root" },
   ] },
 ];
