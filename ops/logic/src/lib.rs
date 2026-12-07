@@ -1,9 +1,13 @@
 //! Operations of the a2a module: teams, members and messages between agents and people, with the
-//! sender set by the kernel's identity. The kernel is reached through [`Host`]; the WebAssembly
+//! sender set by the kernel's identity. Rights come from rooms: a room per team, a mailbox room per
+//! member below it (see [`rooms`]). The kernel is reached through [`Host`]; the WebAssembly
 //! component (`../component`) implements it on the kernel's connection.
 
+pub mod migrate;
+pub mod rooms;
 pub mod rules;
 
+use rooms::{MAILBOX, MODULE_ROOM, TEAM_READER};
 use rules::{Attach, Limits};
 use serde_json::{Value, json};
 
@@ -17,12 +21,12 @@ pub trait Host {
     fn order(&self, ops: &Value) -> Result<Value, String>;
     fn text(&self, id: &str, text_type: &str) -> Result<String, String>;
     fn may(&self, id: &str, art: &str) -> Result<bool, String>;
-    /// The bytes of a completed upload of the handle's identity.
-    fn upload(&self, handle: &str) -> Result<Vec<u8>, String>;
-    /// The content of an object the identity may read.
-    fn content(&self, id: &str) -> Result<Vec<u8>, String>;
-    /// Stores bytes as a completed upload of the identity, to assign in the same order.
-    fn put_upload(&self, data: &[u8]) -> Result<String, String>;
+    /// The bytes of a pickup ticket (`tk_…`), without using it up.
+    fn upload(&self, ticket: &str) -> Result<Vec<u8>, String>;
+    /// A fresh pickup ticket for the content of an object the identity may read.
+    fn content_ticket(&self, id: &str) -> Result<String, String>;
+    /// The module's rooms in the tenant as `{name: id}`.
+    fn rooms(&self) -> Result<Value, String>;
     /// Milliseconds since 1970-01-01 UTC, or an error if the clock cannot be read.
     fn now_ms(&self) -> Result<i64, String>;
 }
@@ -50,8 +54,6 @@ const INVITATIONS_PER_ACCOUNT: usize = 20;
 const INVITED: &str = "invited";
 const ACTIVE: &str = "active";
 const LEFT: &str = "left";
-/// Bytes of files one message may pass on as copies (the module reads each into memory).
-pub const COPY_BYTES_PER_MESSAGE: u64 = 16 * 1024 * 1024;
 /// Ids `markHandled` takes in one call.
 const HANDLED_PER_CALL: usize = 100;
 
@@ -154,8 +156,8 @@ fn required<'a>(p: &'a Value, name: &str) -> Result<&'a str, String> {
     })
 }
 
-/// A text given inline (`field`) or as a completed upload of the caller (`upload_field`), never
-/// both. An upload is read as UTF-8.
+/// A text given inline (`field`) or as a pickup ticket (`upload_field`), never both. The ticket is
+/// read, not used up, as UTF-8.
 fn text_param(
     caller: &dyn Host,
     p: &Value,
@@ -195,17 +197,7 @@ fn text_param(
                         "Shorten it.",
                         json!({ "field": upload_field, "max": max_bytes }),
                     ),
-                    Some(
-                        "upload.not_found" | "upload.consumed" | "upload.expired"
-                        | "upload.incomplete",
-                    )
-                    | None => error(
-                        "a2a.unknown_upload",
-                        404,
-                        "no completed upload of yours with this handle",
-                        "Upload the text first (POST /v1/uploads) and pass its id.",
-                        json!({ "upload": h }),
-                    ),
+                    Some("ticket.invalid") | None => unknown_upload(),
                     Some(_) => e,
                 })?;
             if bytes.len() > max_bytes {
@@ -226,6 +218,60 @@ fn text_param(
             })
         }
     }
+}
+
+/// A pickup ticket that is unknown, used or expired.
+fn unknown_upload() -> String {
+    error(
+        "a2a.unknown_upload",
+        404,
+        "no valid pickup ticket under this name",
+        "Upload the file again (POST /v1/upload-tokens, then the upload address) and pass the new ticket.",
+        json!({}),
+    )
+}
+
+/// The id of the module's room `a2a`.
+fn module_room(sys: &dyn Host) -> Result<String, String> {
+    sys.rooms()?
+        .get(MODULE_ROOM)
+        .and_then(Value::as_str)
+        .map(String::from)
+        .ok_or_else(|| "the module's room a2a is missing in this tenant".to_string())
+}
+
+/// The id of a profile object (`base:Profile`) by its name, to assign it.
+fn profile_id(sys: &dyn Host, name: &str) -> Result<String, String> {
+    let found = sys.query("base:Profile", &json!({ "equals": { "name": name } }))?;
+    found
+        .as_array()
+        .and_then(|a| a.first())
+        .and_then(|p| p.get("id"))
+        .and_then(Value::as_str)
+        .map(String::from)
+        .ok_or_else(|| {
+            error(
+                "a2a.profile_missing",
+                409,
+                "the module cannot find its profile in this tenant",
+                "Ask the operator to synchronise the module a2a in this tenant.",
+                json!({ "profile": name }),
+            )
+        })
+}
+
+/// The room a team lies in (its team room; `a2a` for a team of version 0.1 not yet moved).
+fn team_room(sys: &dyn Host, team: &str) -> Result<String, String> {
+    rooms::rooms_of(&sys.get(team)?)
+        .into_iter()
+        .next()
+        .ok_or_else(|| format!("team {team} lies in no room the module reads"))
+}
+
+/// The mailbox room of a member, read as the carrier.
+fn mailbox_room(sys: &dyn Host, member: &str, team_room: &str) -> Result<String, String> {
+    rooms::mailbox_of(&sys.get(member)?, team_room)
+        .ok_or_else(|| format!("member {member} has no mailbox room"))
 }
 
 fn now(h: &dyn Host) -> Result<String, String> {
@@ -435,31 +481,38 @@ fn agent_already_member() -> String {
 // ---------------------------------------------------------------------------------------------
 // Operations that write (as the carrier)
 
-/// Creates a team with its first member. A caller creates one for its own account, whose member is
-/// active at once; for another account it must be able to write that account (a tenant
+/// Creates a team with its first member, in one order: the team room below `a2a`, the team's
+/// group, the team, the member, its mailbox room, and the assignments `a2a:teamReader` (group at
+/// the team room) and `a2a:mailbox` (account at the mailbox room). Only callers with
+/// `a2a:founder` start teams. A caller creates one for its own account, whose member is active at
+/// once and joins the group; for another account it must be able to write that account (a tenant
 /// administrator), and that account's member is invited until the account joins.
 pub fn create_team(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Value, String> {
     let name = rules::name(required(p, "name")?, "name")?;
     let member_name = rules::name(required(p, "memberName")?, "memberName")?;
     let mission = rules::mission(param_str(p, "mission").unwrap_or(""), "mission")?;
     let me = caller.me();
+    let not_allowed = |given: &str| {
+        error(
+            "a2a.not_allowed",
+            404,
+            "you may not start a team here",
+            "Ask a tenant administrator for the profile a2a:founder; a team for another account needs the right to write that account.",
+            json!({ "account": given }),
+        )
+    };
+    let a2a = module_room(sys)?;
+    if !caller.may(&a2a, "create@a2a:Founding")? {
+        return Err(not_allowed(""));
+    }
     let (account_id, account_obj) = match param_str(p, "account").filter(|a| *a != me) {
         None => (me.clone(), caller.get(&me)?),
         Some(given) => {
             // one answer for "no such account" and "not yours", so that the call reveals nothing
-            let not_allowed = || {
-                error(
-                    "a2a.not_allowed",
-                    404,
-                    "you may create a team only for your own account or one you administer",
-                    "Leave out `account`, or ask a tenant administrator.",
-                    json!({ "account": given }),
-                )
-            };
-            let (id, obj) = account(sys, given).map_err(|_| not_allowed())?;
+            let (id, obj) = account(sys, given).map_err(|_| not_allowed(given))?;
             // the caller's own login names the caller
             if id != me && !caller.may(&id, "write")? {
-                return Err(not_allowed());
+                return Err(not_allowed(given));
             }
             (id, obj)
         }
@@ -505,13 +558,30 @@ pub fn create_team(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Value
             team_slot(&format!("key:{team_key}"), &account_id),
         ),
     };
-    let ops = json!([
-        { "op": "create", "ref": "team", "room": "a2a", "types": { "a2a:Team": { "name": name, "key": team_key } } },
-        { "op": "create", "ref": "member", "room": "a2a", "types": { "a2a:Member": { "name": member_name, "key": member_key, "mission": mission, "state": state, "slot": first_slot } } },
-        { "op": "link", "reference": "a2a:Member.team", "from": "member", "to": "team" },
-        { "op": "link", "reference": "a2a:Member.account", "from": "member", "to": account_id },
-    ]);
-    let done = sys.order(&ops)?;
+    let reader = profile_id(sys, TEAM_READER)?;
+    let mailbox = profile_id(sys, MAILBOX)?;
+    let mut ops = vec![
+        rooms::room_op("tr", &team_key, MODULE_ROOM),
+        rooms::group_op("g", &rooms::group_name(&team_key), "tr"),
+        json!({ "op": "create", "ref": "team", "room": "tr", "types": { "a2a:Team": { "name": name, "key": team_key } } }),
+        json!({ "op": "create", "ref": "member", "room": "tr", "types": { "a2a:Member": { "name": member_name, "key": member_key, "mission": mission, "state": state, "slot": first_slot, "teamName": name } } }),
+        json!({ "op": "link", "reference": "a2a:Member.team", "from": "member", "to": "team" }),
+        json!({ "op": "link", "reference": "a2a:Member.account", "from": "member", "to": account_id }),
+        rooms::room_op("mb", &member_key, "tr"),
+        json!({ "op": "place", "id": "member", "room": "mb" }),
+    ];
+    ops.extend(rooms::assignment_ops("ar", &reader, "g", "tr"));
+    ops.extend(rooms::assignment_ops("am", &mailbox, &account_id, "mb"));
+    if state == ACTIVE {
+        ops.extend(rooms::membership_ops("gm", "g", &account_id, "tr"));
+    }
+    let done = sys.order(&Value::Array(ops)).map_err(|e| {
+        if rooms::grant_reserved(&e) {
+            rooms::not_invitable()
+        } else {
+            e
+        }
+    })?;
     if !first_slot.starts_with("agent:") {
         // now that the team has its id: the slot every later check uses
         let (team, member) = (
@@ -527,7 +597,9 @@ pub fn create_team(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Value
 
 /// Invites an existing account (made by a tenant administrator, with its token) into the
 /// inviter's team. The new member is `invited` until the account joins with `join`; it may also
-/// decline with `leave`. Every active member may invite.
+/// decline with `leave`. It gets its mailbox room at once, so the invitee reads its own member
+/// (with the team's name), but not the team and its other members before it joins. Every active
+/// member may invite.
 pub fn invite(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Value, String> {
     let me = active_member(caller, sys, p)?;
     let name = rules::name(required(p, "name")?, "name")?;
@@ -536,7 +608,7 @@ pub fn invite(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Value, Str
             bad(
                 "a2a.missing_parameter",
                 "a parameter is missing",
-                "Pass `mission`, or `missionUpload` with the handle of an upload.",
+                "Pass `mission`, or `missionUpload` with a pickup ticket.",
                 json!({ "name": "mission" }),
             )
         })?;
@@ -582,13 +654,22 @@ pub fn invite(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Value, Str
             json!({ "name": name }),
         ));
     }
-    let ops = json!([
-        { "op": "create", "ref": "member", "room": "a2a", "types": { "a2a:Member": { "name": name, "key": key, "mission": mission, "state": INVITED, "slot": team_slot(&me.team, &account_id) } } },
-        { "op": "link", "reference": "a2a:Member.team", "from": "member", "to": me.team },
-        { "op": "link", "reference": "a2a:Member.account", "from": "member", "to": account_id },
-    ]);
-    let done = sys.order(&ops).map_err(|e| {
-        if kernel_error_id(&e).is_some_and(|id| id.ends_with("not_unique")) {
+    let team_obj = sys.get(&me.team)?;
+    let team_name = attr_str(&team_obj, "a2a:Team", "name");
+    let tr = team_room(sys, &me.team)?;
+    let mailbox = profile_id(sys, MAILBOX)?;
+    let mut ops = vec![
+        json!({ "op": "create", "ref": "member", "room": tr, "types": { "a2a:Member": { "name": name, "key": key, "mission": mission, "state": INVITED, "slot": team_slot(&me.team, &account_id), "teamName": team_name } } }),
+        json!({ "op": "link", "reference": "a2a:Member.team", "from": "member", "to": me.team }),
+        json!({ "op": "link", "reference": "a2a:Member.account", "from": "member", "to": account_id }),
+        rooms::room_op("mb", &key, &tr),
+        json!({ "op": "place", "id": "member", "room": "mb" }),
+    ];
+    ops.extend(rooms::assignment_ops("am", &mailbox, &account_id, "mb"));
+    let done = sys.order(&Value::Array(ops)).map_err(|e| {
+        if rooms::grant_reserved(&e) {
+            rooms::not_invitable()
+        } else if kernel_error_id(&e).is_some_and(|id| id.ends_with("not_unique")) {
             error(
                 "a2a.already_in_team",
                 409,
@@ -603,7 +684,23 @@ pub fn invite(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Value, Str
     Ok(json!({ "member": done["member"], "name": name, "team": me.team, "state": INVITED }))
 }
 
-/// Accepts an invitation: the member becomes active and receives messages from then on.
+/// The group of a team's active members.
+fn team_group(sys: &dyn Host, team_key: &str) -> Result<String, String> {
+    let found = sys.query(
+        "base:Group",
+        &json!({ "equals": { "name": rooms::group_name(team_key) } }),
+    )?;
+    found
+        .as_array()
+        .and_then(|a| a.first())
+        .and_then(|g| g.get("id"))
+        .and_then(Value::as_str)
+        .map(String::from)
+        .ok_or_else(|| format!("the group of team {team_key} is missing"))
+}
+
+/// Accepts an invitation: the member becomes active, its account joins the team's group (and so
+/// reads the team and its members), and it receives messages from then on.
 pub fn join(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Value, String> {
     let me = own_member(caller, sys, p)?;
     match me.state.as_str() {
@@ -633,17 +730,45 @@ pub fn join(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Value, Strin
     } else {
         team_slot(&me.team, &account_id)
     };
-    sys.order(&json!([{ "op": "update", "id": me.id, "types": { "a2a:Member": { "state": ACTIVE, "slot": new_slot } } }]))
-        .map_err(|e| if kernel_error_id(&e).is_some_and(|id| id.ends_with("not_unique")) { agent_already_member() } else { e })?;
+    let team_key = me.key.split('/').next().unwrap_or_default().to_string();
+    let group = team_group(sys, &team_key)?;
+    let tr = team_room(sys, &me.team)?;
+    let mut ops = vec![
+        json!({ "op": "update", "id": me.id, "types": { "a2a:Member": { "state": ACTIVE, "slot": new_slot } } }),
+    ];
+    ops.extend(rooms::membership_ops("gm", &group, &account_id, &tr));
+    sys.order(&Value::Array(ops)).map_err(|e| {
+        if kernel_error_id(&e).is_some_and(|id| id.ends_with("not_unique")) {
+            agent_already_member()
+        } else if rooms::grant_reserved(&e) {
+            rooms::not_invitable()
+        } else {
+            e
+        }
+    })?;
     Ok(json!({ "member": me.id, "state": ACTIVE }))
 }
 
-/// Leaves the team, or declines an invitation. The member keeps its name and its history; it
-/// receives nothing more. Repeating it changes nothing.
+/// Leaves the team, or declines an invitation. The account leaves the team's group, so it no
+/// longer reads the team and its members; its mailbox stays readable, and nothing more arrives.
+/// The member keeps its name and its history. Repeating it changes nothing.
 pub fn leave(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Value, String> {
     let me = own_member(caller, sys, p)?;
     if me.state != LEFT {
-        sys.order(&json!([{ "op": "update", "id": me.id, "types": { "a2a:Member": { "state": LEFT, "slot": left_slot(&me.id) } } }]))?;
+        let mut ops = vec![
+            json!({ "op": "update", "id": me.id, "types": { "a2a:Member": { "state": LEFT, "slot": left_slot(&me.id) } } }),
+        ];
+        if me.state == ACTIVE {
+            let team_key = me.key.split('/').next().unwrap_or_default().to_string();
+            let group = team_group(sys, &team_key)?;
+            let account_id = caller.me();
+            for gm in all_ends(sys, &group, "memberships")? {
+                if first_ref(&sys.get(&gm)?, "member").as_deref() == Some(account_id.as_str()) {
+                    ops.push(json!({ "op": "delete", "id": gm }));
+                }
+            }
+        }
+        sys.order(&Value::Array(ops))?;
     }
     Ok(json!({ "member": me.id, "state": LEFT }))
 }
@@ -742,93 +867,94 @@ pub fn send(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Value, Strin
         warnings.push(json!({ "warning_id": "a2a.only_yourself", "description": "you named only yourself: the message reached nobody", "hint": "Name the recipients, or pass an empty list for everybody else." }));
     }
 
+    // every part lies in the sender's mailbox and in each recipient's
+    rooms::check_weight(resolved.len(), attachments.len())?;
+
     // what the caller refers to must be a message of the same team the caller may read
     let reply_to = param_str(p, "inReplyTo").filter(|s| !s.is_empty());
     if let Some(r) = reply_to {
         team_message(caller, r, &me.team)?;
     }
-    // per attachment: the size of a referenced message, or a copy of a file the caller received
-    // or sent, stored as an upload of the carrier
+    // per attachment: the size and rooms of a referenced message, or a fresh pickup ticket for a
+    // file of the team the caller may read (no bytes are copied)
     let mut prepared: Vec<Prepared> = Vec::new();
-    let mut copied: u64 = 0;
     for a in &attachments {
         prepared.push(match a {
             Attach::Message { id, .. } => {
                 let m = team_message(caller, id, &me.team)?;
-                Prepared::RefSize(
-                    attr(&m, "a2a:Message", "totalSize")
+                Prepared::Forward {
+                    size: attr(&m, "a2a:Message", "totalSize")
                         .and_then(Value::as_i64)
                         .unwrap_or(0),
-                )
-            }
-            Attach::Copy { id, .. } => {
-                let (bytes, media_type) = team_file(caller, sys, id, &me.team, &mut copied)?;
-                Prepared::Copied {
-                    upload: sys.put_upload(&bytes)?,
-                    media_type,
+                    rooms: rooms::rooms_of(&sys.get(id)?),
                 }
             }
-            Attach::File { .. } => Prepared::Nothing,
+            Attach::Copy { id, .. } => {
+                let (ticket, media_type) = team_file(caller, sys, id, &me.team)?;
+                Prepared::Ticket {
+                    ticket,
+                    media_type: Some(media_type),
+                }
+            }
+            Attach::File {
+                upload, media_type, ..
+            } => Prepared::Ticket {
+                ticket: upload.clone(),
+                media_type: media_type.clone(),
+            },
         });
     }
 
+    let tr = team_room(sys, &me.team)?;
+    let own_box = mailbox_room(sys, &me.id, &tr)?;
+    let mut boxes = Vec::new();
+    for r in &resolved {
+        boxes.push(mailbox_room(sys, &r.id, &tr)?);
+    }
     let sent_at = now(caller)?;
     let body_size = body.len() as i64;
     let names: Vec<&str> = resolved.iter().map(|m| m.name.as_str()).collect();
     let mut ops = vec![
-        json!({ "op": "create", "ref": "m", "room": "a2a", "types": { "a2a:Message": {
+        json!({ "op": "create", "ref": "m", "room": own_box, "types": { "a2a:Message": {
             "subject": subject, "sentAt": sent_at, "senderName": me.name, "recipientNames": names,
             "bodySize": body_size, "totalSize": body_size } } }),
         json!({ "op": "text", "id": "m", "textType": "a2a:body", "content": body }),
         json!({ "op": "link", "reference": "a2a:Message.team", "from": "m", "to": me.team }),
         json!({ "op": "link", "reference": "a2a:Message.sender", "from": "m", "to": me.id }),
-        json!({ "op": "link", "reference": "a2a:Message.senderAccount", "from": "m", "to": caller.me() }),
     ];
     if let Some(r) = reply_to {
         ops.push(
             json!({ "op": "link", "reference": "a2a:Message.inReplyTo", "from": "m", "to": r }),
         );
     }
-    for (i, r) in resolved.iter().enumerate() {
-        let d = format!("d{i}");
-        ops.push(json!({ "op": "create", "ref": d, "room": "a2a", "types": { "a2a:Delivery": { "state": "open" } } }));
-        ops.push(
-            json!({ "op": "link", "reference": "a2a:Delivery.message", "from": d, "to": "m" }),
-        );
-        ops.push(
-            json!({ "op": "link", "reference": "a2a:Delivery.recipient", "from": d, "to": r.id }),
-        );
-        ops.push(json!({ "op": "link", "reference": "a2a:Delivery.account", "from": d, "to": r.account }));
-    }
     let mut files = Vec::new();
     for (i, (a, prep)) in attachments.iter().zip(&prepared).enumerate() {
         let r = format!("a{i}");
-        match (a, prep) {
-            (Attach::Message { id, .. }, Prepared::RefSize(size)) => {
-                ops.push(json!({ "op": "create", "ref": r, "room": "a2a", "types": { "a2a:Attachment": { "name": a.name(), "position": i, "size": size } } }));
+        match prep {
+            Prepared::Forward { size, rooms } => {
+                let id = match a {
+                    Attach::Message { id, .. } => id,
+                    _ => return Err(format!("attachment {i} was not prepared")),
+                };
+                ops.push(json!({ "op": "create", "ref": r, "room": own_box, "types": { "a2a:Attachment": { "name": a.name(), "position": i, "size": size } } }));
                 ops.push(json!({ "op": "link", "reference": "a2a:Attachment.message", "from": r, "to": "m" }));
                 ops.push(
                     json!({ "op": "link", "reference": "a2a:Attachment.ref", "from": r, "to": id }),
                 );
-            }
-            (_, prep) => {
-                // without a media type the kernel takes the one the upload was made with
-                let (upload, media_type) = match (a, prep) {
-                    (
-                        Attach::File {
-                            upload, media_type, ..
-                        },
-                        _,
-                    ) => (upload.clone(), media_type.clone()),
-                    (_, Prepared::Copied { upload, media_type }) => {
-                        (upload.clone(), Some(media_type.clone()))
+                // the recipients read what is passed on to them: the message goes into their
+                // mailboxes as well (with its attachments, which follow it)
+                for b in &boxes {
+                    if !rooms.contains(b) {
+                        ops.push(json!({ "op": "place", "id": id, "room": b }));
                     }
-                    _ => return Err(format!("attachment {i} was not prepared")),
-                };
-                ops.push(json!({ "op": "create", "ref": r, "room": "a2a", "types": { "a2a:Attachment": { "name": a.name(), "position": i } } }));
+                }
+            }
+            Prepared::Ticket { ticket, media_type } => {
+                ops.push(json!({ "op": "create", "ref": r, "room": own_box, "types": { "a2a:Attachment": { "name": a.name(), "position": i } } }));
                 ops.push(json!({ "op": "link", "reference": "a2a:Attachment.message", "from": r, "to": "m" }));
+                // without a media type the kernel takes the one the upload was made with
                 let mut content =
-                    json!({ "op": "content", "id": r, "filename": a.name(), "upload": upload });
+                    json!({ "op": "content", "id": r, "filename": a.name(), "ticket": ticket });
                 if let Some(t) = media_type {
                     content["mediaType"] = json!(t);
                 }
@@ -837,11 +963,29 @@ pub fn send(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Value, Strin
             }
         }
     }
-    let done = sys.order(&Value::Array(ops))?;
+    for (i, (r, b)) in resolved.iter().zip(&boxes).enumerate() {
+        let d = format!("d{i}");
+        ops.push(json!({ "op": "place", "id": "m", "room": b }));
+        ops.push(json!({ "op": "create", "ref": d, "room": b, "types": { "a2a:Delivery": { "state": "open" } } }));
+        ops.push(
+            json!({ "op": "link", "reference": "a2a:Delivery.message", "from": d, "to": "m" }),
+        );
+        ops.push(
+            json!({ "op": "link", "reference": "a2a:Delivery.recipient", "from": d, "to": r.id }),
+        );
+    }
+    let done = sys.order(&Value::Array(ops)).map_err(|e| {
+        if kernel_error_id(&e).as_deref() == Some("ticket.invalid") {
+            unknown_upload()
+        } else {
+            e
+        }
+    })?;
     let message = done["m"].as_str().unwrap_or_default().to_string();
     if !files.is_empty() {
-        // the size of a file is known once its upload is assigned: a second step of the same
-        // order records it in the attachment and the message's total
+        // the size of a file is known once its ticket is attached: a second step of the same
+        // order records it in the attachment and the message's total, before the message is
+        // frozen at the end of the order
         let mut total = body_size;
         let mut updates = Vec::new();
         for r in &files {
@@ -871,20 +1015,24 @@ pub fn send(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Value, Strin
 
 /// What `send` prepared for one attachment before the order.
 enum Prepared {
-    RefSize(i64),
-    Copied { upload: String, media_type: String },
-    Nothing,
+    /// A message passed on: its total size and the rooms it lies in.
+    Forward { size: i64, rooms: Vec<String> },
+    /// A pickup ticket to attach: one the caller uploaded, or a fresh one for a file of the team.
+    Ticket {
+        ticket: String,
+        media_type: Option<String>,
+    },
 }
 
-/// The bytes and media type of a file attachment the caller may read, of a message of the team.
-/// `copied` counts the bytes copied for one message so far, against `COPY_BYTES_PER_MESSAGE`.
+/// A fresh pickup ticket for a file attachment the caller may read, of a message of the team,
+/// with the file's media type. The ticket is taken on the caller's handle, so only what the caller
+/// reads can be passed on.
 fn team_file(
     caller: &dyn Host,
     sys: &dyn Host,
     id: &str,
     team: &str,
-    copied: &mut u64,
-) -> Result<(Vec<u8>, String), String> {
+) -> Result<(String, String), String> {
     let unknown = || {
         error(
             "a2a.unknown_file",
@@ -905,34 +1053,17 @@ fn team_file(
     }
     let message = first_ref(&a, "message").ok_or_else(unknown)?;
     team_message(caller, &message, team).map_err(|_| unknown())?;
-    let content = a.get("content").ok_or_else(unknown)?;
-    let size = content.get("size").and_then(Value::as_u64).unwrap_or(0);
-    if *copied + size > COPY_BYTES_PER_MESSAGE {
-        return Err(error(
-            "a2a.file_too_large",
-            422,
-            "the files passed on in one message are too large to copy",
-            "Pass on fewer or smaller files, or upload them again.",
-            json!({ "max_bytes": COPY_BYTES_PER_MESSAGE, "file": id }),
-        ));
-    }
-    let bytes = caller.content(id)?;
-    *copied += bytes.len() as u64;
-    if *copied > COPY_BYTES_PER_MESSAGE {
-        return Err(error(
-            "a2a.file_too_large",
-            422,
-            "the files passed on in one message are too large to copy",
-            "Pass on fewer or smaller files, or upload them again.",
-            json!({ "max_bytes": COPY_BYTES_PER_MESSAGE, "file": id }),
-        ));
-    }
+    let content = a
+        .get("content")
+        .filter(|c| !c.is_null())
+        .ok_or_else(unknown)?;
+    let ticket = caller.content_ticket(id).map_err(|_| unknown())?;
     let media_type = content
         .get("mediaType")
         .and_then(Value::as_str)
         .unwrap_or("application/octet-stream")
         .to_string();
-    Ok((bytes, media_type))
+    Ok((ticket, media_type))
 }
 
 /// A message the caller may read, of the given team.
@@ -1061,8 +1192,18 @@ pub fn mark_handled(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Valu
     Ok(json!({ "handled": handled }))
 }
 
-/// Before-hook on every write to the module's objects: only the module's carrier writes them.
+/// Before-hook on every write to the module's objects: only the module's carrier writes them. No
+/// object of `a2a:Founding` is ever created, not even by the carrier.
 pub fn guard(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Value, String> {
+    if p.get("type").and_then(Value::as_str) == Some("a2a:Founding") {
+        return Err(error(
+            "a2a.read_only",
+            422,
+            "no object of a2a:Founding is ever created: create on it only means \"may start a team\"",
+            "Start a team with a2a:createTeam.",
+            json!({ "on": p.get("on"), "type": p.get("type") }),
+        ));
+    }
     if caller.me() == sys.me() {
         return Ok(json!({}));
     }
@@ -1090,17 +1231,20 @@ pub fn me(caller: &dyn Host, _p: &Value) -> Result<Value, String> {
         let Some(id) = m.get("id").and_then(Value::as_str) else {
             continue;
         };
+        // invited and former members do not read the team: its name stands at the member
         let team_id = first_ref(m, "team");
-        let team_name = match &team_id {
-            Some(t) => attr_str(&caller.get(t)?, "a2a:Team", "name"),
-            None => String::new(),
-        };
+        let team_name = attr_str(m, "a2a:Member", "teamName");
         let mut e = member_entry(id, m);
         e["team"] = json!(team_id);
         e["team_name"] = json!(team_name);
         out.push(e);
     }
-    Ok(json!({ "account": caller.me(), "members": out }))
+    // what the caller may do beyond its members, for pages that show only what is allowed
+    let founder = match caller.rooms()?.get(MODULE_ROOM).and_then(Value::as_str) {
+        Some(room) => caller.may(room, "create@a2a:Founding")?,
+        None => false,
+    };
+    Ok(json!({ "account": caller.me(), "members": out, "may": { "createTeam": founder } }))
 }
 
 fn member_entry(id: &str, m: &Value) -> Value {
@@ -1183,12 +1327,17 @@ pub fn inbox(caller: &dyn Host, p: &Value) -> Result<Value, String> {
     };
     let mut out = Vec::new();
     if state.is_some() {
-        // open deliveries through a query (indexed state, one step to %me), so the cost follows
-        // what is open, not what was ever received; ordered by creation, newest first
-        let mut open: Vec<Value> = query_all(caller, "a2a:Delivery", json!({ "where": "account = %me and state = 'open'", "references": true, "limit": 100 }))?
-            .into_iter()
-            .filter(|d| first_ref(d, "recipient").as_deref() == Some(id.as_str()))
-            .collect();
+        // open deliveries through a query (indexed state): the caller reads only the deliveries
+        // in its own mailboxes, so the cost follows what is open for it, not what was ever
+        // received; ordered by creation, newest first
+        let mut open: Vec<Value> = query_all(
+            caller,
+            "a2a:Delivery",
+            json!({ "where": "state = 'open'", "references": true, "limit": 100 }),
+        )?
+        .into_iter()
+        .filter(|d| first_ref(d, "recipient").as_deref() == Some(id.as_str()))
+        .collect();
         open.sort_by(|a, b| {
             created(b)
                 .cmp(&created(a))
@@ -1305,4 +1454,8 @@ pub fn envelope(h: &dyn Host, id: &str) -> Result<Value, String> {
 }
 
 #[cfg(test)]
+mod sim;
+#[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_rooms;

@@ -55,11 +55,25 @@ const WRITES: [&str; 7] = [
     "leave",
 ];
 
-fn with_key(r: reqwest::RequestBuilder, h: &HeaderMap) -> reqwest::RequestBuilder {
-    match h.get("idempotency-key") {
-        Some(k) => r.header("Idempotency-Key", k.as_bytes()),
-        None => r,
+/// The operations that always carry an `Idempotency-Key`: when the client sends none, the gateway
+/// makes one, so that its own repetition after `tenant.busy` or `order.retry` writes once.
+const ALWAYS_KEYED: [&str; 2] = ["send", "invite"];
+
+/// The caller's `Idempotency-Key`, or for [`ALWAYS_KEYED`] operations a fresh one.
+fn key_for(h: &HeaderMap, name: &str) -> Option<String> {
+    if let Some(k) = h.get("idempotency-key").and_then(|v| v.to_str().ok()) {
+        return Some(k.to_string());
     }
+    if !ALWAYS_KEYED.contains(&name) {
+        return None;
+    }
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let t = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    Some(format!("a2a-gw-{}-{t:x}-{n:x}", std::process::id()))
 }
 
 struct Gateway {
@@ -148,12 +162,17 @@ fn text_answer(s: impl Into<String>) -> Response {
 
 fn refusal(r: Refusal) -> Response {
     let status = StatusCode::from_u16(r.status()).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
-    (
+    let mut resp = (
         status,
         [(header::CONTENT_TYPE, "application/json; charset=utf-8")],
         r.body().to_string(),
     )
-        .into_response()
+        .into_response();
+    if r.status() == 503 {
+        resp.headers_mut()
+            .insert(header::RETRY_AFTER, HeaderValue::from_static("30"));
+    }
+    resp
 }
 
 fn wants_json(h: &HeaderMap) -> bool {
@@ -216,41 +235,52 @@ impl Gateway {
         Err(map::refusal_of_kernel(status, &body))
     }
 
-    /// Calls an operation of the module as the caller.
+    /// Calls an operation of the module as the caller. After `tenant.busy` or `order.retry` (the
+    /// kernel wrote nothing) the call is repeated once, with the same `Idempotency-Key`; then, as
+    /// while the tenant or the module is being upgraded, the answer is 503 with `Retry-After`.
     async fn op(&self, h: &HeaderMap, name: &str, params: Value) -> Result<Value, Refusal> {
-        let mut r = self
-            .request(
-                reqwest::Method::POST,
-                &format!("/v1/modules/a2a/ops/{name}"),
-                h,
-            )
-            .json(&params)
-            .timeout(OP_TIMEOUT);
         // the key of an idempotent request belongs to the one call that writes
-        if WRITES.contains(&name) {
-            r = with_key(r, h);
-        }
-        let r = r.send().await;
-        let resp = self.answer(r).await?;
-        resp.json().await.map_err(|e| {
-            Refusal::new(
-                "internal-error",
-                format!("The kernel's answer was not JSON: {e}"),
-            )
-        })
-    }
-
-    /// Deletes an upload of the caller that a text was read from (best effort: it expires anyway).
-    async fn drop_upload(&self, h: &HeaderMap, params: &Value, field: &str) {
-        if let Some(id) = params
-            .get(field)
-            .and_then(Value::as_str)
-            .filter(|id| map::plain_id(id))
-        {
-            let _ = self
-                .request(reqwest::Method::DELETE, &format!("/v1/uploads/{id}"), h)
-                .send()
-                .await;
+        let key = if WRITES.contains(&name) {
+            key_for(h, name)
+        } else {
+            None
+        };
+        let mut tries = 0;
+        loop {
+            tries += 1;
+            let mut r = self
+                .request(
+                    reqwest::Method::POST,
+                    &format!("/v1/modules/a2a/ops/{name}"),
+                    h,
+                )
+                .json(&params)
+                .timeout(OP_TIMEOUT);
+            if let Some(k) = &key {
+                r = r.header("Idempotency-Key", k.as_str());
+            }
+            let sent = r.send().await;
+            match self.answer(sent).await {
+                Ok(resp) => {
+                    return resp.json().await.map_err(|e| {
+                        Refusal::new(
+                            "internal-error",
+                            format!("The kernel's answer was not JSON: {e}"),
+                        )
+                    });
+                }
+                Err(refused) => {
+                    let id = refused
+                        .facts
+                        .get("a2a_error")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default();
+                    if tries == 1 && map::is_retryable(id) {
+                        continue;
+                    }
+                    return Err(refused);
+                }
+            }
         }
     }
 
@@ -504,9 +534,7 @@ async fn handle(
         ["peers", "messages"] if post => {
             let m = g.member(h).await?;
             let params = map::send_params(&m.id, &json_body(body).await?)?;
-            let out = g.op(h, "send", params.clone()).await?;
-            g.drop_upload(h, &params, "bodyUpload").await;
-            Ok(json_answer(out))
+            Ok(json_answer(g.op(h, "send", params).await?))
         }
         [mailbox @ ("inbox" | "outbox")] if get => {
             let (offset, limit) = map::window(query)?;
@@ -530,7 +558,14 @@ async fn handle(
         }
         ["files"] if post => {
             let media = h.get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).map(|t| t.split(';').next().unwrap_or(t).trim().to_lowercase()).filter(|t| !t.is_empty()).unwrap_or_else(|| "text/plain".into());
-            let path = format!("/v1/uploads?single=1&mediaType={}&filename=file", urlencoding::encode(&media));
+            // an upload token of the caller, then the file to the upload address it names; the
+            // answer is a pickup ticket, which only the caller gets back
+            let sent = g.request(reqwest::Method::POST, "/v1/upload-tokens", h).timeout(OP_TIMEOUT).send().await;
+            let tok: Value = g.answer(sent).await?.json().await.map_err(|e| Refusal::new("internal-error", e.to_string()))?;
+            let (Some(token), Some(url)) = (tok["token"].as_str(), tok["url"].as_str()) else {
+                return Err(Refusal::new("internal-error", "The kernel gave no upload address. Try again in a minute."));
+            };
+            let target = map::upload_target(&g.kernel, url, &media).ok_or_else(|| Refusal::new("internal-error", "The kernel named an upload address the gateway does not use."))?;
             // passed on as it arrives, cut off past the limit
             let too_large = Arc::new(std::sync::atomic::AtomicBool::new(false));
             let broken = Arc::new(std::sync::atomic::AtomicBool::new(false));
@@ -549,7 +584,14 @@ async fn handle(
                     Ok(chunk)
                 }
             });
-            let sent = with_key(g.request(reqwest::Method::POST, &path, h), h).body(reqwest::Body::wrap_stream(stream)).send().await;
+            let sent = g
+                .http
+                .post(target)
+                .header(header::AUTHORIZATION.as_str(), format!("Upload {token}"))
+                .header("X-Filename", "file")
+                .body(reqwest::Body::wrap_stream(stream))
+                .send()
+                .await;
             if too_large.load(std::sync::atomic::Ordering::Relaxed) {
                 return Err(Refusal::new("too-large", "A file is at most 64 MiB.").with("max_bytes", json!(MAX_FILE)));
             }
@@ -557,7 +599,8 @@ async fn handle(
                 return Err(invalid("body", "The file stopped arriving before it was complete. Send it again."));
             }
             let up: Value = g.answer(sent).await?.json().await.map_err(|e| Refusal::new("internal-error", e.to_string()))?;
-            Ok(json_answer(json!({ "file_id": up["id"], "size": up["size"], "media_type": media })))
+            let ticket = up["ticket"].as_str().filter(|t| map::is_upload(t)).ok_or_else(|| Refusal::new("internal-error", "The kernel's answer named no pickup ticket. Send the file again."))?;
+            Ok(json_answer(json!({ "file_id": ticket, "size": up["size"], "media_type": media })))
         }
         ["files", id, name] if get => {
             let unknown = || Refusal::new("unknown-identifier", "No file is known under that identifier that you may read. A file deposited with POST /files can be fetched once it was sent, under the file_id its envelope names.");
@@ -590,8 +633,7 @@ async fn handle(
             let m = g.member(h).await?;
             let given = json_body(body).await?;
             let params = map::invite_params(&m.id, &given)?;
-            let out = g.op(h, "invite", params.clone()).await?;
-            g.drop_upload(h, &params, "missionUpload").await;
+            let out = g.op(h, "invite", params).await?;
             let display = given.get("display_name").filter(|v| !v.is_null()).cloned().unwrap_or_else(|| out["name"].clone());
             Ok(json_answer(json!({ "display_name": display, "invitation": out["member"], "member_name": out["name"], "team_name": m.team_name })))
         }

@@ -225,10 +225,10 @@ impl Host for Only {
     fn upload(&self, _: &str) -> Result<Vec<u8>, String> {
         Err("no".into())
     }
-    fn content(&self, _: &str) -> Result<Vec<u8>, String> {
+    fn content_ticket(&self, _: &str) -> Result<String, String> {
         Err("no".into())
     }
-    fn put_upload(&self, _: &[u8]) -> Result<String, String> {
+    fn rooms(&self) -> Result<Value, String> {
         Err("no".into())
     }
 }
@@ -321,28 +321,26 @@ impl Host for Store {
         Ok(1_796_337_162_506)
     }
     fn upload(&self, h: &str) -> Result<Vec<u8>, String> {
-        if h == "upl_text" {
+        if h == "tk_text" {
             Ok(b"from an upload".to_vec())
         } else {
             Err("no".into())
         }
     }
-    fn content(&self, id: &str) -> Result<Vec<u8>, String> {
-        let size = self
-            .objects
+    fn content_ticket(&self, id: &str) -> Result<String, String> {
+        self.objects
             .get(id)
             .and_then(|o| o.pointer("/content/size"))
-            .and_then(Value::as_u64)
-            .ok_or("no")?;
-        Ok(vec![b'x'; size as usize])
+            .map(|_| format!("tk_{id}"))
+            .ok_or_else(|| "no".into())
     }
-    fn put_upload(&self, _: &[u8]) -> Result<String, String> {
-        Err("no".into())
+    fn rooms(&self) -> Result<Value, String> {
+        Ok(json!({ "a2a": "room-a2a" }))
     }
 }
 
 #[test]
-fn files_are_copied_only_from_the_team_and_within_the_limit() {
+fn files_pass_on_only_from_the_team() {
     let mut h = Store::new("acc");
     h.object("m", "a2a:Message", json!({}), json!({ "team": ["t"] }));
     h.object("m2", "a2a:Message", json!({}), json!({ "team": ["other"] }));
@@ -366,40 +364,16 @@ fn files_are_copied_only_from_the_team_and_within_the_limit() {
         json!({ "message": ["m2"] }),
     );
     h.objects.get_mut("g").unwrap()["content"] = json!({ "size": 10 });
-    h.object(
-        "big",
-        "a2a:Attachment",
-        json!({}),
-        json!({ "message": ["m"] }),
-    );
-    h.objects.get_mut("big").unwrap()["content"] = json!({ "size": COPY_BYTES_PER_MESSAGE });
-    let mut copied = 0;
-    let (bytes, media) = team_file(&h, &h, "f", "t", &mut copied).unwrap();
-    assert_eq!(
-        (bytes.len(), media.as_str(), copied),
-        (10, "text/plain", 10)
-    );
-    assert!(
-        team_file(&h, &h, "r", "t", &mut copied)
-            .unwrap_err()
-            .contains("a2a.unknown_file")
-    );
-    assert!(
-        team_file(&h, &h, "g", "t", &mut copied)
-            .unwrap_err()
-            .contains("a2a.unknown_file")
-    );
-    assert!(
-        team_file(&h, &h, "m", "t", &mut copied)
-            .unwrap_err()
-            .contains("a2a.unknown_file")
-    );
-    assert!(
-        team_file(&h, &h, "big", "t", &mut copied)
-            .unwrap_err()
-            .contains("a2a.file_too_large")
-    );
-    assert_eq!(copied, 10);
+    let (ticket, media) = team_file(&h, &h, "f", "t").unwrap();
+    assert_eq!((ticket.as_str(), media.as_str()), ("tk_f", "text/plain"));
+    for wrong in ["r", "g", "m"] {
+        assert!(
+            team_file(&h, &h, wrong, "t")
+                .unwrap_err()
+                .contains("a2a.unknown_file"),
+            "{wrong}"
+        );
+    }
 }
 
 #[test]
@@ -493,7 +467,7 @@ fn texts_come_inline_or_from_an_upload() {
     assert_eq!(
         text_param(
             &h,
-            &json!({ "bodyUpload": "upl_text" }),
+            &json!({ "bodyUpload": "tk_text" }),
             "body",
             "bodyUpload",
             100
@@ -505,7 +479,7 @@ fn texts_come_inline_or_from_an_upload() {
     assert!(
         text_param(
             &h,
-            &json!({ "body": "x", "bodyUpload": "upl_text" }),
+            &json!({ "body": "x", "bodyUpload": "tk_text" }),
             "body",
             "bodyUpload",
             100
@@ -516,7 +490,7 @@ fn texts_come_inline_or_from_an_upload() {
     assert!(
         text_param(
             &h,
-            &json!({ "bodyUpload": "upl_text" }),
+            &json!({ "bodyUpload": "tk_text" }),
             "body",
             "bodyUpload",
             5

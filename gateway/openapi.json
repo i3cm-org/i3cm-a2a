@@ -2,7 +2,7 @@
  "openapi": "3.1.0",
  "info": {
   "title": "simple-a2a participant surface over the i3cm a2a module",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Served by the a2a gateway. Derived from the interface description of simple-a2a (Apache-2.0): the participant operations the gateway offers, plus the extension POST /inbox/{message_id}/handled and the gateway fields `account` (invitations), `member_name` (teams) and the header `A2A-Member`. Differences are listed under GET /guide."
  },
  "paths": {
@@ -741,7 +741,8 @@
      {
       "bearer": []
      }
-    ]
+    ],
+    "description": "Gateway: a message lies in the mailbox of its sender and of each recipient, with each attachment. Its weight is 1 + recipients + attachments × (recipients + 1), at most 600: 64 attachments reach at most 8 recipients, 20 recipients take at most 27 attachments. A heavier message is refused (`too-large`, facts `params.weight` and `params.limit`): send the attachments to fewer recipients, or split the message. A sent message is frozen and cannot be changed."
    }
   },
   "/inbox": {
@@ -1198,7 +1199,8 @@
      {
       "bearer": []
      }
-    ]
+    ],
+    "description": "Gateway: the answer's `file_id` is a pickup ticket of the tenant (`tk_…`). Attach it once, before it expires; if sending fails it stays valid. Texts read from it (`body_file_id`, `member_mission_file_id`) do not use it up. At most 64 MiB."
    }
   },
   "/files/{file_id}/{file_name}": {

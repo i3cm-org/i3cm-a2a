@@ -34,6 +34,7 @@ impl Refusal {
             "invitation-used" | "name-taken" => 409,
             "invalid-input" => 400,
             "too-large" => 413,
+            "unavailable" => 503,
             _ => 500,
         }
     }
@@ -51,14 +52,15 @@ impl Refusal {
 /// The type of simple-a2a for an error of the module (`a2a.*`).
 pub fn type_of_module_error(id: &str) -> &'static str {
     match id.strip_prefix("a2a.").unwrap_or(id) {
-        "too_long" | "subject_too_long" | "body_too_large" | "file_too_large" => "too-large",
+        "too_long" | "subject_too_long" | "body_too_large" | "file_too_large"
+        | "message_too_big" => "too-large",
         "unknown_recipient" | "unknown_account" => "unknown-name",
         "unknown_message" | "unknown_delivery" | "unknown_file" | "unknown_upload" => {
             "unknown-identifier"
         }
         "name_taken" | "already_in_team" => "name-taken",
         "not_allowed" | "not_your_member" => "wrong-token",
-        "no_clock" => "internal-error",
+        "no_clock" | "profile_missing" => "internal-error",
         _ => "invalid-input",
     }
 }
@@ -82,14 +84,11 @@ pub fn refusal_of_kernel(status: u16, answer: &Value) -> Refusal {
         .join(" ");
     let kind = if id.starts_with("a2a.") {
         type_of_module_error(id)
-    } else if id.starts_with("upload.")
-        && matches!(
-            id,
-            "upload.not_found" | "upload.consumed" | "upload.expired"
-        )
-    {
+    } else if id == "ticket.invalid" {
         // a file deposited with POST /files that is not (or no longer) there for this use
         "unknown-identifier"
+    } else if is_unavailable(id) {
+        "unavailable"
     } else {
         match status {
             401 => "no-token",
@@ -123,6 +122,20 @@ pub fn refusal_of_kernel(status: u16, answer: &Value) -> Refusal {
         r = r.with("name", n.clone());
     }
     r
+}
+
+/// Kernel errors that mean "not now": the tenant or the module is being upgraded, or another order
+/// held what this one needed. Answered with 503 and `Retry-After`.
+pub fn is_unavailable(id: &str) -> bool {
+    matches!(
+        id,
+        "tenant.upgrade_pending" | "module.upgrade_pending" | "tenant.busy" | "order.retry"
+    )
+}
+
+/// Kernel errors after which the same call is repeated once: nothing was written.
+pub fn is_retryable(id: &str) -> bool {
+    matches!(id, "tenant.busy" | "order.retry")
 }
 
 /// A member of the caller's account as `a2a:me` lists it.
@@ -253,9 +266,27 @@ pub fn is_attachment(obj: &Value) -> bool {
         })
 }
 
-/// Whether a `file_id` names an upload (a file deposited with POST /files, not yet sent).
+/// Where a file goes: the upload address the kernel named (a path, or an address on the kernel
+/// itself; nothing else, so the upload token never leaves for another host), for one file in one
+/// request with its media type.
+pub fn upload_target(kernel: &str, url: &str, media: &str) -> Option<String> {
+    let base = if url.starts_with('/') && !url.starts_with("//") {
+        format!("{kernel}{url}")
+    } else if url.starts_with(&format!("{kernel}/")) {
+        url.to_string()
+    } else {
+        return None;
+    };
+    let sep = if base.contains('?') { '&' } else { '?' };
+    Some(format!(
+        "{base}{sep}single=1&mediaType={}",
+        urlencoding::encode(media)
+    ))
+}
+
+/// Whether a `file_id` names a pickup ticket (a file deposited with POST /files, not yet sent).
 pub fn is_upload(file_id: &str) -> bool {
-    file_id.starts_with("upl_")
+    file_id.starts_with("tk_")
 }
 
 fn invalid(field: &str, why: &str) -> Refusal {
@@ -601,7 +632,7 @@ mod tests {
         assert_eq!(b["a2a_error"], "a2a.unknown_recipient");
         assert_eq!(b["message"], "no member. Call peers.");
         assert_eq!(
-            refusal_of_kernel(409, &json!({ "error_id": "upload.consumed" })).kind,
+            refusal_of_kernel(409, &json!({ "error_id": "ticket.invalid" })).kind,
             "unknown-identifier"
         );
         assert_eq!(
@@ -643,24 +674,24 @@ mod tests {
     #[test]
     fn sending_maps_fields_and_files() {
         let p = send_params("m1", &json!({ "subject": "s", "body": "b", "in_reply_to": "x",
-            "attachments": [{ "name": "a", "file_id": "upl_1" }, { "name": "c", "file_id": "att-9" }, { "name": "r", "message_id": "msg" }] })).unwrap();
+            "attachments": [{ "name": "a", "file_id": "tk_1" }, { "name": "c", "file_id": "att-9" }, { "name": "r", "message_id": "msg" }] })).unwrap();
         assert_eq!(
             p,
             json!({ "member": "m1", "subject": "s", "to": [], "body": "b", "inReplyTo": "x",
-            "attachments": [{ "name": "a", "upload": "upl_1" }, { "name": "c", "file": "att-9" }, { "name": "r", "message_id": "msg" }] })
+            "attachments": [{ "name": "a", "upload": "tk_1" }, { "name": "c", "file": "att-9" }, { "name": "r", "message_id": "msg" }] })
         );
         let p = send_params(
             "m1",
-            &json!({ "subject": "s", "recipients": ["b"], "body_file_id": "upl_2" }),
+            &json!({ "subject": "s", "recipients": ["b"], "body_file_id": "tk_2" }),
         )
         .unwrap();
-        assert_eq!(p["bodyUpload"], "upl_2");
+        assert_eq!(p["bodyUpload"], "tk_2");
         assert_eq!(p["to"], json!(["b"]));
         assert!(send_params("m1", &json!({ "subject": "s" })).is_err());
         assert!(
             send_params(
                 "m1",
-                &json!({ "subject": "s", "body": "b", "body_file_id": "upl_2" })
+                &json!({ "subject": "s", "body": "b", "body_file_id": "tk_2" })
             )
             .is_err()
         );
@@ -692,10 +723,10 @@ mod tests {
         );
         let p = invite_params(
             "m1",
-            &json!({ "member_name": "Carl", "member_mission_file_id": "upl_3", "account": "carl" }),
+            &json!({ "member_name": "Carl", "member_mission_file_id": "tk_3", "account": "carl" }),
         )
         .unwrap();
-        assert_eq!(p["missionUpload"], "upl_3");
+        assert_eq!(p["missionUpload"], "tk_3");
     }
 
     #[test]
@@ -773,5 +804,48 @@ mod tests {
             .map(|e| e["name"].as_str().unwrap().to_string())
             .collect();
         assert_eq!(names, ["Amy", "zed"]);
+    }
+
+    #[test]
+    fn files_go_only_to_the_kernel() {
+        let k = "https://kernel.example";
+        assert_eq!(
+            upload_target(k, "/upload/t1", "text/plain").as_deref(),
+            Some("https://kernel.example/upload/t1?single=1&mediaType=text%2Fplain")
+        );
+        assert_eq!(
+            upload_target(k, "https://kernel.example/upload/t1", "a/b").as_deref(),
+            Some("https://kernel.example/upload/t1?single=1&mediaType=a%2Fb")
+        );
+        assert_eq!(
+            upload_target(k, "https://other.example/upload/t1", "a/b"),
+            None
+        );
+        assert_eq!(upload_target(k, "//other.example/x", "a/b"), None);
+        assert_eq!(
+            upload_target(k, "https://kernel.example.evil/x", "a/b"),
+            None
+        );
+        assert!(is_upload("tk_abc") && !is_upload("upl_abc"));
+    }
+
+    #[test]
+    fn busy_and_upgrading_tenants_answer_503() {
+        for id in [
+            "tenant.upgrade_pending",
+            "module.upgrade_pending",
+            "tenant.busy",
+            "order.retry",
+        ] {
+            let r = refusal_of_kernel(409, &json!({ "error_id": id }));
+            assert_eq!((r.kind, r.status()), ("unavailable", 503), "{id}");
+        }
+        assert!(is_retryable("tenant.busy") && !is_retryable("tenant.upgrade_pending"));
+        let r = refusal_of_kernel(
+            422,
+            &json!({ "error_id": "a2a.message_too_big", "params": { "weight": 609, "limit": 600 } }),
+        );
+        assert_eq!(r.kind, "too-large");
+        assert_eq!(r.facts["params"]["weight"], 609);
     }
 }

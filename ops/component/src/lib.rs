@@ -44,14 +44,14 @@ impl Host for Kernel<'_> {
     fn may(&self, id: &str, art: &str) -> Result<bool, String> {
         self.0.may(id, art)
     }
-    fn upload(&self, handle: &str) -> Result<Vec<u8>, String> {
-        self.0.upload(handle)
+    fn upload(&self, ticket: &str) -> Result<Vec<u8>, String> {
+        self.0.upload(ticket)
     }
-    fn content(&self, id: &str) -> Result<Vec<u8>, String> {
-        self.0.content(id)
+    fn content_ticket(&self, id: &str) -> Result<String, String> {
+        self.0.content_ticket(id)
     }
-    fn put_upload(&self, data: &[u8]) -> Result<String, String> {
-        self.0.put_upload(data)
+    fn rooms(&self) -> Result<Value, String> {
+        parse(self.0.rooms())
     }
     fn now_ms(&self) -> Result<i64, String> {
         let since = std::time::SystemTime::now()
@@ -87,6 +87,7 @@ impl Guest for A2a {
             "setSelfImage",
             "markHandled",
             "guard",
+            "migrate",
         ];
         let out = if writes.contains(&op.as_str()) {
             let carrier = conn.impersonate("system")?;
@@ -99,6 +100,8 @@ impl Guest for A2a {
                 "send" => a2a_logic::send(&caller, &sys, &p),
                 "setSelfImage" => a2a_logic::set_self_image(&caller, &sys, &p),
                 "markHandled" => a2a_logic::mark_handled(&caller, &sys, &p),
+                // the upgrade hook runs as the carrier
+                "migrate" => a2a_logic::migrate::migrate(&sys, &p),
                 // only `guard` is left of `writes`
                 _ => a2a_logic::guard(&caller, &sys, &p),
             }

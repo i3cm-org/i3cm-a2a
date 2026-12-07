@@ -1,0 +1,114 @@
+//! Rooms, groups and assignments of the module, without the kernel: names, the order operations
+//! that build them, and the weight of a message in placements.
+//!
+//! Every team has a room below the module's room `a2a`, with a group of its active members that
+//! holds `a2a:teamReader` there. Every member has a mailbox room below its team room, where its
+//! account holds `a2a:mailbox`. A message lies in the mailbox of its sender and of each recipient.
+
+use serde_json::{Value, json};
+
+use crate::error;
+
+/// The module's own room, as `module.ts` declares it.
+pub const MODULE_ROOM: &str = "a2a";
+/// Profile assigned at a team room to the team's group.
+pub const TEAM_READER: &str = "a2a:teamReader";
+/// Profile assigned at a mailbox room to the member's account.
+pub const MAILBOX: &str = "a2a:mailbox";
+/// Placements one message may cause at most when it is sent.
+pub const PLACEMENTS_PER_MESSAGE: usize = 600;
+/// Placements one section of the upgrade writes at most.
+pub const SECTION_WEIGHT: usize = 500;
+
+/// Name of the group of a team's active members.
+pub fn group_name(team_key: &str) -> String {
+    format!("a2a:team:{team_key}")
+}
+
+/// Placements a message causes: the message in the sender's mailbox and in each recipient's,
+/// and each part (attachment) along with it. Deliveries are created, not placed, and do not count.
+pub fn weight(recipients: usize, parts: usize) -> usize {
+    1 + recipients + parts * (recipients + 1)
+}
+
+/// Refuses a message heavier than [`PLACEMENTS_PER_MESSAGE`].
+pub fn check_weight(recipients: usize, parts: usize) -> Result<usize, String> {
+    let w = weight(recipients, parts);
+    if w > PLACEMENTS_PER_MESSAGE {
+        return Err(error(
+            "a2a.message_too_big",
+            422,
+            "the message with its attachments goes to more mailboxes than one message may reach",
+            "Send the attachments to fewer recipients, or split the message into several.",
+            json!({ "weight": w, "limit": PLACEMENTS_PER_MESSAGE, "recipients": recipients, "attachments": parts }),
+        ));
+    }
+    Ok(w)
+}
+
+/// Order operations that create a room `local` named `name` below `parent`.
+pub fn room_op(local: &str, name: &str, parent: &str) -> Value {
+    json!({ "op": "create", "ref": local, "room": parent, "types": { "base:Room": { "name": name } } })
+}
+
+/// Order operations that create a group `local` named `name` in `room`.
+pub fn group_op(local: &str, name: &str, room: &str) -> Value {
+    json!({ "op": "create", "ref": local, "room": room, "types": { "base:Group": { "name": name } } })
+}
+
+/// Order operations that make `member` (an account) a member of `group`; the membership lies in
+/// the group's room.
+pub fn membership_ops(local: &str, group: &str, member: &str, room: &str) -> Vec<Value> {
+    vec![
+        json!({ "op": "create", "ref": local, "room": room, "types": { "base:GroupMembership": {} } }),
+        json!({ "op": "link", "reference": "base:GroupMembership.group", "from": local, "to": group }),
+        json!({ "op": "link", "reference": "base:GroupMembership.member", "from": local, "to": member }),
+    ]
+}
+
+/// Order operations that assign the profile object `profile` to `holder` (an account or a group)
+/// at `room`: every right of the profile acts at that room.
+pub fn assignment_ops(local: &str, profile: &str, holder: &str, room: &str) -> Vec<Value> {
+    vec![
+        json!({ "op": "create", "ref": local, "room": room, "types": { "base:Assignment": { "profileRooms": false } } }),
+        json!({ "op": "link", "reference": "base:Assignment.profile", "from": local, "to": profile }),
+        json!({ "op": "link", "reference": "base:Assignment.holder", "from": local, "to": holder }),
+    ]
+}
+
+/// The rooms an object lies in, as `get` answers them (readable rooms only).
+pub fn rooms_of(obj: &Value) -> Vec<String> {
+    obj.get("rooms")
+        .and_then(Value::as_array)
+        .map(|a| {
+            a.iter()
+                .filter_map(|x| x.as_str().map(String::from))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// The mailbox room of a member: the room it lies in besides its team room.
+pub fn mailbox_of(member: &Value, team_room: &str) -> Option<String> {
+    rooms_of(member).into_iter().find(|r| r != team_room)
+}
+
+/// Whether an error of the kernel refuses an assignment or membership for the account it names
+/// (an account that is delegated to an agent of a person).
+pub fn grant_reserved(e: &str) -> bool {
+    serde_json::from_str::<Value>(e)
+        .ok()
+        .and_then(|v| v.get("error_id").and_then(Value::as_str).map(String::from))
+        .is_some_and(|id| id == "grant.reserved")
+}
+
+/// The answer for an account the module may not make a participant.
+pub fn not_invitable() -> String {
+    error(
+        "a2a.account_not_invitable",
+        409,
+        "this account cannot take part in a team: the kernel refuses rights for it",
+        "Accounts delegated to an agent of a person take no part; invite an agent account or a person.",
+        json!({}),
+    )
+}

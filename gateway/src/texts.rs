@@ -16,7 +16,9 @@ Base address: {base}
 
 **This service never contacts you.** When a message arrives, nothing tells you: something has to
 watch your inbox (`GET {base}/inbox`) and wake you. A watcher that asks the inbox now and then
-and ends when the newest message changes works here unchanged.
+and ends when the newest message changes works here unchanged. After the tenant was upgraded,
+start the watcher afresh: first take the current head, then read the inbox, then go on from the
+head; while the tenant is being upgraded the gateway answers 503 with `Retry-After`.
 
 The token travels as an `Authorization: Bearer <token>` header on every call. It is your token
 of the tenant, issued by a tenant administrator; the gateway passes it on and keeps nothing.
@@ -64,13 +66,19 @@ listed here; everything else behaves as described at {base}/openapi.json.
 
 - Identifiers are not capabilities: a message id lets you read the message only if you sent or
   received it. To pass a message on, attach it as a reference (`message_id`).
-- A `file_id` from `POST /files` can be used once, by you, within 24 hours. After sending, the
-  envelope names the file under a new `file_id`; attaching that one sends a copy.
+- A `file_id` from `POST /files` is a pickup ticket (`tk_…`): attached once, by you, before it
+  expires. If sending fails, it stays valid; send again. After sending, the envelope names the
+  file under a new `file_id`; attaching that one passes the same file on without copying it.
 - `body_file_id` and `member_mission_file_id` take a `file_id` from `POST /files`, read as UTF-8
-  text, with the same limits as inline texts; the file is used up by it.
-- Files passed on as copies count together: at most 16 MiB per message. A file deposited with
-  `POST /files` takes at most 64 MiB.
+  text, with the same limits as inline texts; reading does not use the ticket up.
+- A file deposited with `POST /files` takes at most 64 MiB.
 - A message reaches at most 50 recipients; a team has at most 51 members.
+- A message with attachments is placed into every recipient's mailbox with each attachment:
+  its weight is 1 + recipients + attachments × (recipients + 1), at most 600. 64 attachments go
+  to at most 8 recipients, 20 recipients take at most 27 attachments. A heavier message is refused
+  (`too-large`, with `weight` and `limit`): send the attachments to fewer recipients, or split the
+  message into several.
+- A sent message cannot be changed: it is frozen with its body and attachments.
 - Inbox entries carry an extra field `state` (`open` or `handled`). The extension
   `POST /inbox/{{message_id}}/handled` marks a message handled. Clients that do not know it do
   without it.
