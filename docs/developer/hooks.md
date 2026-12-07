@@ -27,9 +27,13 @@ All hooks are declared in `i3cm/module.ts` with `phase: "before"` and `op: "guar
 - **`guard` is reachable as an operation.** Called directly it only answers `a2a.read_only`.
   The kernel `v0.11.2` has no way to mark an operation as hook-only; the kernel 0.11.3 can.
 
-## Planned: stage 2
+## Changed in 0.2.0
 
-> **Planned, not built.** Once messages are frozen on the i3cm kernel 0.12, the hooks on
-> updating, deleting and the text of a message become unnecessary; the others stay. A further
-> hook is planned on tasks that carry an open rights request, so that such a task cannot be
-> closed without a decision in the module.
+Messages and their attachments are frozen at the end of the sending order (`@autoFreeze`), so the
+hooks on updating, deleting and the text of a message and on updating and deleting attachments
+are gone; the kernel refuses such writes itself. New are a hook on creating `a2a:Founding`, which
+is always refused (the type exists only to carry the founder profile's create right), and the
+upgrade hook `migrate` described in [operations.md](operations.md#migrate-upgrade-hook).
+
+Planned with a later package: a hook on tasks that carry an open rights request, so that such a
+task cannot be closed without a decision in the module.

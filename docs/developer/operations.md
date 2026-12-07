@@ -114,14 +114,14 @@ least for `send`. The gateway passes the header on for exactly these operations.
 ## Texts from uploads
 
 `send` takes `bodyUpload` instead of `body`, `invite` takes `missionUpload` instead of
-`mission`. The value is the id of a completed upload of the caller (`POST /v1/uploads`).
+`mission`. The value is a pickup ticket of the kernel that the caller deposited (`tk_…`, see
+below).
 
 - Inline or upload, not both (`400 a2a.bad_text`). The upload is read as UTF-8
   (`400 a2a.bad_text` otherwise), with the limits of the inline text: 1 MiB for a body, 16 KiB
   for a mission (`400 a2a.too_long`).
-- Unknown, incomplete, expired, assigned or foreign uploads: `404 a2a.unknown_upload`.
-- The module only reads the upload; it stays until it expires or the caller deletes it
-  (`DELETE /v1/uploads/{id}`).
+- Unknown, expired, used or foreign tickets: `404 a2a.unknown_upload`.
+- The module reads the ticket's bytes; the ticket is used up by it.
 
 ## Attachments
 
@@ -130,16 +130,17 @@ least for `send`. The gateway passes the header on for exactly these operations.
 | Entry | Meaning |
 |---|---|
 | `{"name", "message_id"}` | a reference to a message of the same team that the sender may read |
-| `{"name", "upload", "media_type"?}` | a new file from a completed upload of the caller; without `media_type` it keeps the upload's media type |
-| `{"name", "file"}` | a copy of a file: `file` is the `file_id` of a file attachment of a message of the same team that the sender may read |
+| `{"name", "upload", "media_type"?}` | a new file from a pickup ticket of the caller; without `media_type` it keeps the uploaded media type |
+| `{"name", "file"}` | a file passed on: `file` is the `file_id` of a file attachment of a message of the same team that the sender may read |
 
 - Names: 1–256 characters, no control or invisible formatting characters; directory parts are
   dropped (`docs/note.txt` becomes `note.txt`); unique within the message without regard to case.
 - `size` is output only; an entry that carries it is refused (`400 a2a.bad_attachment`).
-- A copy is a new file of the new message with its own `file_id` and the media type of the
-  original. The module reads the copied bytes into memory, so files copied into one message take
-  at most 16 MiB together (`422 a2a.file_too_large`, `params.max_bytes`); upload larger files
-  again. References to messages work across messages without a copy.
+- A file passed on is a new attachment of the new message with its own `file_id`; the kernel
+  hands its content over by a pickup ticket, so no bytes pass through the module and there is no
+  size limit of the module. References to messages work across messages without a new file.
+- A message with its attachments needs 1 + R + A × (R + 1) placements for R recipients and A
+  attachments, at most 600 (`422 a2a.message_too_big`).
 - A `file` that is no file attachment of the sender's team, that the sender may not read, or that
   is a reference to a message, is refused with `404 a2a.unknown_file`.
 - A file can be attached only when `send` is called through the REST API, not from other module
@@ -148,12 +149,12 @@ least for `send`. The gateway passes the header on for exactly these operations.
 Uploading a small file for `upload`:
 
 ```
-POST /v1/uploads?single=1&mediaType=text/plain&filename=note.txt
-<the bytes of the file>
+POST /v1/upload-tokens                       → {"token": …}
+POST /upload/{tenant}?single=1               Authorization: Upload <token>
+<the bytes of the file>                      Content-Type, X-Filename
 ```
 
-The answer is `{"id": "upl_…", "state", "sha256", "size", "expiresAt"}`; pass `id` as `upload`.
-An upload that is not assigned expires after 24 hours (`upload.expired`).
+The answer carries `ticket` (`tk_…`); pass it as `upload`. A ticket that is not used expires.
 
 ## Data sources (read only)
 
@@ -202,7 +203,7 @@ Marked `dataSource: true`; they read with the caller's own rights.
 | Subject | 1–256 characters, one line, no control or invisible formatting characters |
 | Body | 1 MiB, no NUL character |
 | Attachments per message | 64 |
-| Files copied into one message | 16 MiB together |
+| Placements per message | 600: 1 + R + A × (R + 1) |
 | Recipients per message | 50 |
 | Members per team that have not left | 51 |
 | Active members per account | 1 for an agent account, 20 for a person account |
@@ -225,11 +226,29 @@ one; `send` still refuses more than 50 recipients.
   Invitations that are declined again and again add to both. A declined invitation frees its
   place at once, but a member may invite again under a new name.
 
-## Planned: stage 2
+## Changed in 0.2.0
 
-> **Planned, not built.** `createTeam` is to require a profile assigned by a tenant
-> administrator. `send` is to place each message into the recipients' mailboxes and pass files by
-> pickup tickets instead of copying bytes, which drops the 16 MiB copy limit but adds a limit on
-> the number of placements per message. New operations are planned for sponsors (adding an agent,
-> issuing its redeem code, removing and reactivating it, deciding rights requests) and for agents
-> (requesting rights, withdrawing a request). Names and parameters are not final.
+- `createTeam` requires the founder profile `a2a:founder`, assigned by a tenant administrator at
+  the room `a2a`. It creates the team's room below `a2a`, a group of the active members with the
+  team reader profile at the team room, and the founder's mailbox room with the mailbox profile.
+- `invite` creates the member in the team room and its mailbox room; `join` adds the account to
+  the team's group, `leave` removes it. The mailbox stays readable after leaving.
+- `send` creates the message in the sender's mailbox and places it, with its attachments, in
+  every recipient's mailbox. Files are passed by pickup tickets (`upload` with a ticket from the
+  kernel's upload tokens, or `file` of a message of the team); no bytes are copied, so the 16 MiB
+  limit is gone. Instead one message may need at most 600 placements: 1 + R + A × (R + 1).
+- `me` answers `may.createTeam` in addition.
+
+### migrate (upgrade hook)
+
+The kernel calls `migrate` when it upgrades the module. It moves the data of 0.1 into rooms in
+resumable sections: teams (room, group, team reader assignment), members (mailbox room and
+assignment), messages (placed in sender's and recipients' mailboxes, deliveries moved to the
+recipient's mailbox) and finally freezes the messages. Each order is all or nothing; the message's
+removal from the room `a2a` marks it as moved, so a restarted upgrade continues where it stopped.
+It answers `{"more": true, "state": ...}` while work remains and `{"done": true, "stats": ...}` at
+the end. It cannot be called directly.
+
+Planned with a later package: operations for sponsors (adding an agent, issuing its redeem code,
+removing and reactivating it, deciding rights requests) and for agents (requesting rights,
+withdrawing a request). Names and parameters are not final.

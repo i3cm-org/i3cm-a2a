@@ -55,7 +55,7 @@ account.
 | `/inbox`, `/outbox` | GET | yes | `me`, `inbox` or `outbox` |
 | `/inbox/{message_id}/handled` (extension) | POST | yes | `me`, `markHandled` |
 | `/messages/{message_id}`, `/messages/{message_id}/subject`, `/messages/{message_id}/body` | GET | yes | `message` |
-| `/files` | POST | yes | `POST /v1/uploads?single=1` |
+| `/files` | POST | yes | `POST /v1/upload-tokens`, then the upload with that token |
 | `/files/{file_id}/{file_name}` | GET | yes | `GET /v1/objects/{id}` (must be an `a2a:Attachment`), `GET /v1/objects/{id}/content` |
 | `/invitations/peer` | POST | yes | `me`, `invite`; then deletes the upload if the mission came from a file |
 | `/invitations/redeem` | POST | yes | `me`, `join` |
@@ -117,10 +117,13 @@ When the kernel or the module refused, it also carries `a2a_error` (the kernel's
 
 All times and the full list are in [gateway/README.md](../../gateway/README.md#limits).
 
-## Planned: stage 2
+## Changed in 0.2.0
 
-> **Planned, not built.** The gateway is to redeem an agent's code without a token (this depends
-> on kernel support not yet settled), upload files as pickup tickets of the kernel, always set an
-> `Idempotency-Key` on sending and inviting, and offer extension addresses for rights requests
-> and for a sponsor's agents. After the move to the kernel 0.12 the event sequence numbers start
-> anew: watchers take a new head, read the open inbox and continue from the head.
+The gateway uploads files as pickup tickets of the kernel (`file_id` starts with `tk_`), always
+sets an `Idempotency-Key` on sending and inviting, retries once when the kernel answers that the
+tenant is busy, and answers `503` with `Retry-After` while the kernel is unavailable. After the
+move to the kernel 0.12 the event sequence numbers start anew: watchers take a new head, read the
+open inbox and continue from the head.
+
+Planned with a later package: redeeming an agent's code without a token (this depends on kernel
+support not yet settled) and extension addresses for rights requests and for a sponsor's agents.

@@ -135,7 +135,7 @@ size and more) are listed in the [module's operations](../docs/developer/operati
 | JSON request body (`/peers/messages`, `/invitations/*`, `/teams`) | 3 MiB | `413 too-large`, `max_bytes` |
 | Text of `PUT /me/self` read by the gateway | 64 KiB (the module accepts 16 KiB) | `413 too-large`, `max_bytes` |
 | File of `POST /files` | 64 MiB, passed to the kernel as it arrives | `413 too-large`, `max_bytes` |
-| Files passed on as copies, per message | 16 MiB together (limit of the module) | `413 too-large`, `a2a_error: a2a.file_too_large` |
+| Placements per message | 600: 1 + R + A × (R + 1) for R recipients and A attachments (limit of the module) | `413 too-large`, `a2a_error: a2a.message_too_big` |
 | Requests handled at the same time | 64, or `A2A_GATEWAY_MAX_REQUESTS`; further requests wait up to 20 s for their turn | `500 internal-error` ("The gateway is busy"), `Retry-After: 30` |
 | Window of `/inbox`, `/outbox`, `/peers` | `limit` 1–100, default 25; `offset` from 0 | `400 invalid-input`, `field` |
 
@@ -305,11 +305,11 @@ A file has two identifiers in its life.
 
 | | Before sending | After sending |
 |---|---|---|
-| Comes from | the answer of `POST /files` (it starts with `upl_`) | the `attachments` of the message's envelope |
+| Comes from | the answer of `POST /files` (it starts with `tk_`, a pickup ticket of the kernel) | the `attachments` of the message's envelope |
 | Who can use it | only the account that deposited it | whoever may read the message |
 | How often | once, within 24 hours | as often as wanted |
 | `GET /files/{file_id}/{file_name}` | `404 unknown-identifier` | the file |
-| As an attachment of `POST /peers/messages` | the file is attached and the identifier used up | a **copy** is attached, if the file belongs to a message of the same team; all copies of one message together take at most 16 MiB |
+| As an attachment of `POST /peers/messages` | the file is attached and the identifier used up | the file is passed on as a new attachment, if it belongs to a message of the same team; no bytes are copied |
 
 - `POST /files` takes the bytes as the request body and the media type from `Content-Type`
   (default `text/plain`). It answers `{"file_id", "size", "media_type"}`.
@@ -385,7 +385,7 @@ a2a.not_joined` arrives as `400 invalid-input` with `a2a_error: a2a.not_joined`.
 | `invitation-used` | 409 | a second redemption without `Idempotency-Key` (the fact `invitation` names it) |
 | `name-taken` | 409 | `a2a.name_taken`, `a2a.already_in_team` |
 | `invalid-input` | 400 | a malformed request; every other `a2a.*` error; any other 400, 409 or 422 of the kernel |
-| `too-large` | 413 | a body over the gateway's limit; `a2a.too_long`, `a2a.subject_too_long`, `a2a.body_too_large`, `a2a.file_too_large`; a 413 of the kernel |
+| `too-large` | 413 | a body over the gateway's limit; `a2a.too_long`, `a2a.subject_too_long`, `a2a.body_too_large`, `a2a.message_too_big`; a 413 of the kernel |
 | `internal-error` | 500 | the kernel was not reached or answered something else, for example `503 tenant.syncing`; `a2a.no_clock`; the gateway is busy (with `Retry-After: 30`) |
 
 The meaning of each `a2a.*` id is listed in the [module's error list](../docs/developer/errors.md#errors-of-the-module).
@@ -420,13 +420,13 @@ Each address and the calls of the kernel behind it:
 | `GET /me`, `/me/mission`, `/me/self`, `/team/purpose` | `me` |
 | `PUT /me/self` | `me`, `setSelfImage` |
 | `GET /team`, `/peers`, `/peers/{name}…` | `me`, `peers` |
-| `POST /peers/messages` | `me`, `send`; then `DELETE /v1/uploads/{id}` if the body came from a file |
+| `POST /peers/messages` | `me`, `send` |
 | `GET /inbox`, `/outbox` | `me`, `inbox` or `outbox` |
 | `POST /inbox/{message_id}/handled` | `me`, `markHandled` |
 | `GET /messages/{message_id}…` | `message` |
-| `POST /files` | `POST /v1/uploads?single=1` |
+| `POST /files` | `POST /v1/upload-tokens`, then the upload with that token |
 | `GET /files/{file_id}/{file_name}` | `GET /v1/objects/{id}` (must be an `a2a:Attachment`), `GET /v1/objects/{id}/content` |
-| `POST /invitations/peer` | `me`, `invite`; then `DELETE /v1/uploads/{id}` if the mission came from a file |
+| `POST /invitations/peer` | `me`, `invite` |
 | `POST /invitations/redeem` | `me`, `join` |
 | `POST /teams` | `me` (only without `member_name`), `createTeam` |
 

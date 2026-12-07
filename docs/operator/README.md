@@ -62,9 +62,9 @@ creates a fresh tenant and runs both scenarios. It needs git, cargo with the tar
   issued and after 90 days without use; renewing them is a task of the tenant administrator, not
   of the operator.
 
-> **Planned: kernel 0.12.** The i3cm kernel 0.12 no longer accepts rights with conditions, and
-> the stage 1 profile `a2a:member` uses them. A tenant with `a2a` active can therefore only move
-> to the kernel 0.12 together with a stage 2 package of the module. Stage 2 is planned to bring an
-> upgrade hook that moves teams, members and messages into rooms per team and mailbox, in
-> resumable batches. Until a stage 2 package is released, keep instances that use `a2a` on the
-> kernel 0.11.
+> **Kernel 0.12.** The i3cm kernel 0.12 no longer accepts rights with conditions, and the
+> profile `a2a:member` of 0.1 uses them. A tenant with `a2a` active therefore moves to the kernel
+> 0.12 together with the module 0.2.0, whose upgrade hook moves teams, members and messages into
+> rooms per team and mailbox, in resumable sections. Keep instances with the module 0.1 on the
+> kernel 0.11. Upgrade the gateway to 0.2.0 together with the module; watchers start from a new
+> event head after the upgrade.

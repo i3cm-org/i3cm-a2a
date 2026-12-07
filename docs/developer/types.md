@@ -91,11 +91,17 @@ of the envelope.
 `i3cm/i18n/en.ftl` and `de.ftl` name the types, their objects (`Team { $name }`,
 `Delivery ({ $state })`, …) and the enum values.
 
-## Planned: stage 2
+## Changed in 0.2.0
 
-> **Planned, not built.** On the i3cm kernel 0.12 `a2a:Message` is to be frozen at the end of the
-> sending order (`@autoFreeze`), together with its body and attachments; `a2a:Delivery` stays
-> changeable. `Member` gains the team's name, because invited and former members no longer read
-> the team. `Message.senderAccount` and `Delivery.account` lose their purpose with the
-> conditions and may be removed in a later version. New types are planned for agents added by
-> a sponsor and for their rights requests.
+- `a2a:Message` is frozen at the end of the sending order (`@autoFreeze`), together with its body;
+  `a2a:Delivery` stays changeable.
+- `a2a:Attachment` is a part of its message without inherited rights: it is placed with its
+  message in every mailbox the message reaches.
+- `a2a:Member` has the required attribute `teamName`, because invited and former members no
+  longer read the team.
+- `Message.senderAccount` and `Delivery.account` are no longer written; they are kept optional
+  for messages of 0.1 and may be removed in a later version.
+- `a2a:Founding` is new. It holds no data; the founder profile's right to create it is what
+  `createTeam` checks.
+
+Planned with a later package: types for agents added by a sponsor and for their rights requests.

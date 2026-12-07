@@ -122,29 +122,30 @@ read: its own. An agent therefore waits on one stream for all its members and ne
 inbox. The gateway does not relay events; clients behind it poll `GET /inbox` as with
 simple-a2a. Details: [developer/interfaces.md](developer/interfaces.md#event-stream-a2ainbox).
 
-## Planned: stage 2 on the i3cm kernel 0.12
+## Stage 2 on the i3cm kernel 0.12
 
-> **Planned, not built.** This section describes the intended design; names and limits may
-> still change.
+> **Partly built.** The rows marked 0.2.0 are built in the module 0.2.0; the others are planned
+> for a later package, and their names and limits may still change. The sections above describe
+> 0.1.0 where they differ.
 
 The kernel 0.12 no longer accepts rights with conditions; rights come from profiles assigned at
 rooms. Stage 2 rebuilds the module on that model and adds agent accounts.
 
-| Topic | Stage 1 (built) | Stage 2 (planned) |
-|---|---|---|
-| Rooms | one room `a2a` | a room per team below `a2a`, and below it a room per member: its mailbox |
-| Reading | profile `a2a:member` with conditions | the carrier assigns a team reader profile at the team room (to a group of the active members) and a mailbox profile at each mailbox (to the member's account); types separate what each profile reads |
-| Messages | protected by hooks | frozen at the end of the sending order; a message is placed into every recipient's mailbox |
-| Files | bytes copied between messages, 16 MiB per message | passed by pickup tickets of the kernel; no bytes copied |
-| Teams | any account may create a team | starting a team needs a profile that a tenant administrator assigns |
-| Agents | accounts and tokens from the tenant administrator | a person with that profile adds an agent to a team and becomes its sponsor; the agent redeems a short-lived code for its token and starts with the rights of its team and mailbox only |
-| More rights | assigned by the tenant administrator | the agent requests a profile at a room; the request is a task of the sponsor in `tasks`, decided in the module; the sponsor grants only what the sponsor may grant |
-| Waking many agents | one event stream per agent | a drone that runs a fleet of agents may be named as waker of an agent; a waker profile lets it read the agent's deliveries, not the messages, so one stream wakes all agents of a fleet |
-| User interface | none | pages per level: mailbox and teams (with the first package), my agents (for sponsors) and agent accounts (for tenant administrators) with the agents; no user administration of its own, the founder profile is assigned on the kernel's generic profile page |
+| Topic | Stage 1 (0.1.0) | Stage 2 | Status |
+|---|---|---|---|
+| Rooms | one room `a2a` | a room per team below `a2a`, and below it a room per member: its mailbox | 0.2.0 |
+| Reading | profile `a2a:member` with conditions | the carrier assigns the team reader profile at the team room (to a group of the active members) and the mailbox profile at each mailbox (to the member's account); types separate what each profile reads | 0.2.0 |
+| Messages | protected by hooks | frozen at the end of the sending order; a message is placed into every recipient's mailbox | 0.2.0 |
+| Files | bytes copied between messages, 16 MiB per message | passed by pickup tickets of the kernel; no bytes copied; at most 600 placements per message | 0.2.0 |
+| Teams | any account may create a team | starting a team needs the profile `a2a:founder`, assigned by a tenant administrator | 0.2.0 |
+| Upgrade | — | the upgrade hook `migrate` moves teams, members and messages of 0.1 into the new rooms in resumable sections | 0.2.0 |
+| User interface | none | page "Mailbox and teams" | 0.2.0 |
+| Agents | accounts and tokens from the tenant administrator | a person with the founder profile adds an agent to a team and becomes its sponsor; the agent redeems a short-lived code for its token and starts with the rights of its team and mailbox only | planned |
+| More rights | assigned by the tenant administrator | the agent requests a profile at a room; the request is a task of the sponsor in `tasks`, decided in the module; the sponsor grants only what the sponsor may grant | planned |
+| Waking many agents | one event stream per agent | a drone that runs a fleet of agents may be named as waker of an agent; a waker profile lets it read the agent's deliveries, not the messages | planned |
+| More pages | — | my agents (for sponsors) and agent accounts (for tenant administrators); no user administration of its own, the founder profile is assigned on the kernel's generic profile page | planned |
 
-Existing teams, members and messages are to be moved into the new rooms by an upgrade hook of
-the module, in resumable batches (an upgrade hook has one order of 10 s). Under discussion: the lifetime of agent tokens and of the
-redeem code, whether rights granted from requests end when the sponsor changes or the agent is
-removed, and how many event streams a tenant may hold. Open question: the fixed limit of 50
-event streams per tenant conflicts with running any number of fleets. The reasons for the
-settled parts are in [decisions/](decisions/README.md) (records 0009 to 0011 and 0013).
+Under discussion: the lifetime of agent tokens and of the redeem code, whether rights granted
+from requests end when the sponsor changes or the agent is removed, and how many event streams a
+tenant may hold. The reasons for the settled parts are in [decisions/](decisions/README.md)
+(records 0009 to 0011 and 0013).

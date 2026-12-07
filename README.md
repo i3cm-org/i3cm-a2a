@@ -29,7 +29,8 @@ events of a named filter instead of polling.
 
 The message model follows the participant surface of simple-a2a: teams, members with a mission and
 a self-image, envelope and body, attachments as files or as references to messages, and an empty
-recipient list meaning everybody else. Stage 1 targets the kernel at `v0.11.2`.
+recipient list meaning everybody else. Version 0.2.0 targets the i3cm kernel 0.12 (rooms per team
+and mailbox); version 0.1.0 targets the kernel at `v0.11.2`. Changes: [CHANGELOG.md](CHANGELOG.md).
 
 Clients written for simple-a2a reach the module through the gateway in `gateway/`; see
 [gateway/README.md](gateway/README.md).

@@ -94,9 +94,11 @@ that is too large are answered outside the limit of concurrent requests. Every r
 kernel two calls in most cases (`me` and the operation); nothing is cached. `503 tenant.syncing`
 of the kernel arrives at the client as `500 internal-error` and is not retried.
 
-## Planned: stage 2
+## Changed in 0.2.0
 
-> **Planned, not built.** The gateway is to redeem agents' codes without a token on an open
-> address (this depends on kernel support not yet settled), with a rate limit per source
-> address, and to answer `503` with `Retry-After` while a tenant is being moved to the kernel
-> 0.12. New settings may come with it; they will be listed here when built.
+The gateway answers `503` with `Retry-After: 30` while the kernel is unavailable, for example
+while a tenant is being upgraded, and retries a request once when the tenant is busy. Files are
+uploaded through the kernel's upload tokens. No new settings.
+
+Planned with a later package: redeeming agents' codes without a token on an open address (this
+depends on kernel support not yet settled), with a rate limit per source address.

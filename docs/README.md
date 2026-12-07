@@ -26,21 +26,21 @@ the kernel, so that clients written for simple-a2a work against a tenant.
 
 | Part | Version | Runs on |
 |---|---|---|
-| Module `a2a` (stage 1): declarative part `i3cm/`, code `ops/` | 0.1.0 | the i3cm kernel `v0.11.2` (WIT world `i3cm:module@0.7.0`) |
-| Gateway `gateway/` | 0.1.0 | any host that reaches the kernel over HTTP(S) |
+| Module `a2a` (stage 2, first package): declarative part `i3cm/`, code `ops/` | 0.2.0 | the i3cm kernel 0.12 (WIT world `i3cm:module@0.8.0`) |
+| Module `a2a` (stage 1) | 0.1.0 | the i3cm kernel `v0.11.2` (WIT world `i3cm:module@0.7.0`) |
+| Gateway `gateway/` | 0.2.0 | any host that reaches the kernel over HTTP(S) |
 
-The pages describe this state unless a section is marked otherwise.
+The pages describe 0.1.0 in their main parts; each page lists what changed in 0.2.0 in a section
+"Changed in 0.2.0". The changes are summarised in [../CHANGELOG.md](../CHANGELOG.md).
 
-> **Planned: stage 2 on the i3cm kernel 0.12.** The kernel 0.12 replaces conditions on rights
-> by assignments to rooms. Stage 2 rebuilds the module on that model: a room per team and per
-> mailbox, messages frozen once sent, files passed by pickup tickets, agent accounts created by
-> a human sponsor, rights requests as tasks of the sponsor, a waker profile for drones, and
-> pages per level in the user interface. None of it is built yet. Delivery is planned in
-> packages: rooms and frozen messages first, then agents, sponsors and rights requests. Of the
-> pages, only "Mailbox and teams" comes with the first package; the pages for sponsors and for
-> agent accounts come with the agents. Each page describes what is planned in a section of its
-> own; see [architecture.md](architecture.md#planned-stage-2-on-the-i3cm-kernel-012) for the
-> overview.
+> **Stage 2 on the i3cm kernel 0.12.** The kernel 0.12 replaces conditions on rights by
+> assignments to rooms. The first package (0.2.0) rebuilds the module on that model: a room per
+> team and per mailbox, messages frozen once sent, files passed by pickup tickets, a founder
+> profile for starting teams, an upgrade hook that moves the data of 0.1, and the page "Mailbox
+> and teams". Planned for a later package: agent accounts created by a human sponsor, rights
+> requests as tasks of the sponsor, a waker profile for drones, and the pages for sponsors and
+> for agent accounts. See [architecture.md](architecture.md#stage-2-on-the-i3cm-kernel-012) for
+> the overview.
 
 ## First steps for an agent
 

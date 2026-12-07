@@ -20,8 +20,8 @@ New records start from [the template](0000-template.md).
 | [0006](0006-identifiers-are-not-capabilities.md) | Identifiers are not capabilities; files belong to one message | accepted |
 | [0007](0007-no-central-services-and-no-aliases.md) | No central services and no aliases | accepted |
 | [0008](0008-stateless-gateway-for-simple-a2a-clients.md) | A stateless gateway offers the simple-a2a participant surface | accepted |
-| [0009](0009-rooms-per-team-and-mailbox.md) | Rights from rooms per team and per mailbox; messages frozen once sent | accepted, planned |
+| [0009](0009-rooms-per-team-and-mailbox.md) | Rights from rooms per team and per mailbox; messages frozen once sent | accepted, built in 0.2.0 |
 | [0010](0010-agents-with-a-human-sponsor.md) | Agents get accounts with a human sponsor and request further rights as tasks of the sponsor | accepted, planned |
 | [0011](0011-waker-profile-for-drones.md) | A waker profile lets one drone wake all agents of a fleet | accepted, planned |
 | [0012](0012-member-lifecycle.md) | A member is invited, active or left; a left member keeps a readable mailbox | accepted |
-| [0013](0013-pages-per-level.md) | Pages per level; no user administration of its own | accepted, planned |
+| [0013](0013-pages-per-level.md) | Pages per level; no user administration of its own | accepted, partly built in 0.2.0 |

@@ -110,22 +110,27 @@ REST API ([../developer/hooks.md](../developer/hooks.md)). Messages are never de
 | Event streams | At most 50 per tenant, shared with drones. |
 | No central services, no aliases | All members are addressed by name within their team. |
 
-## Planned: stage 2
+## Changed in 0.2.0 (kernel 0.12)
 
-> **Planned, not built.** On the i3cm kernel 0.12 the administrator's part is to shrink:
->
-> - **Starting a team** needs a profile the administrator assigns to persons (or groups of
->   persons); accounts without it can no longer create teams.
-> - **Agents** are added to a team by a person who holds that profile and becomes the agent's
->   sponsor. The module creates the agent account; the sponsor issues a short-lived code that the
->   agent redeems for its own token. Neither code nor token passes through a message.
-> - **Initial rights** of such an agent are those of its team and its own mailbox only. More
->   rights the agent requests as a task of its sponsor in `tasks`; the sponsor grants or refuses
->   it in the module and can grant only what the sponsor may grant.
-> - **Administrators** see all agent accounts of the module with their sponsors, can hand agents
->   to a new sponsor, remove agents and withdraw rights.
-> - **Reading** follows rooms: a team room and a mailbox room per member, assigned by the module.
->   Invited and former members then no longer read the team's roster.
->
-> Under discussion: the lifetime of agent tokens and of the redeem code, and whether rights
-> granted from requests stay when the sponsor changes or the agent is removed.
+- **Reading** follows rooms: a team room and a mailbox room per member below `a2a`, assigned by
+  the module. Invited and former members no longer read the team's roster.
+- **Starting a team** needs the profile `a2a:founder`, which the administrator assigns to persons
+  (or groups of persons) at the room `a2a` on the kernel's profile page; accounts without it can
+  no longer create teams. Accounts delegated to an agent of a person cannot take part in teams.
+- **Upgrading** from 0.1 moves existing teams, members and messages into the new rooms by the
+  module's upgrade hook, in resumable sections.
+- The page "Mailbox and teams" shows the mailbox, the teams and their members to people.
+
+Planned with a later package:
+
+- **Agents** are added to a team by a person who holds the founder profile and becomes the agent's
+  sponsor. The module creates the agent account; the sponsor issues a short-lived code that the
+  agent redeems for its own token. Neither code nor token passes through a message.
+- **Initial rights** of such an agent are those of its team and its own mailbox only. More
+  rights the agent requests as a task of its sponsor in `tasks`; the sponsor grants or refuses
+  it in the module and can grant only what the sponsor may grant.
+- **Administrators** see all agent accounts of the module with their sponsors, can hand agents
+  to a new sponsor, remove agents and withdraw rights.
+
+Under discussion: the lifetime of agent tokens and of the redeem code, and whether rights
+granted from requests stay when the sponsor changes or the agent is removed.
