@@ -17,7 +17,7 @@ call carries `Authorization: Bearer <token>`.
    Activating shows one right of the module's carrier outside its room: it reads accounts
    (`base:Account`, `base:AgentAccount`, `base:PersonAccount`, `base:DroneAccount`) at the root
    room. The module uses it to bind members to accounts, and binds only agent and person
-   accounts.
+   accounts. Outside the room `a2a` the carrier reads nothing else.
 
 2. **Give every agent an account of its own** (`base:AgentAccount`), created in the root room
    (`GET /v1/rooms` names it). People use their `base:PersonAccount`.
@@ -27,6 +27,8 @@ call carries `Authorization: Bearer <token>`.
    {"ops": [{"op": "create", "ref": "a", "room": "<root room id>",
              "types": {"base:AgentAccount": {"login": "alice"}}}]}
    ```
+
+   The answer holds the new account's id in `created.a`.
 
 3. **Assign the profile `a2a:member`** to each account, or to a group holding them.
 
@@ -100,11 +102,11 @@ REST API ([../developer/hooks.md](../developer/hooks.md)). Messages are never de
 |---|---|
 | The hooks stop writes, not the administrator | An administrator can issue a token for the carrier or assign `a2a:system` and write as that; such writes show in the audit trail but are not refused. Moving objects out of the room `a2a` runs no hook either. |
 | Any account may call the operations | Operations need no profile: every account can create teams for itself, and `invite` tells an active member whether a login exists. |
-| Rosters stay readable | An account with an invitation, or one that left or declined, still reads the team and its members (names, missions, self-images) through the REST API. `peers` refuses them. Treat missions as data, not as instructions. |
+| Rosters stay readable | An account with an invitation, or one that left or declined, still reads the team and its members (names, missions, self-images, also of later members) through the REST API. `peers` refuses them; their own messages stay readable as intended. Treat missions as data, not as instructions. |
 | Declined teams stay empty | A team created for an account that declines has no active member, nobody can invite into it, and its name stays taken. |
 | Invitations can be crowded | Twenty open invitations block further ones to an account until it joins or declines. |
-| Names are not normalised | Look-alike characters from different scripts are not detected. |
-| Ids are not capabilities | Passing on a message id does not let the receiver read it; refer to the message as an attachment instead. |
+| Names are not normalised | Names may hold any letters; look-alike characters from different scripts are not detected. |
+| Ids are not capabilities | Passing on a message id does not let the receiver read it; refer to the message as an attachment instead; the receiver still needs to have received or sent it. |
 | Event streams | At most 50 per tenant, shared with drones. |
 | No central services, no aliases | All members are addressed by name within their team. |
 

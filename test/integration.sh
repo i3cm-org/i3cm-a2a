@@ -10,9 +10,9 @@
 #
 #   KERNEL_REF  tag or commit of the kernel (default v0.11.2)
 #   SA2A_REF    tag or commit of simple-a2a (default v0.1.1)
-#   PORT        port of the server on 127.0.0.1 (default 18811)
-#   PG_PORT     port of PostgreSQL on 127.0.0.1 (default 18812)
-#   GW_PORT     port of the gateway on 127.0.0.1 (default 18813)
+#   PORT        port of the server on 127.0.0.1 (configurable default 18811)
+#   PG_PORT     port of PostgreSQL on 127.0.0.1 (configurable default 18812)
+#   GW_PORT     port of the gateway on 127.0.0.1 (configurable default 18813)
 set -eu
 
 here=$(cd "$(dirname "$0")/.." && pwd)

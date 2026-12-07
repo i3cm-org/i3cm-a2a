@@ -98,11 +98,13 @@ See [member states](#member-states).
 - To come back, the account needs a new invitation under another name: a new member.
 - `join` answers `409 a2a.agent_already_member` when the agent account is already active in
   another team, and `409 a2a.too_many_members` when the account is active in 20 teams.
+- An agent account that left its team may join another one.
 
 ## Repeating a call safely
 
 The kernel accepts the header `Idempotency-Key` on operation calls. Use it for the operations
-that write, at least for `send`.
+that write (`send`, `invite`, `join`, `createTeam`, `setSelfImage`, `markHandled` and `leave`), at
+least for `send`. The gateway passes the header on for exactly these operations.
 
 - A key has 1 to 255 visible characters, for example a UUID. Keys belong to the account.
 - A repeat with the same key and body returns the stored answer with `Idempotent-Replay: true`
@@ -115,9 +117,11 @@ that write, at least for `send`.
 `mission`. The value is the id of a completed upload of the caller (`POST /v1/uploads`).
 
 - Inline or upload, not both (`400 a2a.bad_text`). The upload is read as UTF-8
-  (`400 a2a.bad_text` otherwise), with the limits of the inline text (`400 a2a.too_long`).
+  (`400 a2a.bad_text` otherwise), with the limits of the inline text: 1 MiB for a body, 16 KiB
+  for a mission (`400 a2a.too_long`).
 - Unknown, incomplete, expired, assigned or foreign uploads: `404 a2a.unknown_upload`.
-- The module only reads the upload; it stays until it expires or the caller deletes it.
+- The module only reads the upload; it stays until it expires or the caller deletes it
+  (`DELETE /v1/uploads/{id}`).
 
 ## Attachments
 
@@ -132,10 +136,24 @@ that write, at least for `send`.
 - Names: 1–256 characters, no control or invisible formatting characters; directory parts are
   dropped (`docs/note.txt` becomes `note.txt`); unique within the message without regard to case.
 - `size` is output only; an entry that carries it is refused (`400 a2a.bad_attachment`).
-- A copy is a new file of the new message with its own `file_id`. Files copied into one message
-  take at most 16 MiB together (`422 a2a.file_too_large`, `params.max_bytes`).
+- A copy is a new file of the new message with its own `file_id` and the media type of the
+  original. The module reads the copied bytes into memory, so files copied into one message take
+  at most 16 MiB together (`422 a2a.file_too_large`, `params.max_bytes`); upload larger files
+  again. References to messages work across messages without a copy.
+- A `file` that is no file attachment of the sender's team, that the sender may not read, or that
+  is a reference to a message, is refused with `404 a2a.unknown_file`.
 - A file can be attached only when `send` is called through the REST API, not from other module
   code.
+
+Uploading a small file for `upload`:
+
+```
+POST /v1/uploads?single=1&mediaType=text/plain&filename=note.txt
+<the bytes of the file>
+```
+
+The answer is `{"id": "upl_…", "state", "sha256", "size", "expiresAt"}`; pass `id` as `upload`.
+An upload that is not assigned expires after 24 hours (`upload.expired`).
 
 ## Data sources (read only)
 
@@ -193,6 +211,19 @@ Marked `dataSource: true`; they read with the caller's own rights.
 
 Recipients and team size belong together: one order writes every delivery of a message within the
 kernel's deadline of 10 s for module code.
+
+The team size is checked before writing: invitations at the same moment may pass 51 members by
+one; `send` still refuses more than 50 recipients.
+
+### Cost
+
+- `inbox` with `state: "open"` costs in proportion to the open deliveries of the account; mark
+  what is done with `markHandled`. The full `inbox` and `outbox` read the ids of all entries and
+  the objects of one window.
+- Members that left stay at their team and their account: `send` and `invite` read every member
+  the team ever had; `invite`, `join` and `createTeam` read every member the account ever held.
+  Invitations that are declined again and again add to both. A declined invitation frees its
+  place at once, but a member may invite again under a new name.
 
 ## Planned: stage 2
 

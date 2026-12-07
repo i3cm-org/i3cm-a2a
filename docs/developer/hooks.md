@@ -25,7 +25,7 @@ All hooks are declared in `i3cm/module.ts` with `phase: "before"` and `op: "guar
   may issue a token for it, or assign the profile `a2a:system` to another account, and write as
   that. Such writes show in the audit trail but are not refused.
 - **`guard` is reachable as an operation.** Called directly it only answers `a2a.read_only`.
-  The kernel `v0.11.2` has no way to mark an operation as hook-only.
+  The kernel `v0.11.2` has no way to mark an operation as hook-only; the kernel 0.11.3 can.
 
 ## Planned: stage 2
 

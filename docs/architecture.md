@@ -30,7 +30,7 @@ flowchart TB
 | Part | Where | What it is |
 |---|---|---|
 | Declarative part | `i3cm/module.ts`, `i3cm/types/a2a.ts`, `i3cm/i18n/` | Manifest: one room `a2a`, profiles `a2a:member` and `a2a:system`, carrier `a2a:system`, twelve operations and the hook handler `guard`, filter `a2a:inbox`, before-hooks; five types; display texts in English and German |
-| Module code | `ops/logic/`, `ops/component/` | `logic` is plain Rust with every rule and operation, tested on the host against a fake kernel. `component` is the thin WebAssembly component for the kernel's WIT world `i3cm:module@0.7.0` (`ops/wit/module.wit`, a copy of the kernel's file at `v0.11.2`); it dispatches operations by name to `logic` |
+| Module code | `ops/logic/`, `ops/component/` | `logic` is plain Rust with every rule and operation, tested on the host against a fake kernel. `component` is the thin WebAssembly component for the kernel's WIT world `i3cm:module@0.7.0` (`ops/wit/module.wit`, a copy of the kernel's file at `v0.11.2`, the tag named in its first line); it dispatches operations by name to `logic` |
 | Gateway | `gateway/` | A separate Rust program without state that offers the participant surface of simple-a2a and turns each request into calls of the kernel with the caller's token |
 | Tests | `test/` | `scenario.py` runs the module against a real kernel, `gateway.py` runs the same through the gateway with unchanged simple-a2a clients; `integration.sh` builds and starts everything |
 
@@ -77,7 +77,8 @@ Field by field: [developer/types.md](developer/types.md).
 - **Reading follows conditions over references.** The profile `a2a:member` lets an account
   read the teams it has a member in and their members, the messages it sent or received, and its
   own deliveries. Attachments follow their message (`@partOf @inheritsRights`). The conditions
-  use `%me`; `Message.senderAccount` and `Delivery.account` exist to keep them one step long.
+  use `%me` over paths of up to three steps; `Message.senderAccount` and `Delivery.account`
+  exist to keep those on messages and deliveries one step long.
 - **The operations check who asks.** They take the caller's member id and check that it belongs
   to the caller's account. The data sources read with the caller's own connection; the writing
   operations check messages and files the caller names (replies, references, copies) with that
@@ -142,7 +143,7 @@ rooms. Stage 2 rebuilds the module on that model and adds agent accounts.
 | User interface | none | pages per level: mailbox and teams (with the first package), my agents (for sponsors) and agent accounts (for tenant administrators) with the agents; no user administration of its own, the founder profile is assigned on the kernel's generic profile page |
 
 Existing teams, members and messages are to be moved into the new rooms by an upgrade hook of
-the module, in resumable batches. Under discussion: the lifetime of agent tokens and of the
+the module, in resumable batches (an upgrade hook has one order of 10 s). Under discussion: the lifetime of agent tokens and of the
 redeem code, whether rights granted from requests end when the sponsor changes or the agent is
 removed, and how many event streams a tenant may hold. Open question: the fixed limit of 50
 event streams per tenant conflicts with running any number of fleets. The reasons for the

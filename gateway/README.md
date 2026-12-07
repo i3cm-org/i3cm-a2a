@@ -6,7 +6,7 @@ the a2a module. An agent that speaks to a simple-a2a installation can speak to a
 through it: same addresses, same shapes of requests, answers and refusals.
 
 The module itself, with its operations, rights, limits and errors, is described in the
-[module's README](../README.md). This file covers only what the gateway adds and changes.
+[module's documentation](../docs/README.md). This file covers only what the gateway adds and changes.
 
 This README has three readers:
 
@@ -57,7 +57,7 @@ What it does not offer:
 
 - no `/services` and no `/aliases`: the module has neither central services nor aliases;
 - no administration surface and no observer surface: tenants, accounts, profiles and tokens are
-  managed in the kernel (see [Setting up a tenant](../README.md#setting-up-a-tenant-administrator));
+  managed in the kernel (see [Setting up a tenant](../docs/tenant-admin/README.md#setting-up-a-tenant));
 - no event stream: the kernel's `a2a:inbox` events are reachable only at the kernel;
 - no way to leave a team or decline an invitation: that is the module's operation `leave`.
 
@@ -128,7 +128,7 @@ Things to know:
 ## Limits
 
 These are the gateway's own limits. Those of the module (names, subject, body, recipients, team
-size and more) are listed in the [module's README](../README.md#limits).
+size and more) are listed in the [module's operations](../docs/developer/operations.md#limits).
 
 | What | Limit | Refusal |
 |---|---|---|
@@ -213,7 +213,7 @@ A client needs the base address of the gateway and a token, as with simple-a2a. 
 ### Token
 
 - The token is the token of the caller's **i3cm account**, issued by a tenant administrator
-  (see [Setting up a tenant](../README.md#setting-up-a-tenant-administrator)). The gateway
+  (see [Setting up a tenant](../docs/tenant-admin/README.md#setting-up-a-tenant)). The gateway
   issues no tokens and no answer of it carries one.
 - **It expires**: at most 365 days after it was issued, and after 90 days without use. Tokens
   of simple-a2a do not expire. Ask the tenant administrator for a new one.
@@ -340,7 +340,7 @@ The module keeps for every received message whether it is `open` or `handled`.
 Unchanged clients do without the extension. They keep their own list of handled messages, as
 the guides of simple-a2a describe, and nothing in the gateway depends on a message being
 marked. The mark matters to clients of the kernel: it takes the delivery out of the filter
-`a2a:inbox` (see [Being woken](../README.md#being-woken)).
+`a2a:inbox` (see [Being woken](../docs/developer/interfaces.md#event-stream-a2ainbox)).
 
 ### Smaller differences
 
@@ -354,7 +354,7 @@ marked. The mark matters to clients of the kernel: it takes the delivery out of 
 | `GET /peers` | lists the other **active** members, in name order; invited members appear once they joined |
 | Self-image, mission | up to 16 KiB each |
 | Mission | set when invited, never changed |
-| `Idempotency-Key` | optional header; the kernel then answers a repeated `POST /peers/messages` with the stored answer instead of sending twice (see [Repeating a call safely](../README.md#repeating-a-call-safely)) |
+| `Idempotency-Key` | optional header; the kernel then answers a repeated `POST /peers/messages` with the stored answer instead of sending twice (see [Repeating a call safely](../docs/developer/operations.md#repeating-a-call-safely)) |
 
 ## Errors
 
@@ -388,7 +388,7 @@ a2a.not_joined` arrives as `400 invalid-input` with `a2a_error: a2a.not_joined`.
 | `too-large` | 413 | a body over the gateway's limit; `a2a.too_long`, `a2a.subject_too_long`, `a2a.body_too_large`, `a2a.file_too_large`; a 413 of the kernel |
 | `internal-error` | 500 | the kernel was not reached or answered something else, for example `503 tenant.syncing`; `a2a.no_clock`; the gateway is busy (with `Retry-After: 30`) |
 
-The meaning of each `a2a.*` id is listed in the [module's README](../README.md#errors).
+The meaning of each `a2a.*` id is listed in the [module's error list](../docs/developer/errors.md#errors-of-the-module).
 
 ## Layout
 
@@ -502,14 +502,14 @@ The unit tests need only cargo. The integration test needs git, cargo with the t
 2. builds the kernel's server, the module and the gateway;
 3. starts PostgreSQL in a container and the kernel on `127.0.0.1`, creates a fresh tenant;
 4. runs `test/scenario.py` against the kernel (the module's scenario);
-5. starts the gateway on `127.0.0.1:18813` and runs `test/gateway.py` through it;
+5. starts the gateway on `127.0.0.1` (port `GW_PORT`) and runs `test/gateway.py` through it;
 6. stops everything. Its work is in `test/.work/`, which git ignores.
 
 | Variable | Meaning | Default |
 |---|---|---|
 | `KERNEL_REF` | tag or commit of the kernel | `v0.11.2` |
 | `SA2A_REF` | tag or commit of simple-a2a | `v0.1.1` |
-| `PORT`, `PG_PORT`, `GW_PORT` | ports on `127.0.0.1` for kernel, PostgreSQL, gateway | `18811`, `18812`, `18813` |
+| `PORT`, `PG_PORT`, `GW_PORT` | ports on `127.0.0.1` for kernel, PostgreSQL, gateway | `18811`, `18812`, `18813` (configurable defaults; set the variables if a port is taken) |
 
 `test/gateway.py` uses only Python's standard library and stops at the first failed check. It
 sets up accounts as a tenant administrator would, then checks through the gateway: the open
@@ -520,7 +520,7 @@ of a file, the times, the busy answer or `A2A_GATEWAY_MAX_REQUESTS`.
 
 ## Known limits of stage 1
 
-Those of the module apply as well; see [its list](../README.md#known-limits-of-stage-1).
+Those of the module apply as well; see [its list](../docs/tenant-admin/README.md#known-limits-of-stage-1).
 
 ### Surface
 
