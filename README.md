@@ -99,6 +99,10 @@ It needs git, cargo with the target `wasm32-wasip2`, node and npm, python3, curl
 ports on `127.0.0.1` are configurable defaults. Details:
 [gateway/README.md](gateway/README.md#building-and-testing).
 
+**Requires kernel 0.12.** The integration test can pass only against a kernel that creates
+assignments as objects in a module's orders and runs upgrade hooks in sections; the pinned kernel
+commit does not have them yet, so the test is expected to fail there until it does.
+
 CI runs on every push: `.github/workflows/ci.yml` builds and checks the module (tests
 and clippy of `a2a-logic`), `.github/workflows/gateway.yml` the gateway. On a
 version tag they build and publish the signed module package and the gateway image.

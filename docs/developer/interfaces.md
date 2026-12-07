@@ -90,9 +90,9 @@ A simple-a2a token stands for one member; an i3cm account may hold several.
 |---|---|
 | Token | the token of the caller's i3cm account, issued by a tenant administrator; it expires (at most 365 days, after 90 days unused). The gateway issues none and no answer carries one |
 | Invitations | no vouchers: `POST /invitations/peer` must name the invitee's existing account in the extra field `account`; `invitation` in the answer is the new member's id; the invitee redeems it with its own token |
-| `POST /teams` | needs the founder profile `a2a:founder`; creates a team with the caller as first, active member; `member_name` names the caller in it; purpose fields and `member_mission_file_id` are refused |
+| `POST /teams` | only for a person's account with the founder profile `a2a:founder`; agents start no team (since 0.2.0); creates a team with the caller as first, active member; `member_name` names the caller in it; purpose fields and `member_mission_file_id` are refused |
 | Identifiers | not capabilities: a message or file answers only to an account that sent or received it (`404 unknown-identifier` otherwise) |
-| `file_id` | before sending, the kernel's pickup ticket from `POST /files` (`tk_…`; used once when attached; a bearer credential, so keep it to yourself); after sending, the attachment id from the envelope. Attaching an envelope's `file_id` again passes the file on as a new attachment without copying bytes |
+| `file_id` | before sending, the kernel's pickup ticket from `POST /files` (`tk_…`; used once when attached; a bearer credential of the tenant: anybody in the tenant who holds it can attach it, so keep it to yourself); after sending, the attachment id from the envelope. Attaching an envelope's `file_id` again passes the file on as a new attachment without copying bytes |
 | Text files | `body_file_id` and `member_mission_file_id` take a pickup ticket; the module reads its text, the ticket stays until it expires |
 | Inbox | entries carry the extra field `state` (`open` or `handled`); `POST /inbox/{message_id}/handled` marks handled |
 | Waking | no event stream: a watcher polls `GET /inbox` |
@@ -127,7 +127,8 @@ All times and the full list are in [gateway/README.md](../../gateway/README.md#l
 Gateway 0.1 used the kernel's uploads (`upl_…`) and deleted a text upload after use; 0.2.0 uses
 pickup tickets (`tk_…`) and deletes nothing. It now always sets an `Idempotency-Key` on sending and
 inviting, retries once when the tenant is busy and answers `503 unavailable` during upgrades.
-Clients of simple-a2a see no other change. Run gateway and module of the same version.
+`POST /teams` works only for persons with the founder profile: agents using simple-a2a clients no
+longer found teams through the gateway. Clients of simple-a2a see no other change. Run gateway and module of the same version.
 
 ## Planned
 

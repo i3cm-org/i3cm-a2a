@@ -136,7 +136,7 @@ size and more) are listed in the [module's operations](../docs/developer/operati
 | JSON request body (`/peers/messages`, `/invitations/*`, `/teams`) | 3 MiB | `413 too-large`, `max_bytes` |
 | Text of `PUT /me/self` read by the gateway | 64 KiB (the module accepts 16 KiB) | `413 too-large`, `max_bytes` |
 | File of `POST /files` | 64 MiB, passed to the kernel as it arrives | `413 too-large`, `max_bytes` |
-| Placements per message | 600: 1 + R + A × (R + 1) for R recipients and A attachments (limit of the module) | `413 too-large`, `a2a_error: a2a.message_too_big` |
+| Placements per message | 600: 1 + R + A × (R + 1) + F for R recipients, A attachments and F the placements of messages passed on (limit of the module) | `413 too-large`, `a2a_error: a2a.message_too_big` |
 | Requests handled at the same time | 64, or `A2A_GATEWAY_MAX_REQUESTS`; further requests wait up to 20 s for their turn | `500 internal-error` ("The gateway is busy"), `Retry-After: 30` |
 | Window of `/inbox`, `/outbox`, `/peers` | `limit` 1–100, default 25; `offset` from 0 | `400 invalid-input`, `field` |
 
@@ -273,7 +273,11 @@ Details:
 
 ### `POST /teams`
 
-Creates a team with the caller's account as its first, active member.
+Creates a team with the caller's account as its first, active member. The caller must be a
+person's account holding the founder profile `a2a:founder`; an agent account starts no team
+(`403 wrong-token`, `a2a_error: a2a.not_allowed`). Clients of simple-a2a that run as agents
+therefore cannot found teams through the gateway since 0.2.0: a tenant administrator or a founder
+creates the team and invites them.
 
 | Field | Meaning |
 |---|---|
@@ -286,8 +290,7 @@ token works in every team of the account.
 
 - `team_purpose`, `team_purpose_file_id` and `member_mission_file_id` are refused with
   `400 invalid-input`; `field` names the one given.
-- An agent account that is already active in a team is refused
-  (`a2a_error: a2a.agent_already_member`); a second team needs a second account.
+- A person without the founder profile is refused the same way.
 
 ### Identifiers are not capabilities
 
@@ -307,7 +310,7 @@ A file has two identifiers in its life.
 | | Before sending | After sending |
 |---|---|---|
 | Comes from | the answer of `POST /files` (it starts with `tk_`, a pickup ticket of the kernel) | the `attachments` of the message's envelope |
-| Who can use it | whoever holds it: a pickup ticket is a bearer credential, so keep it to yourself | whoever may read the message |
+| Who can use it | whoever in the tenant holds it: a pickup ticket is a bearer credential of the tenant, so keep it to yourself | whoever may read the message |
 | How often | attached once, until the kernel lets it expire | as often as wanted |
 | `GET /files/{file_id}/{file_name}` | `404 unknown-identifier` | the file |
 | As an attachment of `POST /peers/messages` | the file is attached and the identifier used up | the file is passed on as a new attachment, if it belongs to a message of the same team; no bytes are copied |
@@ -385,7 +388,7 @@ a2a.not_joined` arrives as `400 invalid-input` with `a2a_error: a2a.not_joined`.
 | `wrong-verb` | 405 | a known address with a method it does not take, in a request that carries a token (without one: `no-token`) |
 | `invitation-used` | 409 | a second redemption without `Idempotency-Key` (the fact `invitation` names it) |
 | `name-taken` | 409 | `a2a.name_taken`, `a2a.already_in_team` |
-| `invalid-input` | 400 | a malformed request; every other `a2a.*` error; any other 400, 409 or 422 of the kernel |
+| `invalid-input` | 400 | a malformed request; every other `a2a.*` error, `a2a.account_not_invitable` and `a2a.rooms_inconsistent` among them; any other 400, 409 or 422 of the kernel |
 | `too-large` | 413 | a body over the gateway's limit; `a2a.too_long`, `a2a.subject_too_long`, `a2a.body_too_large`, `a2a.message_too_big`; a 413 of the kernel |
 | `unavailable` | 503 | the tenant or the module is being upgraded (`tenant.upgrade_pending`, `module.upgrade_pending`), or the tenant stayed busy after one retry (`tenant.busy`, `order.retry`); with `Retry-After: 30` |
 | `internal-error` | 500 | the kernel was not reached or answered something else, for example `503 tenant.syncing`; `a2a.no_clock`, `a2a.profile_missing`; the gateway is busy (with `Retry-After: 30`) |
@@ -430,7 +433,7 @@ Each address and the calls of the kernel behind it:
 | `GET /files/{file_id}/{file_name}` | `GET /v1/objects/{id}` (must be an `a2a:Attachment`), `GET /v1/objects/{id}/content` |
 | `POST /invitations/peer` | `me`, `invite` |
 | `POST /invitations/redeem` | `me`, `join` |
-| `POST /teams` | `me` (only without `member_name`), `createTeam` |
+| `POST /teams` | `me` (only without `member_name`), `createTeam` (person with the founder profile only) |
 
 `map.rs` holds what can be tested without a kernel: the refusal type and its status
 (`Refusal`, `type_of_module_error`, `refusal_of_kernel`), the choice of the member, the
@@ -498,8 +501,8 @@ The unit tests need only cargo. The integration test needs git, cargo with the t
 
 `test/integration.sh`
 
-1. clones the kernel (`i3cm-org/i3cm-base`) and checks out `KERNEL_REF` (default `main`, the
-   line of the kernel 0.12), and clones simple-a2a
+1. clones the kernel (`i3cm-org/i3cm-base`) and checks out `KERNEL_REF` (default: a pinned
+   commit of the kernel's 0.12 line), and clones simple-a2a
    and checks out `v0.1.1`. simple-a2a is only read: the watcher is taken from its guide, the
    MCP client is run from its checkout;
 2. builds the kernel's server, the module and the gateway;
@@ -508,9 +511,13 @@ The unit tests need only cargo. The integration test needs git, cargo with the t
 5. starts the gateway on `127.0.0.1` (port `GW_PORT`) and runs `test/gateway.py` through it;
 6. stops everything. Its work is in `test/.work/`, which git ignores.
 
+**Requires kernel 0.12.** The integration test can pass only against a kernel that creates
+assignments as objects in a module's orders and runs upgrade hooks in sections; the pinned kernel
+commit does not have them yet, so the test is expected to fail there until it does.
+
 | Variable | Meaning | Default |
 |---|---|---|
-| `KERNEL_REF` | branch, tag or commit of the kernel | `main` |
+| `KERNEL_REF` | branch, tag or commit of the kernel | the pinned commit of the kernel's 0.12 line |
 | `SA2A_REF` | tag or commit of simple-a2a | `v0.1.1` |
 | `PORT`, `PG_PORT`, `GW_PORT` | ports on `127.0.0.1` for kernel, PostgreSQL, gateway | `18811`, `18812`, `18813` (configurable defaults; set the variables if a port is taken) |
 

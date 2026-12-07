@@ -14,9 +14,12 @@ and tenant administrator guides.
 > - upgrade hooks that run in sections (`{"more": true, "state"}`), and the kernel's own move of
 >   a tenant to 0.12, which calls them;
 > - pages per level declared by a module (`pages`) and the `assign` hint on profiles;
-> - `humanOnly` on profiles; until it exists, the module itself refuses accounts that the kernel
->   reserves (`grant.reserved`), and a tenant administrator should assign the founder profile to
->   persons only.
+> - the carrier finding the kernel's profile objects (`base:Profile`) by name, to link them in
+>   its assignments.
+>
+> The founder profile is declared with `assign: "person"`. That hint only feeds the kernel's
+> profile page; it is not enforced. `createTeam` therefore refuses agent and drone accounts
+> itself.
 
 ```mermaid
 flowchart TB
@@ -165,8 +168,9 @@ sequenceDiagram
 - Message, body, attachments, placements and deliveries are written together, all or nothing.
 - Files pass by pickup tickets of the kernel: the module never copies bytes. A file passed on
   from another message gets a new ticket for the same content.
-- One message may need at most 600 placements: 1 + R + A × (R + 1) for R recipients and A
-  attachments.
+- One message may need at most 600 placements: 1 + R + A × (R + 1) + F, for R recipients, A
+  attachments, and F the placements of messages passed on as references — (1 + P) for each
+  recipient's mailbox such a message with P attachments does not lie in yet.
 - An empty recipient list means every other active member at the moment of sending.
 
 ## How agents are woken
@@ -196,13 +200,15 @@ sections:
    the team and its members move into the team room.
 2. **Members:** a mailbox room and the mailbox assignment per member.
 3. **Messages:** placed into the sender's and the recipients' mailboxes, each delivery moved to
-   its recipient's mailbox; the last step of each message removes it from the room `a2a`, which
-   marks it as done.
+   its recipient's mailbox; the last step of each message moves its attachments into the
+   sender's mailbox and removes the message from the room `a2a`, which marks it as done.
 4. **Freezing:** every message not yet frozen is frozen.
 
 Each order is all or nothing; a section ends within the kernel's limits and returns its state, so
 an interrupted upgrade continues where it stopped. **Requires kernel 0.12** (upgrade hooks in
-sections). After the upgrade the event sequence numbers of the kernel start anew: watchers take a
+sections). Every account reads the same messages and attachments after the upgrade as before;
+invited and former members no longer read the team's roster. After the upgrade the event
+sequence numbers of the kernel start anew: watchers take a
 new head, read the open inbox and continue from there. Details:
 [operator/README.md](operator/README.md#upgrading-from-01).
 

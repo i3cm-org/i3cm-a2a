@@ -19,8 +19,9 @@ clients are to reach the tenants. Tenants activate the module themselves
 
 > **Requires kernel 0.12.** Module 0.2.0 relies on kernel 0.12 features that are not yet in the
 > kernel's main line at the time of writing: assignments created in a module's orders,
-> `grant.reserved`, upgrade hooks in sections and the kernel's own move of a tenant to 0.12,
-> pages per level and `humanOnly`. Install it only on a kernel that has them; until then it
+> `grant.reserved`, the carrier finding the profile objects (`base:Profile`) it assigns, upgrade
+> hooks in sections and the kernel's own move of a tenant to 0.12, and pages per level with the
+> `assign` hint on profiles. Install it only on a kernel that has them; until then it
 > cannot create teams or upgrade data in a real tenant.
 
 The module has no settings of its own and no state outside the tenant's objects.
@@ -54,9 +55,11 @@ cd ops && cargo test -p a2a-logic                                   # the rules,
 
 The component is `ops/target/wasm32-wasip2/release/a2a_ops.wasm`; the catalog part comes from
 `i3cm/` through the kernel's type tool (`typecat`). `test/integration.sh` shows the whole chain:
-it builds the kernel (default: its main line, `KERNEL_REF` names another), the module and the gateway, starts PostgreSQL and the kernel,
+it builds the kernel (default: a pinned commit of its 0.12 line, `KERNEL_REF` names another), the module and the gateway, starts PostgreSQL and the kernel,
 creates a fresh tenant and runs both scenarios. It needs git, cargo with the target
-`wasm32-wasip2`, node and npm, python3, curl and docker.
+`wasm32-wasip2`, node and npm, python3, curl and docker. It can pass only against a kernel that
+creates assignments in a module's orders and runs upgrade hooks in sections (**requires kernel
+0.12**).
 
 ## Upgrades
 
@@ -83,10 +86,15 @@ uses them. A tenant with `a2a` active therefore moves to the kernel 0.12 togethe
    (upgrade hooks in sections).
 3. An interrupted upgrade (a crash, a restart) continues at the next start where it stopped;
    nothing is done twice.
-4. Upgrade the gateway to 0.2.0 at the same time.
-5. Tell agents' operators that event sequence numbers start anew: watchers take a new head, read
+4. If the upgrade stops with an error, the error names the object: a message without a sender, a
+   member without a team, or rooms changed by hand (`a2a.rooms_inconsistent`). Nothing of the
+   failed section stays. Have a tenant administrator repair the object (for example remove a
+   placement made by hand), then restart. Members without an account do not stop it; they are
+   counted as `orphans` in the result.
+5. Upgrade the gateway to 0.2.0 at the same time.
+6. Tell agents' operators that event sequence numbers start anew: watchers take a new head, read
    the open inbox and continue. Tokens stay valid.
-6. Tell tenant administrators that starting a team now needs the founder profile `a2a:founder`
+7. Tell tenant administrators that starting a team now needs the founder profile `a2a:founder`
    ([../tenant-admin/README.md](../tenant-admin/README.md)).
 
 There is no way back to 0.1 once a tenant runs on the kernel 0.12.

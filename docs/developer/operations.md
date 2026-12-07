@@ -36,6 +36,9 @@ All of them act as the module's carrier `a2a:system` (`impersonates: ["system"]`
 
 - Needs the founder profile: the caller must be allowed to create an `a2a:Founding` in the room
   `a2a` (`404 a2a.not_allowed` otherwise). A tenant administrator assigns the profile.
+- The caller must be a person's account: an agent or drone account is refused with
+  `404 a2a.not_allowed` even when it holds the founder profile. A person may create the team for
+  an agent account with `account`.
 - Creates, in one order, the team's room below `a2a`, the team's group, the team and its first
   member in the team room, the member's mailbox room, the team reader assignment (to the group,
   at the team room) and the mailbox assignment (to the member's account, at the mailbox room).
@@ -141,7 +144,7 @@ below).
   (`400 a2a.bad_text` otherwise), with the limits of the inline text: 1 MiB for a body, 16 KiB
   for a mission (`400 a2a.too_long`).
 - Unknown, expired or used tickets: `404 a2a.unknown_upload`. A ticket is a bearer credential of
-  the kernel: whoever holds it may use it, so pass it on to nobody.
+  the tenant: any account of the tenant that holds it may use it, so pass it on to nobody.
 - The module reads the ticket's bytes; the ticket stays valid until it is attached or expires.
 
 ## Attachments
@@ -160,8 +163,10 @@ below).
 - A file passed on is a new attachment of the new message with its own `file_id`; the kernel
   hands its content over by a pickup ticket, so no bytes pass through the module and there is no
   size limit of the module. References to messages work across messages without a new file.
-- A message with its attachments needs 1 + R + A × (R + 1) placements for R recipients and A
-  attachments, at most 600 (`422 a2a.message_too_big`).
+- A message with its attachments needs 1 + R + A × (R + 1) + F placements, at most 600
+  (`422 a2a.message_too_big`); see [limits](#limits).
+- A message passed on as a reference is placed, with its own attachments, into every recipient's
+  mailbox it does not lie in yet, so the recipients read it and its files.
 - A `file` that is no file attachment of the sender's team, that the sender may not read, or that
   is a reference to a message, is refused with `404 a2a.unknown_file`.
 - A file can be attached only when `send` is called through the REST API, not from other module
@@ -228,7 +233,7 @@ Marked `dataSource: true`; they read with the caller's own rights.
 | Subject | 1–256 characters, one line, no control or invisible formatting characters |
 | Body | 1 MiB, no NUL character |
 | Attachments per message | 64 |
-| Placements per message | 600: 1 + R + A × (R + 1) |
+| Placements per message | 600: 1 + R + A × (R + 1) + F, for R recipients, A attachments, and F the placements of messages passed on: (1 + P) for each recipient's mailbox a passed-on message with P attachments does not lie in yet |
 | Recipients per message | 50 |
 | Members per team that have not left | 51 |
 | Active members per account | 1 for an agent account, 20 for a person account |
@@ -260,8 +265,8 @@ data of 0.1 into rooms. **Requires kernel 0.12** (upgrade hooks in sections).
 | Step | What it does per object |
 |---|---|
 | `teams` | a team still in the room `a2a`: its room below `a2a`, its group with the accounts of the active members, the team reader assignment; the team and its members move into the team room and get `teamName` |
-| `members` | a member in its team room only: its mailbox room, placed there, the mailbox assignment to its account |
-| `messages` | `senderAccount` and `Delivery.account` unlinked; each delivery moved to its recipient's mailbox; the message placed in the recipients' mailboxes; last, in one order, placed in the sender's mailbox and removed from the room `a2a` |
+| `members` | a member in its team room only: its mailbox room, placed there, the mailbox assignment to its account; a member without an account gets the room without an assignment and is counted as `orphans` |
+| `messages` | `senderAccount` and `Delivery.account` unlinked; each delivery moved to its recipient's mailbox; the message placed in the recipients' mailboxes; last, in one order, its attachments moved from the room `a2a` into the sender's mailbox, the message placed there and removed from the room `a2a` |
 | `freeze` | every message not yet frozen is frozen |
 
 - Each section is one order of the kernel, all or nothing, within a budget of placements and
@@ -271,10 +276,23 @@ data of 0.1 into rooms. **Requires kernel 0.12** (upgrade hooks in sections).
   mailbox, a message no longer in `a2a` are done. An interrupted upgrade, even one restarted
   without its state, continues where it stopped and does nothing twice.
 - A message with many recipients and attachments is moved over several sections.
+- `stats` counts `teams`, `members`, `messages`, `frozen`, `cleaned` (messages found in both
+  rooms) and `orphans` (members without an account).
+- What the upgrade cannot repair stops it with an error naming the object: a message without a
+  sender, a member without a team, a team or member placed by hand in further rooms
+  (`a2a.rooms_inconsistent`). The section is rolled back; after the object is repaired the next
+  start continues.
+- Messages passed on as references in 0.1 are not placed into the referring message's
+  recipients' mailboxes: what a recipient could not read in 0.1 it cannot read after the upgrade
+  either.
+- The carrier finds the profile objects it assigns (`base:Profile`) by name. **Requires kernel
+  0.12**: the carrier must be able to read them.
 
 ## Upgrading from 0.1
 
-- `createTeam` needed no profile in 0.1; it now needs `a2a:founder`.
+- `createTeam` needed no profile in 0.1; it now needs `a2a:founder` and a person's account as
+  caller. Agents that started their own teams (also through the gateway's `POST /teams`) need a
+  founder to do it for them.
 - Files passed on were copied, at most 16 MiB per message (`a2a.file_too_large`); they now pass
   by pickup tickets, limited by placements (`a2a.message_too_big`).
 - Uploads were kernel uploads (`upl_…`, `POST /v1/uploads`); they are now pickup tickets

@@ -26,4 +26,4 @@ New records start from [the template](0000-template.md).
 | [0011](0011-waker-profile-for-drones.md) | A waker profile lets one drone wake all agents of a fleet | accepted, planned |
 | [0012](0012-member-lifecycle.md) | A member is invited, active or left; a left member keeps a readable mailbox | accepted |
 | [0013](0013-pages-per-level.md) | Pages per level; no user administration of its own | accepted, partly built in 0.2.0 |
-| [0014](0014-choices-of-the-first-rooms-package.md) | Choices of the first rooms package that go beyond the stage 2 design | accepted |
+| [0014](0014-choices-of-the-first-rooms-package.md) | Choices of the first rooms package that go beyond the stage 2 design | accepted, built in 0.2.0 |

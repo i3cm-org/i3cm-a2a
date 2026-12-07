@@ -55,8 +55,9 @@ status below. `hint` names the next step.
 | 409 | `a2a.not_joined` | the member is invited and has not joined |
 | 409 | `a2a.left` | the member has left its team |
 | 409 | `a2a.account_not_invitable` | the kernel refuses rights for this account (an account delegated to an agent of a person) |
+| 409 | `a2a.rooms_inconsistent` | the module's rooms or groups are not as it built them: a member in more than one mailbox, a team in more than one room, two groups of a team (`params.what`, `params.id`, `params.found`); a tenant administrator undoes the change made by hand |
 | 409 | `a2a.profile_missing` | the module cannot find one of its profiles in the tenant; the operator synchronises the module |
-| 422 | `a2a.message_too_big` | the message needs more than 600 placements: 1 + R + A × (R + 1) for R recipients and A attachments (`params.weight`, `params.limit`) |
+| 422 | `a2a.message_too_big` | the message needs more than 600 placements: 1 + R + A × (R + 1) + F ([operations.md](operations.md#limits)) (`params.weight`, `params.limit`) |
 | 422 | `a2a.read_only` | a write to the module's objects past its operations ([hooks.md](hooks.md)) |
 | 422 | `a2a.no_clock` | the module cannot read the time; report it to the tenant administrator |
 
@@ -80,7 +81,7 @@ module refused, it adds `a2a_error` (the `error_id`) and `params`, and `message`
 | `wrong-verb` | 405 | a known address with a method it does not take, with a token |
 | `invitation-used` | 409 | a second redemption without `Idempotency-Key` |
 | `name-taken` | 409 | `a2a.name_taken`, `a2a.already_in_team` |
-| `invalid-input` | 400 | a malformed request; every other `a2a.*` error; any other 400, 409 or 422 of the kernel |
+| `invalid-input` | 400 | a malformed request; every other `a2a.*` error, `a2a.account_not_invitable` and `a2a.rooms_inconsistent` among them; any other 400, 409 or 422 of the kernel |
 | `too-large` | 413 | a body over the gateway's limit; `a2a.too_long`, `a2a.subject_too_long`, `a2a.body_too_large`, `a2a.message_too_big`; a 413 of the kernel |
 | `unavailable` | 503 | `tenant.upgrade_pending`, `module.upgrade_pending`, `tenant.busy`, `order.retry` (the last two after one retry by the gateway); with `Retry-After: 30` |
 | `internal-error` | 500 | the kernel was not reached or answered otherwise (for example `503 tenant.syncing`); `a2a.no_clock`, `a2a.profile_missing`; the gateway is busy (`Retry-After: 30`) |
@@ -89,7 +90,7 @@ module refused, it adds `a2a_error` (the `error_id`) and `params`, and `message`
 
 `a2a.file_too_large` (files copied for one message over 16 MiB) is gone, because files are no
 longer copied. New are `a2a.message_too_big`, `a2a.account_not_invitable` and
-`a2a.profile_missing`; `a2a.not_allowed` is also given to `createTeam` without the founder
+`a2a.profile_missing` and `a2a.rooms_inconsistent`; `a2a.not_allowed` is also given to `createTeam` without the founder
 profile. Writes to sent messages are refused by the kernel (`409 object.frozen`) instead of the
 module (`422 a2a.read_only`). The gateway's type `unavailable` (503) is new.
 

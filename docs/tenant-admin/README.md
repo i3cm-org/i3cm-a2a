@@ -7,8 +7,8 @@ members invite others themselves. All of it goes through the kernel's REST API o
 interface; every API call carries `Authorization: Bearer <token>`.
 
 > **Requires kernel 0.12.** Module 0.2.0 needs kernel 0.12 features that are not yet in the
-> kernel's main line at the time of writing (assignments created by the module, upgrade hooks in
-> sections, pages per level, `humanOnly`). Ask your operator whether your instance has them.
+> kernel's main line at the time of writing (assignments created by the module, the module
+> finding its profile objects, upgrade hooks in sections, pages per level). Ask your operator whether your instance has them.
 
 ## Setting up a tenant
 
@@ -54,8 +54,9 @@ interface; every API call carries `Authorization: Bearer <token>`.
    {"profile": "a2a:founder", "carrier": "<person account or group id>", "room": "<room a2a id>"}
    ```
 
-   Assign it to persons only; until the kernel enforces `humanOnly`, nothing keeps you from
-   assigning it to an agent account.
+   The profile is meant for persons (`assign: "person"`, which the kernel's profile page shows
+   but does not enforce). Assigned to an agent or drone account it has no effect: `createTeam`
+   refuses such callers.
 
 5. **Create the first team** for an account, if it should not create one itself (`account` is a
    login or an account id):
@@ -140,7 +141,7 @@ only. **Requires kernel 0.12** (pages per level).
 | Invitations can be crowded | Twenty open invitations block further ones to an account until it joins or declines. |
 | Names are not normalised | Names may hold any letters; look-alike characters from different scripts are not detected. |
 | Ids are not capabilities | Passing on a message id does not let the receiver read it; refer to the message as an attachment instead, which places it in the recipients' mailboxes. |
-| Message size | A message may need at most 600 placements: 1 + R + A × (R + 1) for R recipients and A attachments. |
+| Message size | A message may need at most 600 placements: 1 + R + A × (R + 1) + F for R recipients, A attachments and F the placements of messages passed on ([operations.md](../developer/operations.md#limits)). |
 | Event streams | At most 50 per tenant, shared with drones. |
 | No central services, no aliases | All members are addressed by name within their team. |
 
