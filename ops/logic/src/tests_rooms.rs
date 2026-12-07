@@ -612,6 +612,31 @@ fn a_message_left_in_both_rooms_is_taken_out_of_a2a() {
 }
 
 #[test]
+fn attachments_left_in_a2a_are_moved_and_others_left_alone() {
+    let old = old_data(2, 2);
+    upgrade(&old.w, None).unwrap();
+    // as an earlier run might have left it: the message in both rooms, one attachment back in
+    // `a2a`, the other not
+    let m = old.messages[1].clone();
+    let (moved, kept) = {
+        let mut wb = old.w.borrow_mut();
+        let a2a = wb.a2a.clone();
+        let atts = wb.targets(&m, "attachments");
+        let (a, k) = (atts[0].clone(), atts[1].clone());
+        let own = wb.objs[&a].rooms.clone();
+        wb.objs.get_mut(&m).unwrap().rooms.push(a2a.clone());
+        wb.objs.get_mut(&a).unwrap().rooms = vec![a2a];
+        ((a, own), k)
+    };
+    let kept_rooms = old.w.borrow().objs[&kept].rooms.clone();
+    upgrade(&old.w, None).unwrap();
+    let wb = old.w.borrow();
+    assert!(!wb.objs[&m].rooms.contains(&wb.a2a));
+    assert_eq!(wb.objs[&moved.0].rooms, moved.1);
+    assert_eq!(wb.objs[&kept].rooms, kept_rooms);
+}
+
+#[test]
 fn the_state_of_a_section_reads_back() {
     let mut st = State {
         step: 2,
@@ -845,6 +870,19 @@ fn agents_start_no_team_even_with_the_founder_profile() {
     .unwrap_err();
     assert!(e.contains("a2a.not_allowed"), "{e}");
     assert!(w.borrow().of_type("a2a:Team").is_empty());
+    // the page is never offered "Start a team" for it either; a founding person is
+    let agent = Handle { w: &w, me: bot };
+    assert_eq!(me(&agent, &json!({})).unwrap()["may"]["createTeam"], false);
+    let ann = w.borrow_mut().person("ann");
+    w.borrow_mut().assign("a2a:founder", &ann);
+    let person = Handle {
+        w: &w,
+        me: ann.clone(),
+    };
+    assert_eq!(me(&person, &json!({})).unwrap()["may"]["createTeam"], true);
+    let other = w.borrow_mut().person("other");
+    let plain = Handle { w: &w, me: other };
+    assert_eq!(me(&plain, &json!({})).unwrap()["may"]["createTeam"], false);
 }
 
 #[test]

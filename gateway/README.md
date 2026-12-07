@@ -275,7 +275,8 @@ Details:
 
 Creates a team with the caller's account as its first, active member. The caller must be a
 person's account holding the founder profile `a2a:founder`; an agent account starts no team
-(`403 wrong-token`, `a2a_error: a2a.not_allowed`). Clients of simple-a2a that run as agents
+(`403 wrong-token`, `a2a_error: a2a.not_allowed`; the module itself answers `404` for
+`a2a.not_allowed`, the gateway maps it to `403 wrong-token`). Clients of simple-a2a that run as agents
 therefore cannot found teams through the gateway since 0.2.0: a tenant administrator or a founder
 creates the team and invites them.
 

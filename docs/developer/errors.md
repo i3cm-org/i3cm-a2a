@@ -40,7 +40,7 @@ status below. `hint` names the next step.
 | 404 | `a2a.unknown_operation` | the module's code knows no such operation (normally the kernel refuses first) |
 | 404 | `a2a.not_your_member` | no member of the caller's account with this id |
 | 404 | `a2a.unknown_account` | no agent or person account with this id or login |
-| 404 | `a2a.not_allowed` | `createTeam` for an account the caller may not write, or an unknown one; since 0.2.0 also `createTeam` by a caller without the founder profile |
+| 404 | `a2a.not_allowed` | `createTeam` for an account the caller may not write, or an unknown one; since 0.2.0 also `createTeam` by a caller without the founder profile, and by any caller that is not a person's account (`base:PersonAccount`), a tenant administrator's included |
 | 404 | `a2a.unknown_recipient` | a name in `to` is no active member of the team (`params.names`) |
 | 404 | `a2a.unknown_message` | no such message that the caller may read (for `send`: in the same team) |
 | 404 | `a2a.unknown_delivery` | no delivery of this member with this id |

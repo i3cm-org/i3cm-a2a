@@ -1246,10 +1246,15 @@ pub fn me(caller: &dyn Host, _p: &Value) -> Result<Value, String> {
         out.push(e);
     }
     // what the caller may do beyond its members, for pages that show only what is allowed
-    let founder = match caller.rooms()?.get(MODULE_ROOM).and_then(Value::as_str) {
-        Some(room) => caller.may(room, "create@a2a:Founding")?,
-        None => false,
-    };
+    // the same rule as createTeam: the founder profile, and a person's account
+    let person = caller
+        .get(&caller.me())
+        .is_ok_and(|a| has_type(&a, "base:PersonAccount"));
+    let founder = person
+        && match caller.rooms()?.get(MODULE_ROOM).and_then(Value::as_str) {
+            Some(room) => caller.may(room, "create@a2a:Founding")?,
+            None => false,
+        };
     Ok(json!({ "account": caller.me(), "members": out, "may": { "createTeam": founder } }))
 }
 

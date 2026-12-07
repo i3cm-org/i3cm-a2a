@@ -66,7 +66,10 @@ interface; every API call carries `Authorization: Bearer <token>`.
    {"name": "Crew", "memberName": "alice", "mission": "leads", "account": "alice"}
    ```
 
-   The caller needs the founder profile, or rights that include it. The
+   The caller needs the founder profile, or rights that include it, and must itself be a
+   person's account (`base:PersonAccount`): every other caller is refused with
+   `404 a2a.not_allowed`, also a tenant administrator whose token belongs to an agent or another
+   kind of account. The
    first member is `invited` until its account calls `join`. Creating a team for another account
    needs the right to write that account. A founder creating a team for itself is `active` at once.
 

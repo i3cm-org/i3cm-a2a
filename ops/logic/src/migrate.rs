@@ -387,7 +387,9 @@ fn one_message(
     }
     if in_sender {
         // left by an interrupted run of an earlier version of this hook
-        sys.order(&json!([{ "op": "remove", "id": id, "room": MODULE_ROOM }]))?;
+        let mut ops = attachments_out_of_a2a(sys, a2a, &m, &own_box, b)?;
+        ops.push(json!({ "op": "remove", "id": id, "room": MODULE_ROOM }));
+        sys.order(&Value::Array(ops))?;
         b.weight += 1;
         st.stats.cleaned += 1;
         return done(st);
@@ -440,12 +442,9 @@ fn one_message(
         st.message = Some((id.to_string(), deliveries.len()));
         return Ok(false);
     }
-    // the attachments of 0.1 were created in `a2a` and lie there of their own until this order
-    // (it is the one that marks the message done): that placement moves into the sender's
+    // the attachments of 0.1 lie in `a2a` of their own: that placement moves into the sender's
     // mailbox, as new attachments have it
-    for a in refs(&m, "attachments") {
-        ops.push(json!({ "op": "move", "id": a, "room": own_box, "from": MODULE_ROOM }));
-    }
+    ops.extend(attachments_out_of_a2a(sys, a2a, &m, &own_box, b)?);
     // the marker: in the sender's mailbox and out of `a2a`, in the same order
     ops.push(json!({ "op": "place", "id": id, "room": own_box }));
     ops.push(json!({ "op": "remove", "id": id, "room": MODULE_ROOM }));
@@ -453,6 +452,25 @@ fn one_message(
     b.weight += spent + step;
     st.stats.messages += 1;
     done(st)
+}
+
+/// Moves for the attachments of a message that lie in `a2a`: into the sender's mailbox. An
+/// attachment not in `a2a` (moved before, or never there) is left as it is.
+fn attachments_out_of_a2a(
+    sys: &dyn Host,
+    a2a: &str,
+    m: &Value,
+    own_box: &str,
+    b: &mut Budget,
+) -> Result<Vec<Value>, String> {
+    let mut ops = Vec::new();
+    for a in refs(m, "attachments") {
+        b.objects += 1;
+        if rooms::rooms_of(&sys.get(&a)?).iter().any(|r| r == a2a) {
+            ops.push(json!({ "op": "move", "id": a, "room": own_box, "from": MODULE_ROOM }));
+        }
+    }
+    Ok(ops)
 }
 
 /// Step 4: every message lies in its mailboxes now; freeze those not frozen yet. Freezing takes

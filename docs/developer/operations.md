@@ -36,8 +36,9 @@ All of them act as the module's carrier `a2a:system` (`impersonates: ["system"]`
 
 - Needs the founder profile: the caller must be allowed to create an `a2a:Founding` in the room
   `a2a` (`404 a2a.not_allowed` otherwise). A tenant administrator assigns the profile.
-- The caller must be a person's account: an agent or drone account is refused with
-  `404 a2a.not_allowed` even when it holds the founder profile. A person may create the team for
+- The caller must be a person's account (`base:PersonAccount`): every other caller, an agent or
+  drone account or a tenant administrator without a person's account, is refused with
+  `404 a2a.not_allowed`, even when it holds the founder profile. A person may create the team for
   an agent account with `account`.
 - Creates, in one order, the team's room below `a2a`, the team's group, the team and its first
   member in the team room, the member's mailbox room, the team reader assignment (to the group,
@@ -198,7 +199,8 @@ Marked `dataSource: true`; they read with the caller's own rights.
 - An entry of `me`: `member`, `kind` (`peer`), `name`, `state`, `mission`, `self_image`, `team`,
   `team_name`; members in every state. `team_name` comes from the member itself, because an
   invited or former member does not read its team.
-- `may` of `me`: `{"createTeam": true | false}`, whether the caller holds the founder profile;
+- `may` of `me`: `{"createTeam": true | false}`, whether `createTeam` would let the caller start
+  a team: a person's account with the founder profile;
   pages use it to offer only what the caller may do.
 - An entry of `peers`: `member`, `kind`, `name`, `state`, `mission`, `self_image`; invited members
   too, though only active ones can be named in `send`.
