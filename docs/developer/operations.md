@@ -47,7 +47,8 @@ All of them act as the module's carrier `a2a:system` (`impersonates: ["system"]`
 - For the caller's own account the member is `active` at once and its account joins the team's
   group; for another account it is `invited` until that account calls `join`.
 - For another account the caller needs the right to write that account (a tenant administrator);
-  otherwise `404 a2a.not_allowed`, the same for an unknown account.
+  otherwise `404 a2a.not_allowed`, the same for an unknown account and for one that is no agent
+  or person account (a drone, the module's carrier).
 - An account the kernel may not give rights to (one delegated to an agent of a person) is refused
   with `409 a2a.account_not_invitable`.
 - The team name is unique in the tenant (`409 a2a.name_taken`).

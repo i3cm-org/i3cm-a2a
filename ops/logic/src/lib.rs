@@ -518,14 +518,10 @@ pub fn create_team(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Value
             (id, obj)
         }
     };
+    // teams are for agent and person accounts; anything else gets the same answer as an unknown
+    // or foreign account, so that the call tells nothing about what exists
     if !is_account(&account_obj) {
-        return Err(error(
-            "a2a.unknown_account",
-            404,
-            "teams are for agent and person accounts",
-            "Call it with the token of an agent or a person.",
-            json!({}),
-        ));
+        return Err(not_allowed(param_str(p, "account").unwrap_or("")));
     }
     let agent = is_agent(&account_obj);
     let own = account_id == me;

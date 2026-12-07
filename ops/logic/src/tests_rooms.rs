@@ -856,6 +856,27 @@ fn passing_on_counts_in_the_weight_and_reaches_only_the_new_recipients() {
 }
 
 #[test]
+fn a_team_for_no_agent_or_person_account_is_not_allowed_like_an_unknown_one() {
+    let mut world = World::new();
+    let ann = world.person("ann");
+    world.assign("a2a:founder", &ann);
+    let root = world.root.clone();
+    let drone = world.add("base:DroneAccount", json!({ "login": "drone" }), &[&root]);
+    let w = RefCell::new(world);
+    for given in [drone.as_str(), "drone", "nobody"] {
+        let e = run(
+            &w,
+            &ann,
+            create_team,
+            json!({ "name": "T", "memberName": "m", "account": given }),
+        )
+        .unwrap_err();
+        assert!(e.contains("a2a.not_allowed"), "{given}: {e}");
+        assert!(!e.contains("unknown_account"), "{given}: {e}");
+    }
+}
+
+#[test]
 fn agents_start_no_team_even_with_the_founder_profile() {
     let mut world = World::new();
     let bot = world.agent("bot");
