@@ -51,8 +51,9 @@ All of them act as the module's carrier `a2a:system` (`impersonates: ["system"]`
   or person account (a drone, the module's carrier).
 - An account the kernel may not give rights to (one delegated to an agent of a person) is refused
   with `409 a2a.account_not_invitable`: the kernel refused the mailbox assignment or the group
-  membership of that account (`grant.reserved` or `rights.denied`). A refusal at any other step
-  comes back as the kernel's own error.
+  membership of that account, each made in an order of its own, with `grant.reserved` or
+  `rights.denied` and the reason `delegated`. Any other refusal comes back as the kernel's own
+  error.
 - The team name is unique in the tenant (`409 a2a.name_taken`).
 
 ### `invite`
@@ -65,8 +66,8 @@ All of them act as the module's carrier `a2a:system` (`impersonates: ["system"]`
 - Creates the member in the team room and its mailbox room with the mailbox assignment to the
   invited account: an invited member already reads its own mailbox, but not the team.
 - An account the kernel may not give rights to is refused with `409 a2a.account_not_invitable`,
-  when the kernel refuses its mailbox assignment (`grant.reserved` or `rights.denied`); nothing is
-  written.
+  when the kernel refuses its mailbox assignment with `grant.reserved` or `rights.denied` and the
+  reason `delegated`; nothing is written.
 
 ### `join` and `leave`
 

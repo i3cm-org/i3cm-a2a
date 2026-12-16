@@ -40,7 +40,8 @@ pub struct World {
     /// Orders so far; with `crash_at`, the order with this number fails.
     pub orders: usize,
     pub crash_at: Option<usize>,
-    /// The error of the order `crash_at` names (`test.crash` when none is given).
+    /// The error (as the kernel answers it) of the order `crash_at` names (`test.crash` when none
+    /// is given).
     pub crash_with: Option<String>,
     /// Local names of the open order: like the kernel, they hold across every call of `order`
     /// in one operation, and a name created twice refuses the order (`order.duplicate_ref`).
@@ -48,8 +49,11 @@ pub struct World {
     /// Pickup tickets attached so far: a ticket is attached once (`ticket.invalid` after).
     pub used_tickets: BTreeSet<String>,
     /// Accounts the kernel gives no rights (accounts delegated to an agent of a person): linking
-    /// one as the holder of an assignment or the member of a membership fails with this error.
+    /// one as the holder of an assignment or the member of a membership fails with this error
+    /// (as the kernel answers it).
     pub refused: BTreeMap<String, String>,
+    /// Accounts that may write every account (tenant administrators).
+    pub admins: BTreeSet<String>,
 }
 
 /// The opposite end of a reference, seen from its target.
@@ -93,6 +97,11 @@ fn profile_reads(name: &str) -> &'static [&'static str] {
 
 pub fn err(id: &str) -> String {
     json!({ "error_id": id, "description": id }).to_string()
+}
+
+/// An error of the kernel with a reason in its parameters.
+pub fn err_reason(id: &str, reason: &str) -> String {
+    json!({ "error_id": id, "description": id, "params": { "reason": reason } }).to_string()
 }
 
 impl World {
@@ -319,7 +328,7 @@ impl World {
     pub fn apply(&mut self, ops: &Value) -> Result<Value, String> {
         self.orders += 1;
         if self.crash_at == Some(self.orders) {
-            return Err(err(self.crash_with.as_deref().unwrap_or("test.crash")));
+            return Err(self.crash_with.clone().unwrap_or_else(|| err("test.crash")));
         }
         let mut local = std::mem::take(&mut self.local);
         let mut created = BTreeMap::new();
@@ -449,9 +458,9 @@ impl World {
                     reverse(&reference);
                     if (reference == "base:Assignment.holder"
                         || reference == "base:GroupMembership.member")
-                        && let Some(id) = self.refused.get(&to)
+                        && let Some(e) = self.refused.get(&to)
                     {
-                        return Err(err(id));
+                        return Err(e.clone());
                     }
                     self.link(&reference, &from, &to);
                 }
@@ -597,6 +606,7 @@ impl Host for Handle<'_> {
         let w = self.w.borrow();
         Ok(match art {
             "create@a2a:Founding" => id == w.a2a && w.holds(&self.me, "a2a:founder"),
+            "write" => w.admins.contains(&self.me) && w.objs.contains_key(id),
             _ => false,
         })
     }

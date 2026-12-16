@@ -54,7 +54,7 @@ status below. `hint` names the next step.
 | 409 | `a2a.team_full` | the team has 51 members that have not left |
 | 409 | `a2a.not_joined` | the member is invited and has not joined |
 | 409 | `a2a.left` | the member has left its team |
-| 409 | `a2a.account_not_invitable` | the kernel refuses rights for this account (an account delegated to an agent of a person): it refused the mailbox assignment or the group membership of that account with `grant.reserved` or `rights.denied` |
+| 409 | `a2a.account_not_invitable` | the kernel refuses rights for this account (an account delegated to an agent of a person): it refused the mailbox assignment or the group membership of that account with `grant.reserved` or `rights.denied` and the reason `delegated` |
 | 409 | `a2a.rooms_inconsistent` | the module's rooms or groups are not as it built them: a member in more than one mailbox, a team in more than one room, two groups of a team (`params.what`, `params.id`, `params.found`); a tenant administrator undoes the change made by hand |
 | 422 | `a2a.message_too_big` | the message needs more than 600 placements: 1 + R + A × (R + 1) + F ([operations.md](operations.md#limits)) (`params.weight`, `params.limit`) |
 | 422 | `a2a.read_only` | a write to the module's objects past its operations ([hooks.md](hooks.md)) |

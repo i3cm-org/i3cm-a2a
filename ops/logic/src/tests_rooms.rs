@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 
 use crate::migrate::{self, State};
 use crate::rooms::{self, PLACEMENTS_PER_MESSAGE};
-use crate::sim::{Handle, World};
+use crate::sim::{Handle, World, err, err_reason};
 use crate::*;
 
 type Op = fn(&dyn Host, &dyn Host, &Value) -> Result<Value, String>;
@@ -316,18 +316,41 @@ fn heavy_messages_are_refused_with_their_weight() {
 }
 
 #[test]
-fn a_delegated_account_is_not_invitable() {
-    assert!(rooms::refuses_account(r#"{"error_id":"grant.reserved"}"#));
-    assert!(rooms::refuses_account(r#"{"error_id":"rights.denied"}"#));
-    assert!(!rooms::refuses_account(r#"{"error_id":"room.unknown"}"#));
+fn only_a_refusal_for_a_delegated_account_is_not_invitable() {
+    let delegated = |id: &str| err_reason(id, "delegated");
+    assert!(rooms::refuses_account(&delegated("grant.reserved")));
+    assert!(rooms::refuses_account(&delegated("rights.denied")));
+    assert!(!rooms::refuses_account(r#"{"error_id":"rights.denied"}"#));
+    assert!(!rooms::refuses_account(&err_reason(
+        "rights.denied",
+        "guardian"
+    )));
+    assert!(!rooms::refuses_account(&delegated("room.unknown")));
     assert!(rooms::not_invitable().contains("a2a.account_not_invitable"));
-    for kernel in ["grant.reserved", "rights.denied"] {
-        // the kernel refuses rights for Dora's account (delegated to an agent of a person)
-        let c = crew();
+}
+
+/// A tenant with Alice's team, a founding administrator and Dora, an account the kernel gives no
+/// rights (`kernel` is the error the kernel answers for her assignments and memberships).
+fn with_dora(kernel: &str) -> (Crew, String, String) {
+    let c = crew();
+    let (dora, admin) = {
+        let mut w = c.w.borrow_mut();
+        let dora = w.agent("dora");
+        w.refused.insert(dora.clone(), kernel.to_string());
+        let admin = w.person("admin");
+        w.assign("a2a:founder", &admin);
+        w.admins.insert(admin.clone());
+        (dora, admin)
+    };
+    (c, dora, admin)
+}
+
+#[test]
+fn a_delegated_account_is_not_invitable() {
+    for id in ["grant.reserved", "rights.denied"] {
+        let (c, dora, admin) = with_dora(&err_reason(id, "delegated"));
         let w = &c.w;
-        let dora = w.borrow_mut().agent("dora");
-        w.borrow_mut().refused.insert(dora.clone(), kernel.into());
-        let members = w.borrow().of_type("a2a:Member").len();
+        let before = w.borrow().objs.len();
         let e = run(
             w,
             &c.alice,
@@ -335,48 +358,54 @@ fn a_delegated_account_is_not_invitable() {
             json!({ "member": c.m_alice, "account": "dora", "name": "dora", "mission": "m" }),
         )
         .unwrap_err();
-        assert!(e.contains("a2a.account_not_invitable"), "{kernel}: {e}");
-        assert_eq!(w.borrow().of_type("a2a:Member").len(), members);
-        // a person with the founder profile starting a team for that account: nothing stays
-        let rooms_before = w.borrow().of_type("base:Room").len();
+        assert!(e.contains("a2a.account_not_invitable"), "{id}: {e}");
+        assert_eq!(w.borrow().objs.len(), before);
+        // an administrator who founds teams starts one for Dora: nothing stays
         let e = run(
             w,
-            &c.alice,
+            &admin,
             create_team,
             json!({ "name": "ForDora", "memberName": "dora", "account": dora }),
-        );
-        // Alice may not write Dora's account in the simulation: refused before any order
-        assert!(e.unwrap_err().contains("a2a.not_allowed"));
-        assert_eq!(w.borrow().of_type("base:Room").len(), rooms_before);
+        )
+        .unwrap_err();
+        assert!(e.contains("a2a.account_not_invitable"), "{id}: {e}");
+        assert_eq!(w.borrow().objs.len(), before);
     }
 }
 
 #[test]
-fn a_refused_assignment_for_the_founder_is_not_invitable_but_other_refusals_stay() {
-    for kernel in ["grant.reserved", "rights.denied"] {
-        let mut world = World::new();
-        let eve = world.person("eve");
-        world.assign("a2a:founder", &eve);
-        world.refused.insert(eve.clone(), kernel.into());
-        let w = RefCell::new(world);
-        let e = run(
-            &w,
-            &eve,
-            create_team,
-            json!({ "name": "Eve", "memberName": "eve" }),
-        )
-        .unwrap_err();
-        assert!(e.contains("a2a.account_not_invitable"), "{kernel}: {e}");
-        let wb = w.borrow();
-        assert!(wb.of_type("a2a:Team").is_empty() && wb.of_type("base:Group").is_empty());
-        assert_eq!(wb.of_type("base:Room").len(), 2);
-    }
-    // `rights.denied` of the order that builds the rooms is not about the account: it stays
+fn other_refusals_of_the_kernel_stay_what_they_are() {
+    // a carrier without `grant`: `rights.denied` without the reason of a delegated account
+    let (c, dora, admin) = with_dora(&err("rights.denied"));
+    let w = &c.w;
+    let e = run(
+        w,
+        &c.alice,
+        invite,
+        json!({ "member": c.m_alice, "account": "dora", "name": "dora", "mission": "m" }),
+    )
+    .unwrap_err();
+    assert!(
+        e.contains("rights.denied") && !e.contains("not_invitable"),
+        "{e}"
+    );
+    let e = run(
+        w,
+        &admin,
+        create_team,
+        json!({ "name": "ForDora", "memberName": "dora", "account": dora }),
+    )
+    .unwrap_err();
+    assert!(
+        e.contains("rights.denied") && !e.contains("not_invitable"),
+        "{e}"
+    );
+    // a refusal of the order that builds the rooms, even with the reason, is not about the account
     let mut world = World::new();
     let fay = world.person("fay");
     world.assign("a2a:founder", &fay);
     world.crash_at = Some(world.orders + 1);
-    world.crash_with = Some("rights.denied".into());
+    world.crash_with = Some(err_reason("rights.denied", "delegated"));
     let w = RefCell::new(world);
     let e = run(
         &w,
@@ -389,24 +418,49 @@ fn a_refused_assignment_for_the_founder_is_not_invitable_but_other_refusals_stay
         e.contains("rights.denied") && !e.contains("not_invitable"),
         "{e}"
     );
-    // the same for invite: only the order with the mailbox assignment maps
-    let c = crew();
-    let w = &c.w;
-    w.borrow_mut().person("gus");
+}
+
+#[test]
+fn a_delegated_founder_gets_no_team_and_nothing_stays() {
+    for id in ["grant.reserved", "rights.denied"] {
+        let mut world = World::new();
+        let eve = world.person("eve");
+        world.assign("a2a:founder", &eve);
+        world
+            .refused
+            .insert(eve.clone(), err_reason(id, "delegated"));
+        let w = RefCell::new(world);
+        let e = run(
+            &w,
+            &eve,
+            create_team,
+            json!({ "name": "Eve", "memberName": "eve" }),
+        )
+        .unwrap_err();
+        assert!(e.contains("a2a.account_not_invitable"), "{id}: {e}");
+        let wb = w.borrow();
+        assert!(wb.of_type("a2a:Team").is_empty() && wb.of_type("base:Group").is_empty());
+        assert_eq!(wb.of_type("base:Room").len(), 2);
+    }
+}
+
+#[test]
+fn the_account_gets_its_rights_in_orders_of_their_own() {
+    // createTeam for oneself: the order building rooms, then the mailbox assignment, then the
+    // membership, then the slot: four orders of one operation
+    let mut world = World::new();
+    let gil = world.person("gil");
+    world.assign("a2a:founder", &gil);
+    let w = RefCell::new(world);
     let n = w.borrow().orders;
-    w.borrow_mut().crash_at = Some(n + 1);
-    w.borrow_mut().crash_with = Some("rights.denied".into());
-    let e = run(
-        w,
-        &c.alice,
-        invite,
-        json!({ "member": c.m_alice, "account": "gus", "name": "gus", "mission": "m" }),
+    run(
+        &w,
+        &gil,
+        create_team,
+        json!({ "name": "Gil", "memberName": "gil" }),
     )
-    .unwrap_err();
-    assert!(
-        e.contains("rights.denied") && !e.contains("not_invitable"),
-        "{e}"
-    );
+    .unwrap();
+    assert_eq!(w.borrow().orders - n, 4);
 }
 
 // ---------------------------------------------------------------------------------------------

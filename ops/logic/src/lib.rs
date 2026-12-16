@@ -547,19 +547,25 @@ pub fn create_team(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Value
     ];
     ops.extend(rooms::assignment_ops("ar", TEAM_READER, "g", "tr"));
     let done = sys.order(&Value::Array(ops))?;
-    // the rights of the member's account in an order of their own, in the same operation: only a
-    // refusal of this order says that the kernel gives the account no rights
-    let mut grants = rooms::assignment_ops("am", MAILBOX, &account_id, "mb");
+    // the mailbox assignment of the member's account and its membership each in an order of its
+    // own, in the same operation: only a refusal of such an order says that the kernel gives the
+    // account no rights
+    sys.order(&Value::Array(rooms::assignment_ops(
+        "am",
+        MAILBOX,
+        &account_id,
+        "mb",
+    )))
+    .map_err(rooms::account_order_error)?;
     if state == ACTIVE {
-        grants.extend(rooms::membership_ops("gm", "g", &account_id, "tr"));
+        sys.order(&Value::Array(rooms::membership_ops(
+            "gm",
+            "g",
+            &account_id,
+            "tr",
+        )))
+        .map_err(rooms::account_order_error)?;
     }
-    sys.order(&Value::Array(grants)).map_err(|e| {
-        if rooms::refuses_account(&e) {
-            rooms::not_invitable()
-        } else {
-            e
-        }
-    })?;
     if !first_slot.starts_with("agent:") {
         // now that the team has its id: the slot every later check uses
         let (team, member) = (
@@ -658,13 +664,8 @@ pub fn invite(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Value, Str
     // the mailbox of the invited account in an order of its own, in the same operation: only a
     // refusal of this order says that the kernel gives the account no rights
     let grants = rooms::assignment_ops("am", MAILBOX, &account_id, "mb");
-    sys.order(&Value::Array(grants)).map_err(|e| {
-        if rooms::refuses_account(&e) {
-            rooms::not_invitable()
-        } else {
-            e
-        }
-    })?;
+    sys.order(&Value::Array(grants))
+        .map_err(rooms::account_order_error)?;
     Ok(json!({ "member": done["member"], "name": name, "team": me.team, "state": INVITED }))
 }
 
@@ -709,7 +710,7 @@ pub fn join(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Value, Strin
     sys.order(&Value::Array(ops)).map_err(|e| {
         if kernel_error_id(&e).is_some_and(|id| id.ends_with("not_unique")) {
             agent_already_member()
-        } else if kernel_error_id(&e).as_deref() == Some("grant.reserved") {
+        } else if rooms::refuses_account(&e) {
             // an account delegated to an agent of a person joins nothing
             rooms::not_invitable()
         } else {

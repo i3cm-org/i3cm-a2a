@@ -156,16 +156,34 @@ pub fn team_group(sys: &dyn Host, team_key: &str, team_room: &str) -> Result<Str
     }
 }
 
-/// Whether an error of the kernel refuses rights for the account an order grants them to: an
-/// account delegated to an agent of a person (`grant.reserved`, or `rights.denied` for an
-/// assignment of such an account by anyone but its person). Only meaningful for the error of the
-/// order that creates the assignment or membership of that account: `rights.denied` anywhere
-/// else stays what it is.
+/// Whether an error of the kernel refuses rights for the account an order grants them to because
+/// it is delegated to an agent of a person: `grant.reserved` or `rights.denied` with
+/// `params.reason` `delegated`. Only meaningful for the error of an order that holds nothing but
+/// the assignment or the membership of that account; any other refusal (a carrier lacking `grant`,
+/// for one) stays what it is.
 pub fn refuses_account(e: &str) -> bool {
-    serde_json::from_str::<Value>(e)
-        .ok()
-        .and_then(|v| v.get("error_id").and_then(Value::as_str).map(String::from))
-        .is_some_and(|id| id == "grant.reserved" || id == "rights.denied")
+    let Ok(v) = serde_json::from_str::<Value>(e) else {
+        return false;
+    };
+    let id = v
+        .get("error_id")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let reason = v
+        .pointer("/params/reason")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    (id == "grant.reserved" || id == "rights.denied") && reason == "delegated"
+}
+
+/// Maps the error of an order holding only an assignment or membership for an account: a refusal
+/// for a delegated account becomes [`not_invitable`], anything else stays.
+pub fn account_order_error(e: String) -> String {
+    if refuses_account(&e) {
+        not_invitable()
+    } else {
+        e
+    }
 }
 
 /// The answer for an account the module may not make a participant.
