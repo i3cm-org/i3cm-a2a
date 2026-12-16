@@ -409,6 +409,14 @@ impl World {
                     self.objs.get_mut(&id).unwrap().content = Some(t.len() as i64);
                 }
                 "place" | "remove" | "move" => {
+                    // a room of the module may be named only as `room` of `create` and `move`;
+                    // anywhere else the kernel takes the name for a local reference it lacks
+                    let named = |r: &str| r == "a2a" && !local.contains_key(r);
+                    if (s("op") != "move" && named(&s("room")))
+                        || op.get("from").and_then(Value::as_str).is_some_and(named)
+                    {
+                        return Err(err("order.unknown_ref"));
+                    }
                     let id = self.resolve(local, &s("id"));
                     let room = self.resolve(local, &s("room"));
                     let from = op

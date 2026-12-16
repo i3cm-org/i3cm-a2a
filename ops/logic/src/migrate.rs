@@ -227,12 +227,12 @@ fn teams(sys: &dyn Host, a2a: &str, st: &mut State, b: &mut Budget) -> Result<bo
             let mut ops = vec![
                 rooms::room_op(&tr, &key, MODULE_ROOM),
                 rooms::group_op(&g, &rooms::group_name(&key), &tr),
-                json!({ "op": "move", "id": id, "room": tr, "from": MODULE_ROOM }),
+                json!({ "op": "move", "id": id, "room": tr, "from": a2a }),
             ];
             for m in &members {
                 let mo = sys.get(m)?;
                 b.objects += 1;
-                ops.push(json!({ "op": "move", "id": m, "room": tr, "from": MODULE_ROOM }));
+                ops.push(json!({ "op": "move", "id": m, "room": tr, "from": a2a }));
                 ops.push(json!({ "op": "update", "id": m, "types": { "a2a:Member": { "teamName": name } } }));
                 let active =
                     attr(&mo, "a2a:Member", "state").and_then(Value::as_str) == Some("active");
@@ -360,7 +360,7 @@ fn one_message(
     if in_sender {
         // left by an interrupted run of an earlier version of this hook
         let mut ops = attachments_out_of_a2a(sys, a2a, &m, &own_box, b)?;
-        ops.push(json!({ "op": "remove", "id": id, "room": MODULE_ROOM }));
+        ops.push(json!({ "op": "remove", "id": id, "room": a2a }));
         sys.order(&Value::Array(ops))?;
         b.weight += 1;
         st.stats.cleaned += 1;
@@ -397,7 +397,7 @@ fn one_message(
         }
         let drooms = rooms::rooms_of(&dobj);
         if drooms.iter().any(|r| r == a2a) {
-            ops.push(json!({ "op": "move", "id": d, "room": rbox, "from": MODULE_ROOM }));
+            ops.push(json!({ "op": "move", "id": d, "room": rbox, "from": a2a }));
         } else if !drooms.contains(&rbox) {
             ops.push(json!({ "op": "place", "id": d, "room": rbox }));
         }
@@ -419,7 +419,7 @@ fn one_message(
     ops.extend(attachments_out_of_a2a(sys, a2a, &m, &own_box, b)?);
     // the marker: in the sender's mailbox and out of `a2a`, in the same order
     ops.push(json!({ "op": "place", "id": id, "room": own_box }));
-    ops.push(json!({ "op": "remove", "id": id, "room": MODULE_ROOM }));
+    ops.push(json!({ "op": "remove", "id": id, "room": a2a }));
     sys.order(&Value::Array(ops))?;
     b.weight += spent + step;
     st.stats.messages += 1;
@@ -439,7 +439,7 @@ fn attachments_out_of_a2a(
     for a in refs(m, "attachments") {
         b.objects += 1;
         if rooms::rooms_of(&sys.get(&a)?).iter().any(|r| r == a2a) {
-            ops.push(json!({ "op": "move", "id": a, "room": own_box, "from": MODULE_ROOM }));
+            ops.push(json!({ "op": "move", "id": a, "room": own_box, "from": a2a }));
         }
     }
     Ok(ops)
