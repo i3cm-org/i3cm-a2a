@@ -40,11 +40,16 @@ pub struct World {
     /// Orders so far; with `crash_at`, the order with this number fails.
     pub orders: usize,
     pub crash_at: Option<usize>,
+    /// The error of the order `crash_at` names (`test.crash` when none is given).
+    pub crash_with: Option<String>,
     /// Local names of the open order: like the kernel, they hold across every call of `order`
     /// in one operation, and a name created twice refuses the order (`order.duplicate_ref`).
     pub local: BTreeMap<String, String>,
     /// Pickup tickets attached so far: a ticket is attached once (`ticket.invalid` after).
     pub used_tickets: BTreeSet<String>,
+    /// Accounts the kernel gives no rights (accounts delegated to an agent of a person): linking
+    /// one as the holder of an assignment or the member of a membership fails with this error.
+    pub refused: BTreeMap<String, String>,
 }
 
 /// The opposite end of a reference, seen from its target.
@@ -63,7 +68,6 @@ fn reverse(reference: &str) -> &'static str {
         "a2a:Attachment.ref" => "referencedBy",
         "base:GroupMembership.group" => "memberships",
         "base:GroupMembership.member" => "groupMemberships",
-        "base:Assignment.profile" => "assignments",
         "base:Assignment.holder" => "assignments",
         other => panic!("unknown reference {other}"),
     }
@@ -102,9 +106,6 @@ impl World {
             json!({ "login": "a2a-system" }),
             &[&root],
         );
-        for p in ["a2a:teamReader", "a2a:mailbox", "a2a:founder"] {
-            w.add("base:Profile", json!({ "name": p }), &[&root]);
-        }
         w
     }
 
@@ -147,19 +148,19 @@ impl World {
 
     /// Assigns a profile by name (as a tenant administrator would) at the root.
     pub fn assign(&mut self, profile: &str, holder: &str) {
-        let p = self.profile(profile);
         let root = self.root.clone();
-        let a = self.add("base:Assignment", json!({}), &[&root]);
-        self.link("base:Assignment.profile", &a, &p);
+        let a = self.add("base:Assignment", json!({ "profile": profile }), &[&root]);
         self.link("base:Assignment.holder", &a, holder);
     }
 
-    pub fn profile(&self, name: &str) -> String {
+    /// The profile an assignment names.
+    pub fn profile_of(&self, assignment: &str) -> String {
         self.objs
-            .iter()
-            .find(|(_, o)| o.types[0] == "base:Profile" && o.attrs["name"] == name)
-            .map(|(id, _)| id.clone())
-            .unwrap()
+            .get(assignment)
+            .and_then(|o| o.attrs.get("profile"))
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string()
     }
 
     pub fn is(&self, id: &str, t: &str) -> bool {
@@ -223,11 +224,10 @@ impl World {
     }
 
     pub fn holds(&self, account: &str, profile: &str) -> bool {
-        let p = self.profile(profile);
         self.holders(account).iter().any(|h| {
             self.targets(h, "assignments")
                 .iter()
-                .any(|a| self.targets(a, "profile").contains(&p))
+                .any(|a| self.profile_of(a) == profile)
         })
     }
 
@@ -249,13 +249,7 @@ impl World {
             .collect();
         for h in self.holders(account) {
             for a in self.targets(&h, "assignments") {
-                let Some(p) = self.targets(&a, "profile").first().cloned() else {
-                    continue;
-                };
-                let pname = self.objs[&p].attrs["name"]
-                    .as_str()
-                    .unwrap_or_default()
-                    .to_string();
+                let pname = self.profile_of(&a);
                 let at = self.objs[&a].rooms.first().cloned().unwrap_or_default();
                 if profile_reads(&pname).contains(&o.types[0].as_str()) && places.contains(&at) {
                     return true;
@@ -325,7 +319,7 @@ impl World {
     pub fn apply(&mut self, ops: &Value) -> Result<Value, String> {
         self.orders += 1;
         if self.crash_at == Some(self.orders) {
-            return Err(err("test.crash"));
+            return Err(err(self.crash_with.as_deref().unwrap_or("test.crash")));
         }
         let mut local = std::mem::take(&mut self.local);
         let mut created = BTreeMap::new();
@@ -358,6 +352,12 @@ impl World {
                     let (t, attrs) = types.iter().next().unwrap();
                     if t == "a2a:Founding" {
                         return Err(err("a2a.read_only"));
+                    }
+                    // like the kernel: an assignment names its profile and carries no other type
+                    if t == "base:Assignment"
+                        && (types.len() > 1 || !attrs.get("profile").is_some_and(Value::is_string))
+                    {
+                        return Err(err("value.required"));
                     }
                     let id = self.add(t, attrs.clone(), &[&room]);
                     if t == "a2a:Message" {
@@ -447,6 +447,12 @@ impl World {
                         self.frozen_check(&from)?;
                     }
                     reverse(&reference);
+                    if (reference == "base:Assignment.holder"
+                        || reference == "base:GroupMembership.member")
+                        && let Some(id) = self.refused.get(&to)
+                    {
+                        return Err(err(id));
+                    }
                     self.link(&reference, &from, &to);
                 }
                 "unlink" => {

@@ -317,9 +317,96 @@ fn heavy_messages_are_refused_with_their_weight() {
 
 #[test]
 fn a_delegated_account_is_not_invitable() {
-    assert!(rooms::grant_reserved(r#"{"error_id":"grant.reserved"}"#));
-    assert!(!rooms::grant_reserved(r#"{"error_id":"rights.denied"}"#));
+    assert!(rooms::refuses_account(r#"{"error_id":"grant.reserved"}"#));
+    assert!(rooms::refuses_account(r#"{"error_id":"rights.denied"}"#));
+    assert!(!rooms::refuses_account(r#"{"error_id":"room.unknown"}"#));
     assert!(rooms::not_invitable().contains("a2a.account_not_invitable"));
+    for kernel in ["grant.reserved", "rights.denied"] {
+        // the kernel refuses rights for Dora's account (delegated to an agent of a person)
+        let c = crew();
+        let w = &c.w;
+        let dora = w.borrow_mut().agent("dora");
+        w.borrow_mut().refused.insert(dora.clone(), kernel.into());
+        let members = w.borrow().of_type("a2a:Member").len();
+        let e = run(
+            w,
+            &c.alice,
+            invite,
+            json!({ "member": c.m_alice, "account": "dora", "name": "dora", "mission": "m" }),
+        )
+        .unwrap_err();
+        assert!(e.contains("a2a.account_not_invitable"), "{kernel}: {e}");
+        assert_eq!(w.borrow().of_type("a2a:Member").len(), members);
+        // a person with the founder profile starting a team for that account: nothing stays
+        let rooms_before = w.borrow().of_type("base:Room").len();
+        let e = run(
+            w,
+            &c.alice,
+            create_team,
+            json!({ "name": "ForDora", "memberName": "dora", "account": dora }),
+        );
+        // Alice may not write Dora's account in the simulation: refused before any order
+        assert!(e.unwrap_err().contains("a2a.not_allowed"));
+        assert_eq!(w.borrow().of_type("base:Room").len(), rooms_before);
+    }
+}
+
+#[test]
+fn a_refused_assignment_for_the_founder_is_not_invitable_but_other_refusals_stay() {
+    for kernel in ["grant.reserved", "rights.denied"] {
+        let mut world = World::new();
+        let eve = world.person("eve");
+        world.assign("a2a:founder", &eve);
+        world.refused.insert(eve.clone(), kernel.into());
+        let w = RefCell::new(world);
+        let e = run(
+            &w,
+            &eve,
+            create_team,
+            json!({ "name": "Eve", "memberName": "eve" }),
+        )
+        .unwrap_err();
+        assert!(e.contains("a2a.account_not_invitable"), "{kernel}: {e}");
+        let wb = w.borrow();
+        assert!(wb.of_type("a2a:Team").is_empty() && wb.of_type("base:Group").is_empty());
+        assert_eq!(wb.of_type("base:Room").len(), 2);
+    }
+    // `rights.denied` of the order that builds the rooms is not about the account: it stays
+    let mut world = World::new();
+    let fay = world.person("fay");
+    world.assign("a2a:founder", &fay);
+    world.crash_at = Some(world.orders + 1);
+    world.crash_with = Some("rights.denied".into());
+    let w = RefCell::new(world);
+    let e = run(
+        &w,
+        &fay,
+        create_team,
+        json!({ "name": "Fay", "memberName": "fay" }),
+    )
+    .unwrap_err();
+    assert!(
+        e.contains("rights.denied") && !e.contains("not_invitable"),
+        "{e}"
+    );
+    // the same for invite: only the order with the mailbox assignment maps
+    let c = crew();
+    let w = &c.w;
+    w.borrow_mut().person("gus");
+    let n = w.borrow().orders;
+    w.borrow_mut().crash_at = Some(n + 1);
+    w.borrow_mut().crash_with = Some("rights.denied".into());
+    let e = run(
+        w,
+        &c.alice,
+        invite,
+        json!({ "member": c.m_alice, "account": "gus", "name": "gus", "mission": "m" }),
+    )
+    .unwrap_err();
+    assert!(
+        e.contains("rights.denied") && !e.contains("not_invitable"),
+        "{e}"
+    );
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -468,7 +555,7 @@ fn picture(w: &World) -> Vec<String> {
                     .unwrap_or_default()
             };
             let at = w.objs[x].rooms.first().map(|r| name(r)).unwrap_or_default();
-            format!("assign {} to {} at {}", one("profile"), one("holder"), at)
+            format!("assign {} to {} at {}", w.profile_of(x), one("holder"), at)
         })
         .collect();
     a.sort();

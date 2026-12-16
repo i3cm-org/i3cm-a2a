@@ -60,7 +60,7 @@ pub fn type_of_module_error(id: &str) -> &'static str {
         }
         "name_taken" | "already_in_team" => "name-taken",
         "not_allowed" | "not_your_member" => "wrong-token",
-        "no_clock" | "profile_missing" => "internal-error",
+        "no_clock" => "internal-error",
         _ => "invalid-input",
     }
 }

@@ -73,12 +73,12 @@ pub fn membership_ops(local: &str, group: &str, member: &str, room: &str) -> Vec
     ]
 }
 
-/// Order operations that assign the profile object `profile` to `holder` (an account or a group)
-/// at `room`: every right of the profile acts at that room.
+/// Order operations that assign the profile named `profile` (`<module>:<name>`) to `holder` (an
+/// account or a group) at `room`: every right of the profile acts at that room. The assignment
+/// names its profile as an attribute; it carries no other type and never changes.
 pub fn assignment_ops(local: &str, profile: &str, holder: &str, room: &str) -> Vec<Value> {
     vec![
-        json!({ "op": "create", "ref": local, "room": room, "types": { "base:Assignment": { "profileRooms": false } } }),
-        json!({ "op": "link", "reference": "base:Assignment.profile", "from": local, "to": profile }),
+        json!({ "op": "create", "ref": local, "room": room, "types": { "base:Assignment": { "profile": profile } } }),
         json!({ "op": "link", "reference": "base:Assignment.holder", "from": local, "to": holder }),
     ]
 }
@@ -156,13 +156,16 @@ pub fn team_group(sys: &dyn Host, team_key: &str, team_room: &str) -> Result<Str
     }
 }
 
-/// Whether an error of the kernel refuses an assignment or membership for the account it names
-/// (an account that is delegated to an agent of a person).
-pub fn grant_reserved(e: &str) -> bool {
+/// Whether an error of the kernel refuses rights for the account an order grants them to: an
+/// account delegated to an agent of a person (`grant.reserved`, or `rights.denied` for an
+/// assignment of such an account by anyone but its person). Only meaningful for the error of the
+/// order that creates the assignment or membership of that account: `rights.denied` anywhere
+/// else stays what it is.
+pub fn refuses_account(e: &str) -> bool {
     serde_json::from_str::<Value>(e)
         .ok()
         .and_then(|v| v.get("error_id").and_then(Value::as_str).map(String::from))
-        .is_some_and(|id| id == "grant.reserved")
+        .is_some_and(|id| id == "grant.reserved" || id == "rights.denied")
 }
 
 /// The answer for an account the module may not make a participant.

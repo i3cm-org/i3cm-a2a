@@ -193,19 +193,8 @@ fn id_of(o: &Value) -> String {
         .to_string()
 }
 
-fn profile(sys: &dyn Host, name: &str) -> Result<String, String> {
-    sys.query("base:Profile", &json!({ "equals": { "name": name } }))?
-        .as_array()
-        .and_then(|a| a.first())
-        .and_then(|p| p.get("id"))
-        .and_then(Value::as_str)
-        .map(String::from)
-        .ok_or_else(|| format!("profile {name} is missing in this tenant"))
-}
-
 /// Step 1. Answers whether the step is finished.
 fn teams(sys: &dyn Host, a2a: &str, st: &mut State, b: &mut Budget) -> Result<bool, String> {
-    let mut reader: Option<String> = None;
     loop {
         let items = page(sys, "a2a:Team", "key.exists()", &st.after)?;
         if items.is_empty() {
@@ -227,14 +216,6 @@ fn teams(sys: &dyn Host, a2a: &str, st: &mut State, b: &mut Budget) -> Result<bo
             if !b.fits(w) {
                 return Ok(false);
             }
-            let reader = match &reader {
-                Some(r) => r.clone(),
-                None => {
-                    let r = profile(sys, TEAM_READER)?;
-                    reader = Some(r.clone());
-                    r
-                }
-            };
             let key = attr(&full, "a2a:Team", "key")
                 .and_then(Value::as_str)
                 .unwrap_or_default()
@@ -260,7 +241,7 @@ fn teams(sys: &dyn Host, a2a: &str, st: &mut State, b: &mut Budget) -> Result<bo
                     ops.extend(rooms::membership_ops(&gm, &g, &acc, &tr));
                 }
             }
-            ops.extend(rooms::assignment_ops(&ar, &reader, &g, &tr));
+            ops.extend(rooms::assignment_ops(&ar, TEAM_READER, &g, &tr));
             sys.order(&Value::Array(ops))?;
             b.weight += w;
             st.stats.teams += 1;
@@ -271,7 +252,6 @@ fn teams(sys: &dyn Host, a2a: &str, st: &mut State, b: &mut Budget) -> Result<bo
 
 /// Step 2.
 fn members(sys: &dyn Host, a2a: &str, st: &mut State, b: &mut Budget) -> Result<bool, String> {
-    let mut mailbox: Option<String> = None;
     loop {
         let items = page(sys, "a2a:Member", "key.exists()", &st.after)?;
         if items.is_empty() {
@@ -296,14 +276,6 @@ fn members(sys: &dyn Host, a2a: &str, st: &mut State, b: &mut Budget) -> Result<
             if !b.fits(1) {
                 return Ok(false);
             }
-            let profile_id = match &mailbox {
-                Some(p) => p.clone(),
-                None => {
-                    let p = profile(sys, MAILBOX)?;
-                    mailbox = Some(p.clone());
-                    p
-                }
-            };
             let key = attr(&full, "a2a:Member", "key")
                 .and_then(Value::as_str)
                 .unwrap_or_default()
@@ -316,7 +288,7 @@ fn members(sys: &dyn Host, a2a: &str, st: &mut State, b: &mut Budget) -> Result<
             // 0.1 always bound a member to an account; one without is kept and counted, so that
             // its messages still find a mailbox, but nobody reads that mailbox
             match first_ref(&full, "account") {
-                Some(account) => ops.extend(rooms::assignment_ops(&am, &profile_id, &account, &mb)),
+                Some(account) => ops.extend(rooms::assignment_ops(&am, MAILBOX, &account, &mb)),
                 None => st.stats.orphans += 1,
             }
             sys.order(&Value::Array(ops))?;

@@ -240,26 +240,6 @@ fn module_room(sys: &dyn Host) -> Result<String, String> {
         .ok_or_else(|| "the module's room a2a is missing in this tenant".to_string())
 }
 
-/// The id of a profile object (`base:Profile`) by its name, to assign it.
-fn profile_id(sys: &dyn Host, name: &str) -> Result<String, String> {
-    let found = sys.query("base:Profile", &json!({ "equals": { "name": name } }))?;
-    found
-        .as_array()
-        .and_then(|a| a.first())
-        .and_then(|p| p.get("id"))
-        .and_then(Value::as_str)
-        .map(String::from)
-        .ok_or_else(|| {
-            error(
-                "a2a.profile_missing",
-                409,
-                "the module cannot find its profile in this tenant",
-                "Ask the operator to synchronise the module a2a in this tenant.",
-                json!({ "profile": name }),
-            )
-        })
-}
-
 /// The room a team lies in (its team room; `a2a` for a team of version 0.1 not yet moved).
 fn team_room(sys: &dyn Host, team: &str) -> Result<String, String> {
     rooms::only_room(&sys.get(team)?, team)
@@ -555,8 +535,6 @@ pub fn create_team(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Value
             team_slot(&format!("key:{team_key}"), &account_id),
         ),
     };
-    let reader = profile_id(sys, TEAM_READER)?;
-    let mailbox = profile_id(sys, MAILBOX)?;
     let mut ops = vec![
         rooms::room_op("tr", &team_key, MODULE_ROOM),
         rooms::group_op("g", &rooms::group_name(&team_key), "tr"),
@@ -567,13 +545,16 @@ pub fn create_team(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Value
         rooms::room_op("mb", &member_key, "tr"),
         json!({ "op": "place", "id": "member", "room": "mb" }),
     ];
-    ops.extend(rooms::assignment_ops("ar", &reader, "g", "tr"));
-    ops.extend(rooms::assignment_ops("am", &mailbox, &account_id, "mb"));
+    ops.extend(rooms::assignment_ops("ar", TEAM_READER, "g", "tr"));
+    let done = sys.order(&Value::Array(ops))?;
+    // the rights of the member's account in an order of their own, in the same operation: only a
+    // refusal of this order says that the kernel gives the account no rights
+    let mut grants = rooms::assignment_ops("am", MAILBOX, &account_id, "mb");
     if state == ACTIVE {
-        ops.extend(rooms::membership_ops("gm", "g", &account_id, "tr"));
+        grants.extend(rooms::membership_ops("gm", "g", &account_id, "tr"));
     }
-    let done = sys.order(&Value::Array(ops)).map_err(|e| {
-        if rooms::grant_reserved(&e) {
+    sys.order(&Value::Array(grants)).map_err(|e| {
+        if rooms::refuses_account(&e) {
             rooms::not_invitable()
         } else {
             e
@@ -654,19 +635,15 @@ pub fn invite(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Value, Str
     let team_obj = sys.get(&me.team)?;
     let team_name = attr_str(&team_obj, "a2a:Team", "name");
     let tr = team_room(sys, &me.team)?;
-    let mailbox = profile_id(sys, MAILBOX)?;
-    let mut ops = vec![
+    let ops = vec![
         json!({ "op": "create", "ref": "member", "room": tr, "types": { "a2a:Member": { "name": name, "key": key, "mission": mission, "state": INVITED, "slot": team_slot(&me.team, &account_id), "teamName": team_name } } }),
         json!({ "op": "link", "reference": "a2a:Member.team", "from": "member", "to": me.team }),
         json!({ "op": "link", "reference": "a2a:Member.account", "from": "member", "to": account_id }),
         rooms::room_op("mb", &key, &tr),
         json!({ "op": "place", "id": "member", "room": "mb" }),
     ];
-    ops.extend(rooms::assignment_ops("am", &mailbox, &account_id, "mb"));
     let done = sys.order(&Value::Array(ops)).map_err(|e| {
-        if rooms::grant_reserved(&e) {
-            rooms::not_invitable()
-        } else if kernel_error_id(&e).is_some_and(|id| id.ends_with("not_unique")) {
+        if kernel_error_id(&e).is_some_and(|id| id.ends_with("not_unique")) {
             error(
                 "a2a.already_in_team",
                 409,
@@ -674,6 +651,16 @@ pub fn invite(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Value, Str
                 "Call a2a:peers for the members of your team.",
                 json!({}),
             )
+        } else {
+            e
+        }
+    })?;
+    // the mailbox of the invited account in an order of its own, in the same operation: only a
+    // refusal of this order says that the kernel gives the account no rights
+    let grants = rooms::assignment_ops("am", MAILBOX, &account_id, "mb");
+    sys.order(&Value::Array(grants)).map_err(|e| {
+        if rooms::refuses_account(&e) {
+            rooms::not_invitable()
         } else {
             e
         }
@@ -722,7 +709,8 @@ pub fn join(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Value, Strin
     sys.order(&Value::Array(ops)).map_err(|e| {
         if kernel_error_id(&e).is_some_and(|id| id.ends_with("not_unique")) {
             agent_already_member()
-        } else if rooms::grant_reserved(&e) {
+        } else if kernel_error_id(&e).as_deref() == Some("grant.reserved") {
+            // an account delegated to an agent of a person joins nothing
             rooms::not_invitable()
         } else {
             e
