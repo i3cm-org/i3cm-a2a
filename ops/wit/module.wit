@@ -1,4 +1,4 @@
-// Exact copy of wit/module.wit of i3cm-org/i3cm-base at commit 8b9af4c (WIT i3cm:module@0.8.0, kernel 0.12).
+// Exact copy of wit/compat/module-0.8.0.wit of i3cm-org/i3cm-base at tag v0.12.6 (WIT i3cm:module@0.8.0).
 package i3cm:module@0.8.0;
 
 /// What the kernel offers module code: a handle on the open order, nothing more.

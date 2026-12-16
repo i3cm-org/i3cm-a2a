@@ -1,21 +1,19 @@
-import type { ProfileDef, OperationDef, HookDef, CarrierDef, FilterDef } from "@i3cm/lib";
+import type { ProfileDef, OperationDef, HookDef, CarrierDef, FilterDef, PageDef } from "@i3cm/lib";
 
-export const module = { name: "a2a", requires: ["base"], version: "0.2.0" };
+export const module = { name: "a2a", requires: ["base"], version: "0.2.0", minKernel: "0.12.6" };
 
 /** The module's own room. Below it the module's carrier creates, at run time, one room per team
  * and below each team room one room per member (its mailbox). Rights act at these rooms: nothing
  * of the module carries a condition. */
 export const rooms: string[] = ["a2a"];
 
-/** Who a profile is meant for (kernel 0.12): `person` is assigned to people by hand, `account` to
- * drones and carriers, `data` arises from data (the module's code assigns it). */
-type Assign = "person" | "account" | "data";
-
-/** Profiles. The data profiles name the room `a2a`; the module assigns them at a team room or a
- * mailbox room, where every right of the profile acts at that room. No user profile carries
+/** Profiles. `assign` says who a profile is meant for: `person` is assigned to people by hand,
+ * `account` to carriers, `data` arises from data (the module's code assigns it). The data profiles
+ * name the room `a2a`; the module assigns them by name at a team room or a mailbox room, where
+ * every right of the profile acts at that room. No user profile carries
  * `grant`, `place`, `remove`, `write`, `delete`, `freeze` or a block: users change nothing
  * directly, everything goes through the module's operations. */
-export const profiles: (ProfileDef & { assign?: Assign })[] = [
+export const profiles: ProfileDef[] = [
   /** Assigned at a team room to the team's group: the active members read the team and its
    * members. Messages are not named, so this profile reaches no mailbox content. */
   { name: "teamReader", assign: "data", rights: [
@@ -32,12 +30,13 @@ export const profiles: (ProfileDef & { assign?: Assign })[] = [
     { sign: "+", art: ["create"], types: ["a2a:Founding"], room: "a2a" },
   ] },
   /** The module's own account: builds team and mailbox rooms, groups and assignments, writes and
-   * freezes the module's objects, reads accounts to bind members. */
+   * freezes the module's objects, reads accounts to bind members. `grant` on memberships is what
+   * the kernel asks for to create and to delete one. */
   { name: "system", assign: "account", selfService: "Only the module's own account holds it: it binds members to accounts and messages to mailboxes inside the module's operations, which check who asks.", rights: [
     { sign: "+", art: ["read", "write", "create", "place", "remove", "freeze"], types: ["a2a:Team", "a2a:Member", "a2a:Message", "a2a:Delivery", "a2a:Attachment", "a2a:Founding"], room: "a2a" },
     { sign: "+", art: ["read", "create", "place", "remove"], types: ["base:Room"], room: "a2a" },
     { sign: "+", art: ["read", "create", "grant"], types: ["base:Group"], room: "a2a" },
-    { sign: "+", art: ["read", "grant", "delete"], types: ["base:GroupMembership"], room: "a2a" },
+    { sign: "+", art: ["read", "grant"], types: ["base:GroupMembership"], room: "a2a" },
     { sign: "+", art: ["grant"], types: ["base:Assignment"], room: "a2a" },
     { sign: "+", art: ["read"], types: ["base:Account", "base:AgentAccount", "base:PersonAccount", "base:DroneAccount", "base:Room"], room: "root" },
   ] },
@@ -70,17 +69,9 @@ export const filters: Record<string, FilterDef> = {
   inbox: { type: "a2a:Delivery", where: "state = 'open'" },
 };
 
-/** Pages of the module (kernel 0.12, pages per level). */
-interface PageDef {
-  name: string;
-  level: "work" | "self" | "useradmin" | "moduleadmin" | "tenantadmin" | "operator";
-  titleKey: string;
-  order?: number;
-  requires?: { profiles?: string[]; may?: { art: string; type: string; room: string }; tenantAdmin?: boolean };
-}
-
+/** Pages of the module, per level; within a level they appear in the order declared here. */
 export const pages: PageDef[] = [
-  { name: "main", level: "work", titleKey: "a2a-page-main", order: 0,
+  { name: "main", level: "work", title: "Mailbox and teams", titleKey: "a2a-page-main",
     requires: { profiles: ["a2a:mailbox", "a2a:teamReader", "a2a:founder"] } },
 ];
 

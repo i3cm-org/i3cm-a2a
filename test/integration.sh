@@ -8,8 +8,8 @@
 # MCP client of simple-a2a (schlingensiepen/simple-a2a at $SA2A_REF, public, read only).
 # Leaves nothing running.
 #
-#   KERNEL_REF  branch, tag or commit of the kernel (default: the pinned commit of the kernel's
-#               0.12 line that this version was built against)
+#   KERNEL_REF  branch, tag or commit of the kernel (default: the commit of the kernel's tag
+#               v0.12.6, which this version is built against)
 #   SA2A_REF    tag or commit of simple-a2a (default v0.1.1)
 #   PORT        port of the server on 127.0.0.1 (configurable default 18811)
 #   PG_PORT     port of PostgreSQL on 127.0.0.1 (configurable default 18812)
@@ -17,7 +17,7 @@
 set -eu
 
 here=$(cd "$(dirname "$0")/.." && pwd)
-ref=${KERNEL_REF:-03098c1302dd7ca35dd35dba8e1d244f574dd719}
+ref=${KERNEL_REF:-114a680486b83d58c07979291dc8bb4e724f5611}
 port=${PORT:-18811}
 pg_port=${PG_PORT:-18812}
 gw_port=${GW_PORT:-18813}
