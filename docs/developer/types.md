@@ -89,7 +89,7 @@ every mailbox it reaches.
 | `name` | `string` | file name, or the label of the referenced message; 1–256 characters, unique within the message without regard to case |
 | `position` | `Int` | position in the list, from 0 |
 | `size` | `Int`, optional | bytes of the file, or the total size of the referenced message when it was sent |
-| `message` | `Ref<Message, "attachments">` | `@partOf`: a part of the message; its rights come from the mailbox rooms it is placed in |
+| `message` | `Ref<Message, "attachments">` | `@partOf @inheritsRights`: a part of the message; every right on the message reaches it, as in 0.1, and its rights come from the mailbox rooms it is placed in |
 | `ref` | `Ref<Message, "referencedBy">`, optional | the referenced message |
 
 Read a file with `GET /v1/objects/{attachment id}/content`; the attachment's id is the `file_id`

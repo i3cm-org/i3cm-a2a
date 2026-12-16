@@ -1,4 +1,4 @@
-import { ns, indexed, unique, texts, hasContent, partOf, autoFreeze, Ref, DateTime, Enum, Int } from "@i3cm/lib";
+import { ns, indexed, unique, texts, hasContent, partOf, inheritsRights, autoFreeze, Ref, DateTime, Enum, Int } from "@i3cm/lib";
 import { Account } from "@i3cm/base";
 
 /** A team: members that write to each other. Member names are unique per team. */
@@ -82,7 +82,9 @@ export class Attachment {
   position!: Int;
   /** Bytes: of the file, or the total size of the referenced message when it was sent. */
   size?: Int;
-  @partOf message!: Ref<Message, "attachments">;
+  /** A part of its message: every right on the message reaches it, as in 0.1 (declared, so that the
+   * upgrade does not widen it). */
+  @partOf @inheritsRights message!: Ref<Message, "attachments">;
   ref?: Ref<Message, "referencedBy">;
 }
 

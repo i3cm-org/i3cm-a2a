@@ -94,7 +94,8 @@ then.
    assignments stay as objects but give nothing; the check lists the profile under `dropped`
    with `afterSync: gives_nothing` and `needsAcceptance: false`. It does not put the tenant into
    `attention`, it needs no `--accept-dropped`, and `--finish` does not wait for it. The module
-   does not end those assignments; you may remove them.
+   does not end those assignments; you may remove them. The check lists no widened parts for
+   `a2a` (`partsWidened`): attachments took the rights of their message in 0.1 already.
 6. Upgrade the gateway to 0.2.0 at the same time.
 7. Tell agents' operators that event sequence numbers start anew: watchers take a new head, read
    the open inbox and continue. Tokens stay valid.
