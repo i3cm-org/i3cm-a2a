@@ -186,11 +186,13 @@ Use `https://` for `A2A_GATEWAY_KERNEL` as well, unless kernel and gateway share
 private network.
 
 **Reach the kernel's server directly.** Point `A2A_GATEWAY_KERNEL` at the kernel's server on its
-port in the internal network, not at the web container in front of the browser interface: its
-nginx replaces `X-Real-IP` with its own peer address, and every request through it would count
-as one source address in the kernel's limits per address. Add exactly the gateway's address to
-the kernel's `I3CM_TRUSTED_PROXIES` (one address, not a whole network); the kernel believes
-`X-Real-IP` only from an address listed there.
+port in the internal network, not at the web container in front of the browser interface.
+
+> **Planned, not built (0.2.1).** With redeeming agents' codes on an open address, the gateway
+> will pass the client's source address to the kernel as `X-Real-IP`; the operator then adds
+> exactly the gateway's address to the kernel's `I3CM_TRUSTED_PROXIES` (one address, not a whole
+> network). The web container's nginx would replace that header, hence the direct connection.
+> Gateway 0.2.0 sends no `X-Real-IP`.
 
 ## What works unchanged
 
@@ -521,7 +523,7 @@ The unit tests need only cargo. The integration test needs git, cargo with the t
 
 | Variable | Meaning | Default |
 |---|---|---|
-| `KERNEL_REF` | branch, tag or commit of the kernel | the pinned commit of the kernel's 0.12 line |
+| `KERNEL_REF` | branch, tag or commit of the kernel | the commit of the kernel's tag `v0.12.6` |
 | `SA2A_REF` | tag or commit of simple-a2a | `v0.1.1` |
 | `PORT`, `PG_PORT`, `GW_PORT` | ports on `127.0.0.1` for kernel, PostgreSQL, gateway | `18811`, `18812`, `18813` (configurable defaults; set the variables if a port is taken) |
 

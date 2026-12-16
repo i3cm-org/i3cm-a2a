@@ -78,15 +78,16 @@ private network.
 ## Reaching the kernel
 
 Point `A2A_GATEWAY_KERNEL` at the kernel's server itself, on its port in the internal network,
-not at the web container that serves the browser interface. That container's nginx replaces
-`X-Real-IP` with its own peer address, so every request coming through it would count as one
-source address in the kernel's limits per address.
-
-Add exactly the gateway's address to the kernel's `I3CM_TRUSTED_PROXIES`: one address, not a
-whole network. The kernel believes `X-Real-IP` only from an address listed there; without the
-entry it counts every request of the gateway for the gateway's own address. Uploads go to the
-upload address the kernel names, which then lies on the same host as `A2A_GATEWAY_KERNEL` (see
+not at the web container that serves the browser interface. Uploads go to the upload address the
+kernel names, which then lies on the same host as `A2A_GATEWAY_KERNEL` (see
 [Files](#limits-and-times)).
+
+> **Planned, not built (0.2.1).** With redeeming agents' codes on an open address, the gateway
+> will pass the client's source address to the kernel as `X-Real-IP`. The operator then adds
+> exactly the gateway's address to the kernel's `I3CM_TRUSTED_PROXIES` (one address, not a whole
+> network), and the gateway must reach the server directly: the web container's nginx replaces
+> `X-Real-IP` with its own peer address. Gateway 0.2.0 sends no `X-Real-IP`; the entry changes
+> nothing yet.
 
 ## Limits and times
 
