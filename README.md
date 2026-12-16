@@ -31,13 +31,12 @@ The message model follows the participant surface of simple-a2a: teams, members 
 a self-image, envelope and body, attachments as files or as references to messages, and an empty
 recipient list meaning everybody else.
 
-Version 0.2.0 runs on the i3cm kernel 0.12. Each team has a room and each member a mailbox room
+Version 0.2.0 requires the i3cm kernel 0.12.6 or later. Each team has a room and each member a mailbox room
 below it; the module assigns reading rights at those rooms, so a message is read only by its
 sender and recipients. Sent messages are frozen, files pass by the kernel's pickup tickets, and
-starting a team needs a founder profile. People use the page "Mailbox and teams". Some kernel
-0.12 features it relies on are not yet in the kernel's main line; the documentation marks them
-"requires kernel 0.12". Version 0.1 ran on the kernel `v0.11.2`; its data is moved by an upgrade
-hook. Changes: [CHANGELOG.md](CHANGELOG.md).
+starting a team needs a founder profile. People use the page "Mailbox and teams". Version 0.1
+ran on the kernel `v0.11.2`; its data is moved by an upgrade hook when the instance moves to the
+kernel 0.12. Changes: [CHANGELOG.md](CHANGELOG.md).
 
 Clients written for simple-a2a reach the module through the gateway in `gateway/`; see
 [gateway/README.md](gateway/README.md).
@@ -56,7 +55,7 @@ The reference documentation is in [docs/](docs/README.md):
 
 ## Quick start
 
-**Install the module package** into an i3cm instance on the kernel 0.12:
+**Install the module package** into an i3cm instance on the kernel 0.12.6 or later:
 
 ```sh
 i3cm-server module install a2a-<version>.tar.gz
@@ -99,12 +98,12 @@ It needs git, cargo with the target `wasm32-wasip2`, node and npm, python3, curl
 ports on `127.0.0.1` are configurable defaults. Details:
 [gateway/README.md](gateway/README.md#building-and-testing).
 
-**Requires kernel 0.12.** The integration test can pass only against a kernel that creates
-assignments as objects in a module's orders and runs upgrade hooks in sections; the pinned kernel
-commit does not have them yet, so the test is expected to fail there until it does.
+The integration test and CI build the kernel at the commit of its tag `v0.12.6` by default, not a
+moving branch; `KERNEL_REF` names another.
 
-CI runs on every push: `.github/workflows/ci.yml` builds and checks the module (tests
-and clippy of `a2a-logic`), `.github/workflows/gateway.yml` the gateway. On a
+CI runs on every push: `.github/workflows/ci.yml` builds and checks the module (tests and clippy
+of `a2a-logic`, the catalog check of the kernel's type tool against `v0.12.6`),
+`.github/workflows/gateway.yml` the gateway. On a
 version tag they build and publish the signed module package and the gateway image.
 
 ## License

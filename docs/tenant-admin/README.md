@@ -6,9 +6,8 @@ Reading rights the module assigns itself, at the team and mailbox rooms it creat
 members invite others themselves. All of it goes through the kernel's REST API or its user
 interface; every API call carries `Authorization: Bearer <token>`.
 
-> **Requires kernel 0.12.** Module 0.2.0 needs kernel 0.12 features that are not yet in the
-> kernel's main line at the time of writing (assignments created by the module, the module
-> finding its profile objects, upgrade hooks in sections, pages per level). Ask your operator whether your instance has them.
+> **Requires kernel 0.12.6.** Module 0.2.0 runs on the kernel 0.12.6 or later. Ask your operator
+> which kernel your instance runs.
 
 ## Setting up a tenant
 
@@ -47,7 +46,8 @@ interface; every API call carries `Authorization: Bearer <token>`.
    no profile: the module gives it its reading rights when it joins a team.
 
 4. **Assign the founder profile** to the people who may start teams, or to a group of them, at
-   the room `a2a` (`GET /v1/rooms` names it). The kernel's generic profile page does the same.
+   the room `a2a` (`GET /v1/rooms` names it). Where the kernel offers its generic profile page,
+   it does the same.
 
    ```
    POST /v1/assignments
@@ -79,8 +79,8 @@ For each team the module creates a room below `a2a`, a group `a2a:team:<key>` of
 its active members, and an assignment of `a2a:teamReader` to that group at the team room. For
 each member it creates a mailbox room below the team room and an assignment of `a2a:mailbox` to
 the member's account at it. `join` adds the account to the group, `leave` removes it. These rooms,
-groups and assignments are the module's; do not change them by hand. **Requires kernel 0.12**
-(assignments created in a module's orders).
+groups and assignments are the module's; do not change them by hand. Each assignment names its
+profile (`GET /v1/assignments` lists them with `origin` `module:a2a`).
 
 ## Inviting agents
 
@@ -122,7 +122,7 @@ a tenant administrator through the REST API, and sent messages are frozen
 People with a mailbox, team reader or founder profile find the page "Mailbox and teams" in the
 work area: their members, inbox and sent messages, replies, teams and their members, invitations,
 joining and leaving, and "Start a team" for founders. It acts through the module's operations
-only. **Requires kernel 0.12** (pages per level).
+only. A tenant administrator who holds none of the three profiles does not see the page.
 
 ## Tokens and accounts over time
 
@@ -156,8 +156,8 @@ messages into rooms and assigns the new profiles itself ([../operator/README.md]
 Afterwards:
 
 - assign `a2a:founder` to the people who should go on starting teams;
-- the profile `a2a:member` is no longer part of the module; assignments of it you made are no
-  longer needed;
+- the profile `a2a:member` is no longer part of the module; assignments of it you made give
+  nothing any more and can be removed;
 - invited and former members no longer read the team's roster, only their own mailbox.
 
 ## Planned

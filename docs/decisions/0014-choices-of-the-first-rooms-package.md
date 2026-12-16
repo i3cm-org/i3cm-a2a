@@ -26,9 +26,8 @@ module's rights, so they are recorded here.
 3. **The carrier holds the rights the kernel checks for what it builds**, beside `grant` on
    assignments, groups and memberships: `create` and `read` on `base:Group` (it creates and finds
    the team's group), `read` on `base:GroupMembership` (it finds the membership to end on
-   `leave`) and `delete` on `base:GroupMembership`, all in the room `a2a`. Ending a membership by
-   `delete` is **pending kernel confirmation**: the kernel may end memberships through `grant`
-   alone, in which case `delete` goes. It holds nothing outside `a2a` but reading accounts and
+   `leave`), all in the room `a2a`. The kernel creates and deletes memberships with the right
+   `grant` alone, so the carrier holds no `delete` on `base:GroupMembership`. It holds nothing outside `a2a` but reading accounts and
    rooms at the root.
 4. **Attachments of messages of 0.1 move into the sender's mailbox** in the order that marks the
    message as moved, so that upgraded and new attachments lie alike: of their own in the sender's

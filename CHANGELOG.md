@@ -2,7 +2,8 @@
 
 ## 0.2.0 (unreleased)
 
-Stage 2, first package: the module on the i3cm kernel 0.12 (WIT world `i3cm:module@0.8.0`).
+Stage 2, first package: the module on the i3cm kernel 0.12.6 or later (`minKernel: "0.12.6"`, WIT
+world `i3cm:module@0.8.0`).
 
 ### Changed
 
@@ -31,20 +32,21 @@ Stage 2, first package: the module on the i3cm kernel 0.12 (WIT world `i3cm:modu
   new rooms in resumable sections and freezes the messages; a restarted upgrade continues where
   it stopped; members without an account are counted, not fatal.
 - Page "Mailbox and teams" in the user interface.
-- Type `a2a:Founding`, errors `a2a.account_not_invitable`, `a2a.profile_missing` and
-  `a2a.rooms_inconsistent` (rooms or groups changed by hand).
+- Type `a2a:Founding`, errors `a2a.account_not_invitable` and `a2a.rooms_inconsistent` (rooms
+  or groups changed by hand).
 
 - Decision record 0014: the choices of this package that go beyond the stage 2 design.
 - `test/scenario.py`, `test/gateway.py` and `test/integration.sh` use upload tokens, pickup
-  tickets and the founder profile, and build a pinned commit of the kernel's 0.12 line by default
-  (CI uses the same pin).
+  tickets and the founder profile, and build the kernel at its tag `v0.12.6` by default (CI uses
+  the same pin).
 
 ### Notes
 
-- Parts of 0.2.0 need kernel 0.12 features not yet in the kernel's main line (assignments in a
-  module's orders, finding profile objects, upgrade hooks in sections, pages per level); the documentation
-  marks them "requires kernel 0.12".
-
+- Assignments name their profile by name; the carrier holds `grant`, not `delete`, on group
+  memberships. `a2a.account_not_invitable` is given only when the kernel refuses the assignment or
+  membership of the target account itself.
+- On the move to the kernel 0.12 the old profile `a2a:member` gives nothing; the kernel's
+  `upgrade-012` lists it as dropped without needing acceptance.
 - After the upgrade the kernel's event sequence numbers start anew: watchers take a new head,
   read the open inbox and continue.
 - Upgrade the gateway together with the module.

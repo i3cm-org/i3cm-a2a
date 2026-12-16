@@ -185,6 +185,13 @@ The proxy must:
 Use `https://` for `A2A_GATEWAY_KERNEL` as well, unless kernel and gateway share a host or a
 private network.
 
+**Reach the kernel's server directly.** Point `A2A_GATEWAY_KERNEL` at the kernel's server on its
+port in the internal network, not at the web container in front of the browser interface: its
+nginx replaces `X-Real-IP` with its own peer address, and every request through it would count
+as one source address in the kernel's limits per address. Add exactly the gateway's address to
+the kernel's `I3CM_TRUSTED_PROXIES` (one address, not a whole network); the kernel believes
+`X-Real-IP` only from an address listed there.
+
 ## What works unchanged
 
 Two clients of simple-a2a are run against the gateway by the integration test, as they are
@@ -392,7 +399,7 @@ a2a.not_joined` arrives as `400 invalid-input` with `a2a_error: a2a.not_joined`.
 | `invalid-input` | 400 | a malformed request; every other `a2a.*` error, `a2a.account_not_invitable` and `a2a.rooms_inconsistent` among them; any other 400, 409 or 422 of the kernel |
 | `too-large` | 413 | a body over the gateway's limit; `a2a.too_long`, `a2a.subject_too_long`, `a2a.body_too_large`, `a2a.message_too_big`; a 413 of the kernel |
 | `unavailable` | 503 | the tenant or the module is being upgraded (`tenant.upgrade_pending`, `module.upgrade_pending`), or the tenant stayed busy after one retry (`tenant.busy`, `order.retry`); with `Retry-After: 30` |
-| `internal-error` | 500 | the kernel was not reached or answered something else, for example `503 tenant.syncing`; `a2a.no_clock`, `a2a.profile_missing`; the gateway is busy (with `Retry-After: 30`) |
+| `internal-error` | 500 | the kernel was not reached or answered something else, for example `503 tenant.syncing`; `a2a.no_clock`; the gateway is busy (with `Retry-After: 30`) |
 
 The meaning of each `a2a.*` id is listed in the [module's error list](../docs/developer/errors.md#errors-of-the-module).
 
@@ -502,8 +509,8 @@ The unit tests need only cargo. The integration test needs git, cargo with the t
 
 `test/integration.sh`
 
-1. clones the kernel (`i3cm-org/i3cm-base`) and checks out `KERNEL_REF` (default: a pinned
-   commit of the kernel's 0.12 line), and clones simple-a2a
+1. clones the kernel (`i3cm-org/i3cm-base`) and checks out `KERNEL_REF` (default: the commit
+   of the kernel's tag `v0.12.6`), and clones simple-a2a
    and checks out `v0.1.1`. simple-a2a is only read: the watcher is taken from its guide, the
    MCP client is run from its checkout;
 2. builds the kernel's server, the module and the gateway;
@@ -511,10 +518,6 @@ The unit tests need only cargo. The integration test needs git, cargo with the t
 4. runs `test/scenario.py` against the kernel (the module's scenario);
 5. starts the gateway on `127.0.0.1` (port `GW_PORT`) and runs `test/gateway.py` through it;
 6. stops everything. Its work is in `test/.work/`, which git ignores.
-
-**Requires kernel 0.12.** The integration test can pass only against a kernel that creates
-assignments as objects in a module's orders and runs upgrade hooks in sections; the pinned kernel
-commit does not have them yet, so the test is expected to fail there until it does.
 
 | Variable | Meaning | Default |
 |---|---|---|

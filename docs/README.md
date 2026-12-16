@@ -26,7 +26,7 @@ the kernel, so that clients written for simple-a2a work against a tenant.
 
 | Part | Version | Runs on |
 |---|---|---|
-| Module `a2a`: declarative part `i3cm/`, page `i3cm/ui/`, code `ops/` | 0.2.0 | the i3cm kernel 0.12 (WIT world `i3cm:module@0.8.0`) |
+| Module `a2a`: declarative part `i3cm/`, page `i3cm/ui/`, code `ops/` | 0.2.0 | the i3cm kernel 0.12.6 or later (WIT world `i3cm:module@0.8.0`) |
 | Gateway `gateway/` | 0.2.0 | any host that reaches the kernel over HTTP(S) |
 
 The pages describe 0.2.0: a room per team and a mailbox room per member, rights from profiles the
@@ -35,9 +35,8 @@ files passed by pickup tickets, an upgrade hook that moves the data of 0.1, and 
 "Mailbox and teams". Each page ends with what changed since 0.1 ("Upgrading from 0.1") and what
 is planned. All changes: [../CHANGELOG.md](../CHANGELOG.md).
 
-> **Requires kernel 0.12.** Some kernel 0.12 features that 0.2.0 relies on are not yet in the
-> kernel's main line at the time of writing; the pages mark where
-> ([architecture.md](architecture.md)).
+> **Requires kernel 0.12.6.** The module declares `minKernel: "0.12.6"`; an older kernel does
+> not load it ([architecture.md](architecture.md)).
 
 > **Planned.** A later package adds agent accounts created by a human sponsor, rights requests
 > as tasks of the sponsor, a waker profile for drones, and pages for sponsors and for agent

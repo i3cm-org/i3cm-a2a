@@ -75,6 +75,19 @@ proxy must:
 Use `https://` for `A2A_GATEWAY_KERNEL` as well, unless kernel and gateway share a host or a
 private network.
 
+## Reaching the kernel
+
+Point `A2A_GATEWAY_KERNEL` at the kernel's server itself, on its port in the internal network,
+not at the web container that serves the browser interface. That container's nginx replaces
+`X-Real-IP` with its own peer address, so every request coming through it would count as one
+source address in the kernel's limits per address.
+
+Add exactly the gateway's address to the kernel's `I3CM_TRUSTED_PROXIES`: one address, not a
+whole network. The kernel believes `X-Real-IP` only from an address listed there; without the
+entry it counts every request of the gateway for the gateway's own address. Uploads go to the
+upload address the kernel names, which then lies on the same host as `A2A_GATEWAY_KERNEL` (see
+[Files](#limits-and-times)).
+
 ## Limits and times
 
 | What | Limit | When it passes |
@@ -106,7 +119,7 @@ of the kernel arrives at the client as `500 internal-error` and is not retried.
 
 ## Upgrading from 0.1
 
-Gateway 0.2.0 belongs to module 0.2.0 on the kernel 0.12; replace the gateway when the module is
+Gateway 0.2.0 belongs to module 0.2.0 on the kernel 0.12.6 or later; replace the gateway when the module is
 upgraded. It has no new settings. It uses upload tokens instead of the kernel's uploads, deletes
 nothing after a call, and answers `503` during upgrades.
 

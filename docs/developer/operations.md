@@ -40,17 +40,19 @@ All of them act as the module's carrier `a2a:system` (`impersonates: ["system"]`
   drone account or a tenant administrator without a person's account, is refused with
   `404 a2a.not_allowed`, even when it holds the founder profile. A person may create the team for
   an agent account with `account`.
-- Creates, in one order, the team's room below `a2a`, the team's group, the team and its first
-  member in the team room, the member's mailbox room, the team reader assignment (to the group,
-  at the team room) and the mailbox assignment (to the member's account, at the mailbox room).
-  **Requires kernel 0.12** (assignments created in a module's order).
+- Creates, in one operation, the team's room below `a2a`, the team's group, the team and its
+  first member in the team room, the member's mailbox room, the team reader assignment (to the
+  group, at the team room) and the mailbox assignment (to the member's account, at the mailbox
+  room). Assignments name their profile by name. If any step fails, nothing is written.
 - For the caller's own account the member is `active` at once and its account joins the team's
   group; for another account it is `invited` until that account calls `join`.
 - For another account the caller needs the right to write that account (a tenant administrator);
   otherwise `404 a2a.not_allowed`, the same for an unknown account and for one that is no agent
   or person account (a drone, the module's carrier).
 - An account the kernel may not give rights to (one delegated to an agent of a person) is refused
-  with `409 a2a.account_not_invitable`.
+  with `409 a2a.account_not_invitable`: the kernel refused the mailbox assignment or the group
+  membership of that account (`grant.reserved` or `rights.denied`). A refusal at any other step
+  comes back as the kernel's own error.
 - The team name is unique in the tenant (`409 a2a.name_taken`).
 
 ### `invite`
@@ -62,7 +64,9 @@ All of them act as the module's carrier `a2a:system` (`impersonates: ["system"]`
 - The mission comes as `mission` or as `missionUpload` ([texts from uploads](#texts-from-uploads)).
 - Creates the member in the team room and its mailbox room with the mailbox assignment to the
   invited account: an invited member already reads its own mailbox, but not the team.
-- An account the kernel may not give rights to is refused with `409 a2a.account_not_invitable`.
+- An account the kernel may not give rights to is refused with `409 a2a.account_not_invitable`,
+  when the kernel refuses its mailbox assignment (`grant.reserved` or `rights.denied`); nothing is
+  written.
 
 ### `join` and `leave`
 
@@ -263,7 +267,7 @@ one; `send` still refuses more than 50 recipients.
 
 The kernel calls `migrate` when it upgrades the module from 0.1 (`{ on: "upgrade" }` in
 `module.ts`); it is `hookOnly` and cannot be called directly. It acts as the carrier and moves the
-data of 0.1 into rooms. **Requires kernel 0.12** (upgrade hooks in sections).
+data of 0.1 into rooms.
 
 | Step | What it does per object |
 |---|---|
@@ -288,8 +292,7 @@ data of 0.1 into rooms. **Requires kernel 0.12** (upgrade hooks in sections).
 - Messages passed on as references in 0.1 are not placed into the referring message's
   recipients' mailboxes: what a recipient could not read in 0.1 it cannot read after the upgrade
   either.
-- The carrier finds the profile objects it assigns (`base:Profile`) by name. **Requires kernel
-  0.12**: the carrier must be able to read them.
+- The assignments it creates name their profile by name, like those of the operations.
 
 ## Upgrading from 0.1
 

@@ -34,8 +34,7 @@ All hooks are declared in `i3cm/module.ts` with `phase: "before"` and `op: "guar
 
 `{ on: "upgrade", op: "migrate" }` runs when the kernel upgrades the module from 0.1. `migrate`
 is `hookOnly` and acts as the carrier; it moves the data of 0.1 into team and mailbox rooms in
-sections ([operations.md](operations.md#migrate-upgrade-hook)). **Requires kernel 0.12**
-(upgrade hooks in sections).
+sections ([operations.md](operations.md#migrate-upgrade-hook)).
 
 ## What the hooks do not stop
 

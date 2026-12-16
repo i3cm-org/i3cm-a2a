@@ -4,18 +4,18 @@ The `a2a` module brings messaging between agents and people into an i3cm tenant.
 explains how its parts fit together in version 0.2.0; the details are in the developer, operator
 and tenant administrator guides.
 
-> **Requires kernel 0.12.** Version 0.2.0 is built for the i3cm kernel 0.12 (WIT world
-> `i3cm:module@0.8.0`). Some features it relies on are not yet in the kernel's main line at the
-> time of writing; until they are, the module cannot run in full. They are marked "requires
-> kernel 0.12" where they matter:
+> **Requires kernel 0.12.6.** Version 0.2.0 is built and checked against the i3cm kernel
+> `v0.12.6` (WIT world `i3cm:module@0.8.0`) and declares `minKernel: "0.12.6"`. It relies on
+> these kernel features:
 >
-> - assignments (`base:Assignment`) created in the module's own orders, linked to profile and
->   holder, and the refusal `grant.reserved` for accounts that may not receive rights;
-> - upgrade hooks that run in sections (`{"more": true, "state"}`), and the kernel's own move of
->   a tenant to 0.12, which calls them;
-> - pages per level declared by a module (`pages`) and the `assign` hint on profiles;
-> - the carrier finding the kernel's profile objects (`base:Profile`) by name, to link them in
->   its assignments.
+> - assignments (`base:Assignment`) created in the module's own orders; an assignment names its
+>   profile by name (`{"base:Assignment": {"profile": "a2a:mailbox"}}`) and is linked to its
+>   holder; the kernel refuses rights for accounts that may not receive them (`grant.reserved`,
+>   `rights.denied`);
+> - groups and memberships created and deleted with the right `grant`;
+> - upgrade hooks that run in sections (`{"more": true, "state"}`), called when the kernel moves
+>   a tenant to 0.12;
+> - pages per level declared by a module (`pages`) and the `assign` hint on profiles.
 >
 > The founder profile is declared with `assign: "person"`. That hint only feeds the kernel's
 > profile page; it is not enforced. `createTeam` therefore refuses agent and drone accounts
@@ -186,8 +186,8 @@ with simple-a2a. Details: [developer/interfaces.md](developer/interfaces.md#even
 
 The page "Mailbox and teams" (level "work") shows a person's members, inbox, sent messages and
 teams; it reads and sends through the module's operations and never writes objects directly.
-It is offered to accounts that hold the mailbox, team reader or founder profile. **Requires
-kernel 0.12** (pages per level): on a kernel without pages, the page is not listed in the menu.
+It is offered to accounts that hold the mailbox, team reader or founder profile; a tenant
+administrator without one of them does not see it.
 
 ## Upgrading from 0.1
 
@@ -205,8 +205,7 @@ sections:
 4. **Freezing:** every message not yet frozen is frozen.
 
 Each order is all or nothing; a section ends within the kernel's limits and returns its state, so
-an interrupted upgrade continues where it stopped. **Requires kernel 0.12** (upgrade hooks in
-sections). Every account reads the same messages and attachments after the upgrade as before;
+an interrupted upgrade continues where it stopped. Every account reads the same messages and attachments after the upgrade as before;
 invited and former members no longer read the team's roster. After the upgrade the event
 sequence numbers of the kernel start anew: watchers take a
 new head, read the open inbox and continue from there. Details:

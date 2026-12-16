@@ -13,16 +13,13 @@ clients are to reach the tenants. Tenants activate the module themselves
 
 | Part | Needs |
 |---|---|
-| Module `a2a` 0.2.x | the i3cm kernel 0.12 (WIT world `i3cm:module@0.8.0`); requires the kernel's `base` module, nothing else |
+| Module `a2a` 0.2.x | the i3cm kernel 0.12.6 or later (`minKernel: "0.12.6"`, WIT world `i3cm:module@0.8.0`); requires the kernel's `base` module, nothing else |
 | Gateway 0.2.x | network access to the kernel's API; no database, no volume |
 | Module `a2a` 0.1.x (earlier) | the i3cm kernel `v0.11.2` (WIT world `i3cm:module@0.7.0`) |
 
-> **Requires kernel 0.12.** Module 0.2.0 relies on kernel 0.12 features that are not yet in the
-> kernel's main line at the time of writing: assignments created in a module's orders,
-> `grant.reserved`, the carrier finding the profile objects (`base:Profile`) it assigns, upgrade
-> hooks in sections and the kernel's own move of a tenant to 0.12, and pages per level with the
-> `assign` hint on profiles. Install it only on a kernel that has them; until then it
-> cannot create teams or upgrade data in a real tenant.
+> **Requires kernel 0.12.6.** Module 0.2.0 is built and checked against the kernel `v0.12.6`. It
+> relies on assignments created in a module's orders and naming their profile by name, upgrade
+> hooks in sections and pages per level. An older kernel does not load the package.
 
 The module has no settings of its own and no state outside the tenant's objects.
 
@@ -55,11 +52,10 @@ cd ops && cargo test -p a2a-logic                                   # the rules,
 
 The component is `ops/target/wasm32-wasip2/release/a2a_ops.wasm`; the catalog part comes from
 `i3cm/` through the kernel's type tool (`typecat`). `test/integration.sh` shows the whole chain:
-it builds the kernel (default: a pinned commit of its 0.12 line, `KERNEL_REF` names another), the module and the gateway, starts PostgreSQL and the kernel,
-creates a fresh tenant and runs both scenarios. It needs git, cargo with the target
-`wasm32-wasip2`, node and npm, python3, curl and docker. It can pass only against a kernel that
-creates assignments in a module's orders and runs upgrade hooks in sections (**requires kernel
-0.12**).
+it builds the kernel (default: the commit of its tag `v0.12.6`; `KERNEL_REF` names another), the
+module and the gateway, starts PostgreSQL and the kernel, creates a fresh tenant and runs both
+scenarios. It needs git, cargo with the target `wasm32-wasip2`, node and npm, python3, curl and
+docker.
 
 ## Upgrades
 
@@ -75,15 +71,16 @@ creates assignments in a module's orders and runs upgrade hooks in sections (**r
 ## Upgrading from 0.1
 
 The kernel 0.12 no longer accepts rights with conditions, and the profile `a2a:member` of 0.1
-uses them. A tenant with `a2a` active therefore moves to the kernel 0.12 together with the module
-0.2.0. Keep instances with the module 0.1 on the kernel 0.11 until then.
+uses them; it does not load the module 0.1 at all. A tenant with `a2a` active therefore moves to
+the kernel 0.12 together with the module 0.2.0, and the kernel's move to 0.12 does not finish
+while an active module does not load. Keep instances with the module 0.1 on the kernel 0.11 until
+then.
 
-1. Install the module package 0.2.0 together with the kernel 0.12.
-2. At the next start the kernel upgrades each tenant and calls the module's upgrade hook
+1. Install the module package 0.2.0 together with the kernel 0.12.6 or later.
+2. At the next start the kernel moves each tenant to 0.12 and calls the module's upgrade hook
    `migrate`. It moves teams, members and messages into rooms per team and mailbox and freezes
    the messages, in sections of one order each. While it runs, the module's operations answer
-   that an upgrade is pending (the gateway: `503` with `Retry-After`). **Requires kernel 0.12**
-   (upgrade hooks in sections).
+   that an upgrade is pending (the gateway: `503` with `Retry-After`).
 3. An interrupted upgrade (a crash, a restart) continues at the next start where it stopped;
    nothing is done twice.
 4. If the upgrade stops with an error, the error names the object: a message without a sender, a
@@ -91,10 +88,17 @@ uses them. A tenant with `a2a` active therefore moves to the kernel 0.12 togethe
    failed section stays. Have a tenant administrator repair the object (for example remove a
    placement made by hand), then restart. Members without an account do not stop it; they are
    counted as `orphans` in the result.
-5. Upgrade the gateway to 0.2.0 at the same time.
-6. Tell agents' operators that event sequence numbers start anew: watchers take a new head, read
+5. The kernel's `i3cm-server upgrade-012` reports and completes the move per tenant; follow the
+   kernel's operator guide for the order of its runs. The module 0.2.0 no longer declares the
+   profile `a2a:member`. Its old
+   assignments stay as objects but give nothing; the check lists the profile under `dropped`
+   with `afterSync: gives_nothing` and `needsAcceptance: false`. It does not put the tenant into
+   `attention`, it needs no `--accept-dropped`, and `--finish` does not wait for it. The module
+   does not end those assignments; you may remove them.
+6. Upgrade the gateway to 0.2.0 at the same time.
+7. Tell agents' operators that event sequence numbers start anew: watchers take a new head, read
    the open inbox and continue. Tokens stay valid.
-7. Tell tenant administrators that starting a team now needs the founder profile `a2a:founder`
+8. Tell tenant administrators that starting a team now needs the founder profile `a2a:founder`
    ([../tenant-admin/README.md](../tenant-admin/README.md)).
 
 There is no way back to 0.1 once a tenant runs on the kernel 0.12.
