@@ -2,7 +2,11 @@
 #
 # PostgreSQL: with DATABASE_URL the tests use that database, which must be empty and serve
 # nothing else (the tests drop nothing); without it they start postgres:17 in a container on
-# 127.0.0.1:$PG_PORT and remove it at the end.
+# 127.0.0.1:$PG_PORT and remove it at the end. Docker is called only in that second case.
+#
+# SQL (psql_q, test/transition.sh only): `psql` on this host with DATABASE_URL, `docker exec` into
+# the container without it; PSQL replaces both with a command line that takes psql's arguments,
+# e.g. PSQL="podman exec -i <container> psql -U postgres -d <database>".
 
 pg=
 server_pid=
@@ -30,6 +34,16 @@ start_pg() { # sets I3CM_DATABASE_URL
     I3CM_DATABASE_URL="postgres://postgres:it@127.0.0.1:$pg_port/postgres"
   fi
   export I3CM_DATABASE_URL
+}
+
+psql_q() { # SQL; prints the rows, fields separated by |
+  if [ -n "${PSQL:-}" ]; then
+    $PSQL -X -q -A -t -v ON_ERROR_STOP=1 -c "$1"
+  elif [ -n "$pg" ]; then
+    docker exec -i "$pg" psql -U postgres -d postgres -X -q -A -t -v ON_ERROR_STOP=1 -c "$1"
+  else
+    psql "$I3CM_DATABASE_URL" -X -q -A -t -v ON_ERROR_STOP=1 -c "$1"
+  fi
 }
 
 start_server() { # binary log; sets server_pid

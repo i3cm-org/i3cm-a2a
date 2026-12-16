@@ -3,6 +3,8 @@
 Usage:
   transition.py prepare BASE_URL TENANT_JSON STATE_JSON   stock with the module 0.1, on kernel 0.11
   transition.py before CHECK_JSON                         `upgrade-012` on that stock, before
+  transition.py cut CHECK_JSON IN_A2A                     after the first `--apply` was killed
+  transition.py sections SECTIONS FIRST APPLY_JSON        the sections of the upgrade hook
   transition.py after CHECK_JSON                          `upgrade-012` after `--apply`
   transition.py verify BASE_URL TENANT_JSON STATE_JSON    the tenant on kernel 0.12 with 0.2
 
@@ -65,8 +67,8 @@ def op(token, name, params):
 
 def tenant_of(check):
     ts = check.get("tenants", [])
-    t = [x for x in ts if x.get("name") == "it"] or ts
-    ok(len(t) >= 1, "upgrade-012 names the tenant", check)
+    t = [x for x in ts if x.get("tenant", x.get("name")) == "it"]
+    ok(len(t) == 1, "upgrade-012 names the tenant", check)
     return t[0]
 
 
@@ -90,14 +92,54 @@ if MODE in ("before", "after"):
         ok(len(d) == 1 and d[0].get("afterSync") == "gives_nothing" and d[0].get("needsAcceptance") is False,
            "before: a2a:member is dropped, gives nothing after the sync and needs no acceptance", t.get("dropped"))
     else:
-        ok(all(x.get("afterSync") == "gives_nothing" and x.get("needsAcceptance") is False for x in d),
-           "after: a2a:member still gives nothing and needs no acceptance", t.get("dropped"))
+        ok(len(d) == 1 and d[0].get("afterSync") == "gives_nothing" and d[0].get("needsAcceptance") is False,
+           "after: a2a:member is named as dropped, gives nothing and needs no acceptance", t.get("dropped"))
         ok(t.get("state") == "done", "after: the tenant is done", t)
         ok(not [a for a in t.get("attention", []) if "a2a" in str(a)], "after: nothing of a2a needs attention", t.get("attention"))
-        skipped = t.get("frozenSkipped") or {}
-        a2a_skipped = {k: v for k, v in (skipped.items() if isinstance(skipped, dict) else []) if str(k).startswith("a2a:")}
-        ok(a2a_skipped == {} or all(v == 0 for v in a2a_skipped.values()),
-           "case 24: the upgrade wrote nothing to frozen objects of a2a (frozenSkipped)", skipped)
+        ok(isinstance(t.get("frozenSkipped"), dict), "after: upgrade-012 reports frozenSkipped for the tenant", t)
+        skipped = t["frozenSkipped"]
+        a2a_skipped = {k: v for k, v in skipped.items() if str(k).startswith("a2a:") and v != 0}
+        ok(a2a_skipped == {}, "case 24: the upgrade wrote nothing to frozen objects of a2a (frozenSkipped)", skipped)
+    print(f"\n{checks} checks passed")
+    sys.exit(0)
+
+if MODE == "cut":
+    t = tenant_of(json.load(open(sys.argv[2])))
+    fields = open(sys.argv[3]).read().strip().split("|")
+    ok(len(fields) == 2 and all(f.isdigit() for f in fields), "case 25: the messages in a2a counted", fields)
+    in_a2a, total = int(fields[0]), int(fields[1])
+    print(f"     after the cut: tenant {t.get('state')}, outstanding {t.get('outstanding')}; {in_a2a} of {total} messages still in a2a")
+    ok(t.get("state") != "done", "case 25: after the cut the tenant is not done", t)
+    ok(total > 0 and 0 < in_a2a, "case 25: after the cut messages still lie in a2a", fields)
+    print(f"\n{checks} checks passed")
+    sys.exit(0)
+
+if MODE == "sections":
+    rows = [r.split("|") for r in open(sys.argv[2]).read().split("\n") if r.strip()]
+    first = int(sys.argv[3])
+    at = [float(r[1]) for r in rows if len(r) > 1 and r[1]]
+    steps = [b - a for a, b in zip(at, at[1:])]
+    print(f"case 26: the upgrade hook ran in {len(rows)} section(s), {first} before the cut and {len(rows) - first} after")
+    if steps:
+        print(f"     between the starts of consecutive sections: max {max(steps):.2f} s, mean {sum(steps) / len(steps):.2f} s, "
+              f"first to last start {at[-1] - at[0]:.2f} s")
+        print("     per section (s): " + " ".join(f"{x:.2f}" for x in steps))
+
+    def find(v):
+        if isinstance(v, dict):
+            if "syncSeconds" in v:
+                return v
+            for x in v.values():
+                f = find(x)
+                if f is not None:
+                    return f
+        return None
+
+    e = find(json.load(open(sys.argv[4])))
+    ok(e is not None, "case 26: the second --apply reports the tenant", None)
+    print(f"     second --apply: sync {e.get('syncSeconds', 0):.2f} s, tenant {e.get('seconds', 0):.2f} s, sync {e.get('sync')}")
+    ok(len(rows) > 1, "case 26: the upgrade hook ran in more than one section", rows)
+    ok(len(rows) - first >= 1, "case 25: the second --apply continued the upgrade hook in sections of its own", rows)
     print(f"\n{checks} checks passed")
     sys.exit(0)
 
@@ -116,7 +158,27 @@ def rooms_by_name():
 
 
 def readable(token, ids):
-    return sorted(i for i in ids if call("GET", f"/v1/objects/{i}", token)[0] == 200)
+    """The ids the token reads: 200 reads, 403 and 404 do not; anything else (401 for a token that
+    no longer works, 5xx) fails the test instead of counting as "does not read"."""
+    out = []
+    for i in ids:
+        s, r = call("GET", f"/v1/objects/{i}", token)
+        if s == 200:
+            out.append(i)
+        elif s not in (403, 404):
+            ok(False, f"reading {i} answers 200, 403 or 404", {"status": s, "answer": r})
+    return sorted(out)
+
+
+def expect_reads(st, when):
+    """Fixed expectations, the same before and after: bob reads \"hello\", carol does not, big43
+    reads \"big\" and its 64 files."""
+    acc, msg = st["accounts"], st["messages"]
+    ok(readable(acc["bob"]["token"], [msg["hello"]]) == [msg["hello"]], f"case 23 ({when}): bob reads 'hello'")
+    ok(readable(acc["carol"]["token"], [msg["hello"]]) == [], f"case 23 ({when}): carol does not read 'hello'")
+    big = [msg["big"]] + st["files_of"]["big"]
+    ok(len(st["files_of"]["big"]) == 64 and readable(acc["big43"]["token"], big) == sorted(big),
+       f"case 23 ({when}): big43 reads 'big' and its 64 files", len(st["files_of"]["big"]))
 
 
 # ---------------------------------------------------------------------------------------------
@@ -214,34 +276,40 @@ if MODE == "prepare":
     send(big[0], [], "big", body="heavy", attachments=atts)
     print(f"     0.1: the big message took {time.time() - t0:.2f} s")
 
-    # a member without an account (case 23, stats.orphans): written as the module's carrier, which
-    # an administrator can do by issuing a token for it; olga's invitation loses its account
-    orphans = 0
+    # a member without an account (case 23, stats.orphans): the module's carrier, which its guard
+    # lets write, unlinks olga's account. Member.account is required ("1") in 0.1, so the kernel
+    # refuses it with cardinality.violated: 0.1 cannot leave a member without an account. Either
+    # answer is checked; any other one fails.
     s, r = call("GET", "/v1/types/base:AgentAccount/objects?limit=1000", ADMIN)
     items = r if isinstance(r, list) else (r.get("items") or r.get("objects") or []) if isinstance(r, dict) else []
-    ours = {a["id"] for a in accounts.values()}
-    carrier = [x.get("id") for x in items if isinstance(x, dict) and x.get("id") not in ours]
-    for cid in carrier:
-        s, t = call("POST", "/v1/tokens", ADMIN, {"account": cid, "label": "orphan", "ttl": 1})
-        ctok = t.get("token", {}).get("token") if isinstance(t, dict) and isinstance(t.get("token"), dict) else (t.get("token") if isinstance(t, dict) else None)
-        if not ctok:
-            continue
-        s, r = call("DELETE", f"/v1/references/a2a:Member.account/{members['olga']}", ctok)
-        if s in (200, 204):
-            orphans = 1
-            break
+    ok(s == 200 and items, "agent accounts listed", r)
+    # the carrier's purpose is "module a2a", wherever the list puts the attributes
+    carrier = [x["id"] for x in items if isinstance(x, dict) and '"module a2a"' in json.dumps(x)]
+    ok(len(carrier) == 1, "the carrier of a2a 0.1 found (purpose 'module a2a')", items[:3])
+    s, t = call("POST", "/v1/tokens", ADMIN, {"account": carrier[0], "label": "orphan", "ttl": 1})
+    ctok = t.get("token", {}).get("token") if isinstance(t.get("token"), dict) else t.get("token")
+    ok(s in (200, 201) and ctok, "a token for the carrier", t)
+    s, r = call("POST", "/v1/orders", ctok, {"ops": [{"op": "unlink", "id": members["olga"], "end": "account"}]})
+    if s == 200:
+        orphans = 1
+        ok(True, "olga's member lost its account (unlinked by the carrier)")
+    else:
+        orphans = 0
+        ok("cardinality.violated" in json.dumps(r), "0.1 cannot leave a member without an account: unlinking olga's "
+           "account as the carrier is refused with cardinality.violated", {"status": s, "answer": r})
     print(f"     members without an account prepared: {orphans}")
 
     # what each account reads now
     ids = sorted(set(messages.values()))
-    files = []
+    files_of = {}
     for subject, mid in messages.items():
         for login, a in accounts.items():
             s, r = op(a["token"], "message", {"id": mid})
             if s == 200:
-                files += [x["file_id"] for x in r.get("attachments", []) if x.get("file_id")]
+                files_of[subject] = sorted(x["file_id"] for x in r.get("attachments", []) if x.get("file_id"))
                 break
-    files = sorted(set(files))
+        ok(subject in files_of, f"0.1: somebody reads '{subject}'")
+    files = sorted({f for fs in files_of.values() for f in fs})
     roster = sorted(set(teams.values()) | set(members.values()))
     reads = {}
     for login, a in accounts.items():
@@ -251,9 +319,11 @@ if MODE == "prepare":
         if login in members:
             s, r = op(a["token"], "inbox", {"member": members[login], "state": "open", "limit": 100})
             opened[login] = sorted(e["delivery"] for e in r.get("entries", [])) if s == 200 else []
-    json.dump({"accounts": accounts, "teams": teams, "members": members, "messages": messages, "files": files,
-               "reads": reads, "open": opened, "orphans": orphans}, open(STATE, "w"), indent=1)
+    st = {"accounts": accounts, "teams": teams, "members": members, "messages": messages, "files": files,
+          "files_of": files_of, "reads": reads, "open": opened, "orphans": orphans}
+    json.dump(st, open(STATE, "w"), indent=1)
     ok(reads["dave"]["messages"] == [], "0.1: the invited dave reads no message")
+    expect_reads(st, "0.1")
     print(f"\n{checks} checks passed")
     sys.exit(0)
 
@@ -278,6 +348,7 @@ if MODE == "verify":
     ok(readable(acc["dave"]["token"], [st["teams"]["Crew"]]) == [], "case 23: the invited dave no longer reads the team")
     ok(readable(acc["eve"]["token"], [st["teams"]["Crew"]]) == [], "case 23: eve, who left, no longer reads the team")
     ok(readable(acc["dave"]["token"], [st["members"]["dave"]]) == [st["members"]["dave"]], "case 23: dave reads his own member")
+    expect_reads(st, "0.2")
 
     def obj(i, token=ADMIN):
         s, o = call("GET", f"/v1/objects/{i}", token)
@@ -294,8 +365,8 @@ if MODE == "verify":
            f"case 23/25: '{subject}' lies no more in a2a, and in no room twice", o.get("rooms"))
     for f in st["files"]:
         o = obj(f)
-        if o is not None:
-            ok(a2a_room not in (o.get("rooms") or []), "case 23: an attachment of 0.1 lies no more in a2a", o.get("rooms"))
+        ok(o is not None and a2a_room not in (o.get("rooms") or []), "case 23: an attachment of 0.1 lies no more in a2a",
+           o and o.get("rooms"))
 
     # case 25: no assignment or group twice; case 23: the member without an account
     s, r = call("GET", "/v1/assignments", ADMIN)
@@ -315,8 +386,8 @@ if MODE == "verify":
        len(mailboxes))
     for login, mid in st["members"].items():
         o = obj(mid)
-        if o is not None:
-            ok(len(o.get("rooms") or []) == 2, f"case 25: member {login} lies in its team room and one mailbox", o.get("rooms"))
+        ok(o is not None and len(o.get("rooms") or []) == 2, f"case 25: member {login} lies in its team room and one mailbox",
+           o and o.get("rooms"))
     print(f"     stats.orphans is not readable through the API; prepared {st['orphans']}, checked through the assignments")
 
     # case 27: a watcher sets up again: head, open inbox, then on from the head

@@ -161,6 +161,12 @@ pub fn team_group(sys: &dyn Host, team_key: &str, team_room: &str) -> Result<Str
 /// `params.reason` `delegated`. Only meaningful for the error of an order that holds nothing but
 /// the assignment or the membership of that account; any other refusal (a carrier lacking `grant`,
 /// for one) stays what it is.
+///
+/// The kernel refuses a membership of a delegated account with `grant.reserved` and reason
+/// `group`; the module never meets it: in `createTeam` and `invite` the mailbox assignment of that
+/// account, refused with `delegated`, comes in an order before its membership, so a delegated
+/// account never holds a member to `join` with, and a delegated caller is refused with `delegated`
+/// as well. So `group` is not mapped here.
 pub fn refuses_account(e: &str) -> bool {
     let Ok(v) = serde_json::from_str::<Value>(e) else {
         return false;

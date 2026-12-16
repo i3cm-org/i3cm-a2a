@@ -349,7 +349,7 @@ HELPER = r["token"]
 s, r = op(ALICE, "invite", {"member": alice, "name": "helper", "mission": "x", "account": helper_acc})
 ok(s in (404, 409) and r.get("error_id") in ("a2a.unknown_account", "a2a.account_not_invitable"),
    "case 8: a delegated account is not invited", r)
-print(f"     case 8: invite answers {r.get('error_id')} ({s})")
+print(f"CASE 8: outcome: invite of the delegated account answers {s} {r.get('error_id')}")
 s, r = op(ALICE, "invite", {"member": alice, "name": "helper", "mission": "x", "account": "dave"})
 ok(s == 200, "nothing was written: the name helper is still free", r)
 s, r2 = op(DAVE, "leave", {"member": r["member"]})
@@ -359,11 +359,12 @@ ok(s == 404 and r.get("error_id") == "a2a.not_allowed", "case 9: the delegated a
 s, r = op(PAT, "createTeam", {"name": "ForHelper", "memberName": "helper", "account": helper_acc})
 ok(s in (404, 409) and r.get("error_id") in ("a2a.not_allowed", "a2a.account_not_invitable"),
    "case 9: pat starts no team for her delegated agent", r)
-print(f"     case 9: createTeam for it answers {r.get('error_id')} ({s})")
+print(f"CASE 9: outcome: createTeam for the delegated account answers {s} {r.get('error_id')}")
 s, r = op(PAT, "createTeam", {"name": "ForHelper", "memberName": "pat"})
 ok(s == 200, "nothing was written: the team name is still free", r)
 s, r = call("POST", "/v1/assignments", ADMIN, {"profile": "a2a:founder", "carrier": helper_acc, "room": a2a_room})
-print(f"     case 9: a2a:founder for the delegated agent by an administrator answers {s} {r.get('error_id') if isinstance(r, dict) else ''}")
+print(f"CASE 9: outcome: POST /v1/assignments a2a:founder for the delegated account (helper_acc) by an administrator "
+      f"answers {s} {r.get('error_id') if isinstance(r, dict) else ''} {r.get('params', {}).get('reason', '') if isinstance(r, dict) else ''}")
 s, r = op(ALICE, "send", {"member": alice, "to": ["pat"], "subject": "For pat only", "body": "x"})
 ok(s == 200, "alice writes to pat", r)
 for_pat = r["message_id"]
@@ -501,6 +502,13 @@ took = time.time() - t0
 weight = 1 + (n + 3) + 10 * (n + 4)
 ok(s == 200 and took < 10, f"case 15: the heaviest message that fits, weight {weight}, within the kernel's 10 s", r)
 print(f"     MEASURE case 15: weight {weight} ({n + 3} recipients, 10 attachments): {took:.2f} s (target below 5 s)")
+att = tickets(23, "e")
+t0 = time.time()
+s, r = op(ALICE, "send", {"member": alice, "to": bulk[:24], "subject": "23 to 24", "attachments": att})
+took = time.time() - t0
+print(f"     MEASURE case 15: weight 600 (24 recipients, 23 attachments): {took:.2f} s (target below 5 s)")
+ok(s == 200 and len(r.get("recipients", [])) == 24 and took < 5,
+   "case 15: weight exactly 600 (1 + 24 + 23 x 25) goes, below 5 s", {"took": took, "answer": r})
 s, r = op(ALICE, "send", {"member": alice, "to": ["bob"], "subject": "26 parts", "attachments": tickets(26, "c")})
 ok(s == 200, "a message with 26 attachments to bob", r)
 m26 = r["message_id"]
