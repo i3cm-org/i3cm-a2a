@@ -4,6 +4,13 @@
 # nothing else (the tests drop nothing); without it they start postgres:17 in a container on
 # 127.0.0.1:$PG_PORT and remove it at the end. Docker is called only in that second case.
 #
+# Timings (case 15, the sections of case 26) need a direct connection to the database. The port
+# forwarding of rootless podman (pasta) holds some answers of PostgreSQL for about 200 ms (answers
+# of 8 or 16 KiB, for one); a message placed in fifty mailboxes is read with such an answer, and a
+# send then takes ten times as long. Run the tests in the database container's network namespace
+# (`podman unshare nsenter -t <pid of the container> -n sh test/...`, DATABASE_URL on
+# 127.0.0.1:5432) or with a database that is not behind that forwarding.
+#
 # SQL (psql_q, test/transition.sh only): `psql` on this host with DATABASE_URL, `docker exec` into
 # the container without it; PSQL replaces both with a command line that takes psql's arguments,
 # e.g. PSQL="podman exec -i <container> psql -U postgres -d <database>".

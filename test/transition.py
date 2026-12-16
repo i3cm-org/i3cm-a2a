@@ -129,10 +129,10 @@ if MODE == "sections":
         if isinstance(v, dict):
             if "syncSeconds" in v:
                 return v
-            for x in v.values():
-                f = find(x)
-                if f is not None:
-                    return f
+        for x in (v.values() if isinstance(v, dict) else v if isinstance(v, list) else []):
+            f = find(x)
+            if f is not None:
+                return f
         return None
 
     e = find(json.load(open(sys.argv[4])))
@@ -280,12 +280,19 @@ if MODE == "prepare":
     # lets write, unlinks olga's account. Member.account is required ("1") in 0.1, so the kernel
     # refuses it with cardinality.violated: 0.1 cannot leave a member without an account. Either
     # answer is checked; any other one fails.
-    s, r = call("GET", "/v1/types/base:AgentAccount/objects?limit=1000", ADMIN)
+    # the carrier: a base:Carrier whose login is "a2a:system" (kernel 0.11 lists only ids and
+    # types; the object itself carries login and purpose in its parts)
+    s, r = call("GET", "/v1/types/base:Carrier/objects?limit=500", ADMIN)
     items = r if isinstance(r, list) else (r.get("items") or r.get("objects") or []) if isinstance(r, dict) else []
-    ok(s == 200 and items, "agent accounts listed", r)
-    # the carrier's purpose is "module a2a", wherever the list puts the attributes
-    carrier = [x["id"] for x in items if isinstance(x, dict) and '"module a2a"' in json.dumps(x)]
-    ok(len(carrier) == 1, "the carrier of a2a 0.1 found (purpose 'module a2a')", items[:3])
+    ok(s == 200 and items, "carriers listed", r)
+
+    def login_of(cid):
+        s, o = call("GET", f"/v1/objects/{cid}", ADMIN)
+        ok(s == 200, f"carrier {cid} read", o)
+        return [p.get("attributes", {}).get("login") for p in o.get("parts", []) if p.get("type") == "base:Account"]
+
+    carrier = [x["id"] for x in items if login_of(x["id"]) == ["a2a:system"]]
+    ok(len(carrier) == 1, "the carrier of a2a 0.1 found (login a2a:system)", items)
     s, t = call("POST", "/v1/tokens", ADMIN, {"account": carrier[0], "label": "orphan", "ttl": 1})
     ctok = t.get("token", {}).get("token") if isinstance(t.get("token"), dict) else t.get("token")
     ok(s in (200, 201) and ctok, "a token for the carrier", t)
