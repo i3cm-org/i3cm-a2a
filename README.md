@@ -90,12 +90,20 @@ its HTTP API: [docs/developer/interfaces.md](docs/developer/interfaces.md#gatewa
 cd ops && cargo test -p a2a-logic     # the module's rules and operations, on the host
 cd gateway && cargo test              # the gateway's unit tests
 sh test/integration.sh                # module and gateway against a real kernel
+sh test/prebuild.sh                   # build everything the runtime tests need, elsewhere
+PREBUILT=test/.work/prebuilt sh test/integration.sh   # the same test with prebuilt programs
+PREBUILT=test/.work/prebuilt sh test/transition.sh    # the move of a tenant from 0.1 to 0.2
 ```
 
 `test/integration.sh` builds the kernel, the module and the gateway, starts PostgreSQL and the
-kernel, and runs `test/scenario.py` against the kernel and `test/gateway.py` through the gateway.
-It needs git, cargo with the target `wasm32-wasip2`, node and npm, python3, curl and docker; its
-ports on `127.0.0.1` are configurable defaults. Details:
+kernel, checks the type tool's findings (`test/typecat_check.py`), and runs `test/scenario.py`
+against the kernel and `test/gateway.py` through the gateway. Built that way it needs git, cargo
+with the target `wasm32-wasip2`, node and npm, python3, curl and docker. With `PREBUILT`, the
+output of `test/prebuild.sh` from a build host, it compiles nothing and needs python3 and curl,
+and docker unless `DATABASE_URL` names an empty PostgreSQL database for the test.
+`test/transition.sh` builds a stock with the module 0.1.0 on the kernel `v0.11.3`, moves it to
+0.2 on the kernel `v0.12.6` with `upgrade-012`, cuts the first run off, and compares what every
+account reads before and after. Ports on `127.0.0.1` are configurable defaults. Details:
 [gateway/README.md](gateway/README.md#building-and-testing).
 
 The integration test and CI build the kernel at the commit of its tag `v0.12.6` by default, not a

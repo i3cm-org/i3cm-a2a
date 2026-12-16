@@ -524,6 +524,8 @@ The unit tests need only cargo. The integration test needs git, cargo with the t
 | Variable | Meaning | Default |
 |---|---|---|
 | `KERNEL_REF` | branch, tag or commit of the kernel | the commit of the kernel's tag `v0.12.6` |
+| `PREBUILT` | the output of `test/prebuild.sh`: kernel server, catalog, type tool report, module component, gateway and simple-a2a; nothing is cloned or compiled | unset: build |
+| `DATABASE_URL` | an empty PostgreSQL database used instead of a container; the test drops nothing | unset: a container |
 | `SA2A_REF` | tag or commit of simple-a2a | `v0.1.1` |
 | `PORT`, `PG_PORT`, `GW_PORT` | ports on `127.0.0.1` for kernel, PostgreSQL, gateway | `18811`, `18812`, `18813` (configurable defaults; set the variables if a port is taken) |
 
