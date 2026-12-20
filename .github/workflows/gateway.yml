@@ -18,7 +18,7 @@ jobs:
     uses: i3cm-org/.github/.github/workflows/push.yml@main
     with:
       kind: rust-workspace
-      public: false
+      public: true  # public repository: never the self-hosted runners
       tag-runner: github
       rust-toolchain: stable
       cargo-dir: gateway
