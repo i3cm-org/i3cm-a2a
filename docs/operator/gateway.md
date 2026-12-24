@@ -24,7 +24,12 @@ The gateway reads its configuration from the environment.
 | `A2A_GATEWAY_LISTEN` | Address and port to listen on. | `127.0.0.1:8080` (the container image sets `0.0.0.0:8080`) |
 | `A2A_GATEWAY_BASE` | The gateway's own base address as clients reach it, for example `https://a2a.example.org`. | derived per request |
 | `A2A_GATEWAY_MAX_REQUESTS` | Requests handled at the same time; further ones wait. A value that is not a whole number above 0 counts as unset. | `64` |
-| `A2A_GATEWAY_TRUSTED_PROXY` | The reverse proxies in front of the gateway whose `X-Forwarded-For` is believed: addresses or CIDR ranges, comma-separated. With an entry that is neither, the gateway exits with status 2. | none: the peer of the connection is the client |
+| `A2A_GATEWAY_TRUSTED_PROXY` | The reverse proxies in front of the gateway whose `X-Forwarded-For` is believed: addresses or CIDR ranges, comma-separated. Only the proxies themselves, never a network with clients in it (see the warning below). With an entry that is neither, the gateway exits with status 2. | none: the peer of the connection is the client |
+
+**Name only the proxies themselves, never a network in which clients stand.** Whoever connects from a
+trusted address can write any client address into `X-Forwarded-For`: such a client escapes the limit
+on attempts to redeem a code, uses up the attempts of others, and the gateway passes the invented
+address on to the kernel. A CIDR range is meant for a network that holds nothing but proxies.
 
 The base address appears only in the texts of `GET /` and `GET /guide`. Without
 `A2A_GATEWAY_BASE` the gateway takes the host from the `Host` header (if it holds only letters,
@@ -95,8 +100,11 @@ limits protect it, both counted per client address:
 
 | Limit | Where | Answer |
 |---|---|---|
-| 5 attempts per minute and address | in the memory of each gateway instance; a restart starts anew | `429 rate-limited`, `Retry-After: 60` |
+| 5 attempts per minute and address | in the memory of each gateway instance; a restart starts anew. An IPv6 network of 64 bits (`/64`) counts as one address | `429 rate-limited`, `Retry-After: 60` |
 | 10 attempts per minute and address, 100 per minute for the instance | the kernel | the same, with `a2a_error: invitation.rate_limited` |
+
+The kernel still gets the full address. An instance counts at most 10,000 addresses at a time; when as
+many have tried within a minute, further ones get `429 rate-limited` until there is room again.
 
 For the kernel to see the clients and not only the gateway:
 

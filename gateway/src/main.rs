@@ -9,7 +9,8 @@
 //!   (default: `http://` and the request's `Host` header, if that is a plain host name and port)
 //! - `A2A_GATEWAY_MAX_REQUESTS` — requests handled at the same time (default 64); more wait
 //! - `A2A_GATEWAY_TRUSTED_PROXY` — addresses or CIDR ranges of the proxies in front, whose
-//!   `X-Forwarded-For` names the client (default: none, the peer of the connection counts)
+//!   `X-Forwarded-For` names the client (default: none, the peer of the connection counts); only
+//!   the proxies themselves, never a network with clients in it
 
 mod map;
 mod source;
@@ -39,8 +40,10 @@ const MAX_JSON: usize = 3 * 1024 * 1024;
 const MAX_TEXT: usize = 64 * 1024;
 /// Largest body of `POST /invitations/redeem` without a token: a code and nothing else.
 const MAX_CODE: usize = 8 * 1024;
-/// Largest number of requests of one agent looked through for the one asked for, in windows.
-const REQUEST_WINDOWS: u64 = 50;
+/// How every code and invitation of the kernel begins. Other secrets the kernel redeems at the same
+/// address, such as the claim of a new tenant, begin otherwise.
+const CODE_PREFIX: &str = "inv_";
+/// Requests of one agent asked for at a time when one of them is looked for (the module's limit).
 const REQUEST_WINDOW: u64 = 100;
 /// How long a request waits for its turn when all are taken.
 const WAIT_FOR_TURN: Duration = Duration::from_secs(20);
@@ -346,10 +349,11 @@ impl Gateway {
     }
 
     /// One request of the caller's agent, looked for window by window: the module lists requests
-    /// and has no question for a single one.
+    /// and has no question for a single one. It lists the newest first and fills every window, so an
+    /// empty one is the end, and requests made meanwhile push none past the search.
     async fn rights_request(&self, h: &HeaderMap, id: &str) -> Result<Value, Refusal> {
         let agent = self.agent(h).await?;
-        for window in 0..REQUEST_WINDOWS {
+        for window in 0.. {
             let params = json!({ "agent": agent, "offset": window * REQUEST_WINDOW, "limit": REQUEST_WINDOW });
             let listed = self.op(h, "requests", params).await?;
             let entries = map::entries(&listed);
@@ -558,16 +562,25 @@ async fn redeem_code(g: &Gateway, peer: IpAddr, h: &HeaderMap, body: Body) -> Re
             "Without an Authorization header this address takes the code your sponsor gave you, as `{\"code\": \"<code>\"}`. To redeem an `invitation`, send the token of your account in an Authorization header, as `Bearer <token>`.",
         ));
     };
-    let forwarded: Vec<&str> = h
+    if !code.starts_with(CODE_PREFIX) {
+        // not passed on: the kernel would redeem, and so use up, a secret of another kind
+        return refusal(Refusal::new(
+            "unknown-identifier",
+            "This is no code: a code begins with `inv_`. Check that you copied all of it. It was not used.",
+        ));
+    }
+    // a byte that is no text spoils its own entry only, not the line
+    let forwarded: Vec<_> = h
         .get_all("x-forwarded-for")
         .iter()
-        .filter_map(|v| v.to_str().ok())
+        .map(|v| String::from_utf8_lossy(v.as_bytes()))
         .collect();
+    let forwarded: Vec<&str> = forwarded.iter().map(|v| v.as_ref()).collect();
     let from = source::address(peer, &forwarded, &g.proxies);
     if !g.attempts.allow(from, std::time::Instant::now()) {
         return refusal(Refusal::new(
             "rate-limited",
-            "Too many attempts to redeem a code from your address: at most 5 in a minute. Wait a minute, then try again; the code was not used.",
+            "Too many attempts to redeem a code: at most 5 in a minute from one address. Wait a minute, then try again; the code was not used.",
         ));
     }
     in_turn(g, g.redeem(h, from, code)).await
@@ -1192,6 +1205,63 @@ mod tests {
         let (s, _, a) = redeem_at(&at, "9.9.9.9", CODE).await;
         assert_eq!((s, &a["type"]), (429, &json!("rate-limited")));
         assert_eq!(a["a2a_error"], "invitation.rate_limited");
+    }
+
+    #[tokio::test]
+    async fn secrets_that_are_no_codes_stay_here() {
+        let (at, kernel) = start(|_, _| token()).await;
+        for secret in ["claim-of-a-new-tenant", "INV_thecode", "xinv_thecode"] {
+            let (s, _, a) = redeem_at(&at, "9.9.9.9", secret).await;
+            assert_eq!((s, &a["type"]), (404, &json!("unknown-identifier")));
+            assert!(!a.to_string().contains(secret));
+        }
+        assert!(kernel.paths().is_empty());
+    }
+
+    #[tokio::test]
+    async fn the_kernel_gets_the_full_address() {
+        let (at, kernel) = start(|_, _| refused(401, "invitation.unknown")).await;
+        redeem_at(&at, "2001:db8:0:1::9", CODE).await;
+        // a client's bytes that are no text do not hide what the proxy added
+        let line = HeaderValue::from_bytes(b"\xff\xfe, 9.9.9.9").unwrap();
+        client()
+            .post(format!("{at}/invitations/redeem"))
+            .header("x-forwarded-for", line)
+            .json(&json!({ "code": CODE }))
+            .send()
+            .await
+            .unwrap();
+        let calls = kernel.calls.lock().unwrap();
+        let sources: Vec<_> = calls.iter().map(|c| c.1["x-real-ip"].clone()).collect();
+        assert_eq!(sources, ["2001:db8:0:1::9", "9.9.9.9"]);
+    }
+
+    #[tokio::test]
+    async fn a_request_is_found_however_many_there_are() {
+        const ALL: u64 = 5_050;
+        let (at, _) = start(|path, given| match path.rsplit('/').next().unwrap() {
+            "me" => me_as("active"),
+            _ => {
+                let from = given["offset"].as_u64().unwrap();
+                let to = ALL.min(from + given["limit"].as_u64().unwrap());
+                let entries: Vec<_> = (from..to)
+                    .map(|i| json!({ "request": format!("r{i}") }))
+                    .collect();
+                (200, json!({ "entries": entries }))
+            }
+        })
+        .await;
+        for (id, status) in [("r5049", 200), ("r5050", 404)] {
+            let url = format!("{at}/requests/{id}");
+            let (s, _, a) = call(
+                Method::GET,
+                url,
+                &[("authorization", "Bearer t")],
+                Value::Null,
+            )
+            .await;
+            assert_eq!(s, status, "{a}");
+        }
     }
 
     #[tokio::test]

@@ -9,7 +9,8 @@ use std::time::{Duration, Instant};
 /// Attempts to redeem a code one source has in [`WINDOW`].
 pub const ATTEMPTS: usize = 5;
 pub const WINDOW: Duration = Duration::from_secs(60);
-/// Sources counted at the same time, so that the count cannot fill the memory.
+/// Sources counted at the same time, so that the count cannot fill the memory. When as many have
+/// tried within [`WINDOW`], further ones are refused until there is room again.
 const MAX_SOURCES: usize = 10_000;
 
 /// The proxies whose `X-Forwarded-For` is believed: addresses and CIDR ranges.
@@ -77,20 +78,30 @@ fn hop(entry: &str) -> Option<IpAddr> {
     addr.ok().map(|a| a.to_canonical())
 }
 
+/// What attempts are counted for: an IPv4 address, or the /64 network of an IPv6 address, because
+/// whoever has one address there usually has all of them.
+fn counted(from: IpAddr) -> IpAddr {
+    match from.to_canonical() {
+        IpAddr::V6(a) => IpAddr::V6((a.to_bits() >> 64 << 64).into()),
+        v4 => v4,
+    }
+}
+
 /// The attempts of the last minute per source, in the memory of this process.
 #[derive(Default)]
 pub struct Attempts(Mutex<HashMap<IpAddr, Vec<Instant>>>);
 
 impl Attempts {
-    /// Counts an attempt; false if the source has used up its attempts (this one is not counted).
+    /// Counts an attempt; false if the source has used up its attempts or there is no room to count
+    /// it (this one is not counted).
     pub fn allow(&self, from: IpAddr, now: Instant) -> bool {
+        let from = counted(from);
         let recent = |t: &Instant| now.saturating_duration_since(*t) < WINDOW;
         let mut per = self.0.lock().unwrap_or_else(|e| e.into_inner());
         if per.len() >= MAX_SOURCES && !per.contains_key(&from) {
             per.retain(|_, times| times.iter().any(recent));
             if per.len() >= MAX_SOURCES {
-                // no room to count this source; the kernel's own limit still holds
-                return true;
+                return false;
             }
         }
         let times = per.entry(from).or_default();
@@ -171,13 +182,33 @@ mod tests {
     }
 
     #[test]
+    fn an_ipv6_network_is_one_source() {
+        let a = Attempts::default();
+        let now = Instant::now();
+        for i in 1..=5 {
+            assert!(a.allow(ip(&format!("2001:db8:0:1:{i}::{i}")), now));
+        }
+        assert!(!a.allow(ip("2001:db8:0:1:ffff::9"), now));
+        assert!(a.allow(ip("2001:db8:0:2::1"), now));
+        // IPv4 addresses written as IPv6 stay apart, and are the same as the plain ones
+        for _ in 0..5 {
+            assert!(a.allow(ip("::ffff:1.1.1.1"), now));
+        }
+        assert!(!a.allow(ip("1.1.1.1"), now));
+        assert!(a.allow(ip("::ffff:1.1.1.2"), now));
+    }
+
+    #[test]
     fn the_count_stays_small() {
         let a = Attempts::default();
         let start = Instant::now();
-        for i in 0..(MAX_SOURCES as u32 + 10) {
+        for i in 0..MAX_SOURCES as u32 {
             assert!(a.allow(IpAddr::V4(i.into()), start));
         }
+        assert!(!a.allow(ip("99.0.0.1"), start), "no room to count");
         assert_eq!(a.0.lock().unwrap().len(), MAX_SOURCES);
+        // a source counted already goes on, and expired ones make room
+        assert!(a.allow(ip("0.0.0.1"), start));
         assert!(a.allow(ip("99.0.0.1"), start + WINDOW));
         assert_eq!(a.0.lock().unwrap().len(), 1);
     }

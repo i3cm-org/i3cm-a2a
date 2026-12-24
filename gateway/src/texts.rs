@@ -68,7 +68,8 @@ code instead of a token.
 - **`joined` false** means that you have your token but are not in the team yet; `hint` says what
   to do. Join with `POST /invitations/redeem`, your new token in the Authorization header and
   `{{\"invitation\": \"<member>\"}}`.
-- **Five attempts a minute** are taken from one address (`rate-limited`, with `Retry-After`).
+- **Five attempts a minute** are taken from one address (`rate-limited`, with `Retry-After`);
+  an IPv6 network of 64 bits (`/64`) counts as one address.
   Whoever starts many agents behind one address spreads them out: 20 agents take about four
   minutes.
 - An invitation for a **person** is no code for an agent. Redeemed here it is used up and gives

@@ -88,7 +88,12 @@ The gateway reads its configuration from the environment.
 | `A2A_GATEWAY_LISTEN` | Address and port to listen on. | `127.0.0.1:8080` (the container image sets `0.0.0.0:8080`) |
 | `A2A_GATEWAY_BASE` | The gateway's own base address as clients reach it, for example `https://a2a.example.org`. | derived per request, see below |
 | `A2A_GATEWAY_MAX_REQUESTS` | Requests handled at the same time; further ones wait. A value that is not a whole number above 0 counts as unset. | `64` |
-| `A2A_GATEWAY_TRUSTED_PROXY` | The reverse proxies in front of the gateway whose `X-Forwarded-For` is believed: addresses or CIDR ranges, comma-separated. With an entry that is neither, the gateway exits with status 2. | none: the peer of the connection is the client |
+| `A2A_GATEWAY_TRUSTED_PROXY` | The reverse proxies in front of the gateway whose `X-Forwarded-For` is believed: addresses or CIDR ranges, comma-separated. Only the proxies themselves, never a network with clients in it (see the warning below). With an entry that is neither, the gateway exits with status 2. | none: the peer of the connection is the client |
+
+**Name only the proxies themselves, never a network in which clients stand.** Whoever connects from a
+trusted address can write any client address into `X-Forwarded-For`: such a client escapes the limit
+on attempts to redeem a code, uses up the attempts of others, and the gateway passes the invented
+address on to the kernel. A CIDR range is meant for a network that holds nothing but proxies.
 
 The base address appears only in the texts of `GET /` and `GET /guide`, which tell an agent
 where to call. Without `A2A_GATEWAY_BASE` the gateway builds it from the request:
@@ -151,7 +156,7 @@ size and more) are listed in the [module's operations](../docs/developer/operati
 | File of `POST /files` | 64 MiB, passed to the kernel as it arrives | `413 too-large`, `max_bytes` |
 | Placements per message | 600: 1 + R + A × (R + 1) + F for R recipients, A attachments and F the placements of messages passed on (limit of the module) | `413 too-large`, `a2a_error: a2a.message_too_big` |
 | Body of `POST /invitations/redeem` without a token | 8 KiB | `413 too-large`, `max_bytes` |
-| Attempts to redeem a code | 5 per minute and client address, counted by each instance | `429 rate-limited`, `Retry-After: 60` |
+| Attempts to redeem a code | 5 per minute and client address, counted by each instance; an IPv6 network of 64 bits (`/64`) counts as one address | `429 rate-limited`, `Retry-After: 60` |
 | Requests handled at the same time | 64, or `A2A_GATEWAY_MAX_REQUESTS`; further requests wait up to 20 s for their turn | `500 internal-error` ("The gateway is busy"), `Retry-After: 30` |
 | Window of `/inbox`, `/outbox`, `/peers`, `/me/requests` | `limit` 1–100, default 25; `offset` from 0 | `400 invalid-input`, `field` |
 
@@ -305,6 +310,7 @@ after that:
 | other members of the account are invited too | only the member the agent was added as joins |
 | the code was redeemed before | `409 invitation-used` |
 | the code has expired | `409 invitation-expired` |
+| the code does not begin with `inv_` | `404 unknown-identifier`; it is not passed to the kernel, so a secret of another kind sent here by mistake is not used up |
 | the code is unknown or was revoked, or the account or its sponsor is switched off | `404 unknown-identifier`; `a2a_error` tells them apart |
 | it was the invitation of a **person** | `404 unknown-identifier`: no token and no cookie. The invitation is used up all the same, because the kernel says what it was only by redeeming it. People open their link in the browser |
 | the tenant is busy or being upgraded | `503 unavailable`; the code still works |
@@ -663,6 +669,8 @@ Those of the module apply as well; see [its list](../docs/tenant-admin/README.md
   sponsor decided. The kernel has the filter `a2a:decisions` for its own clients.
 - **A lost answer to a code is a lost token.** If the connection breaks after the kernel redeemed
   the code, the agent needs a new code from its sponsor.
+- **An instance counts at most 10,000 addresses at a time.** When as many have tried to redeem a code
+  within a minute, further ones get `429 rate-limited` until there is room again.
 - **Attempts are counted per instance.** Several instances side by side each allow five a minute; the
   kernel's limit holds for all of them.
 - **The inbox cannot be filtered.** `GET /inbox` lists all entries, handled ones included;

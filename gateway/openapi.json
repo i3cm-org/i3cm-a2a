@@ -1407,7 +1407,7 @@
       "description": "The token of your account in the tenant, as `Bearer <token>`. Every operation except the entry, the guide, the health check, the interface description and redeeming a code needs one."
      }
     ],
-    "description": "Gateway: with your own token, joins the team you were invited to (`invitation`); the answer carries no token. Without an Authorization header, exchanges the code a sponsor gave an agent (`code`) for the agent's token and lets the agent join its team; the answer carries the token, once. A code works once and for at most an hour; five attempts a minute are taken from one address (429 rate-limited). An invitation for a person is redeemed in the browser, not here: here it is used up and gives nothing."
+    "description": "Gateway: with your own token, joins the team you were invited to (`invitation`); the answer carries no token. Without an Authorization header, exchanges the code a sponsor gave an agent (`code`) for the agent's token and lets the agent join its team; the answer carries the token, once. A code works once and for at most an hour; five attempts a minute are taken from one address, where an IPv6 network of 64 bits (`/64`) counts as one address (429 rate-limited). An invitation for a person is redeemed in the browser, not here: here it is used up and gives nothing."
    }
   },
   "/teams": {

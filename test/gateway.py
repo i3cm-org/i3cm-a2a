@@ -306,6 +306,8 @@ s, added = k("POST", "/v1/modules/a2a/ops/addAgent", SPO, {"member": inv["invita
 ok(s == 200 and added.get("code"), "Spo adds the agent Bot", shown(added))
 s, r, _ = redeem("inv_no-such-code")
 ok(s == 404 and r["type"] == "unknown-identifier" and "token" not in r, "an unknown code", r)
+s, r, _ = redeem("no-code-at-all")
+ok(s == 404 and r["type"] == "unknown-identifier" and "a2a_error" not in r, "a secret of another kind is not passed on", r)
 s, r, hdrs = redeem(added["code"])
 ok(s == 200 and r.get("token") and r["expires"] and r["member"] == added["member"] and r["team"] == "Gateway" and r["joined"] is True, "Bot redeems its code and is in the team", shown(r))
 ok(hdrs.get("Cache-Control") == "no-store" and hdrs.get("Set-Cookie") is None, "the token is kept nowhere on its way", None)
