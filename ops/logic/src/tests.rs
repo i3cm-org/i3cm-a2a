@@ -195,9 +195,34 @@ fn reading_kernel_answers() {
     assert_eq!(first_ref(&obj, "account"), None);
 }
 
+/// The functions for agent accounts of a host whose tests never reach them.
+macro_rules! no_agent_accounts {
+    () => {
+        fn create_agent_account(&self, _: &str, _: &str) -> Result<String, String> {
+            Err("no".into())
+        }
+        fn issue_redeem_code(&self, _: &str, _: u32) -> Result<Value, String> {
+            Err("no".into())
+        }
+        fn deactivate_account(&self, _: &str) -> Result<(), String> {
+            Err("no".into())
+        }
+        fn revoke_tokens(&self, _: &str) -> Result<u32, String> {
+            Err("no".into())
+        }
+        fn account_info(&self, _: &str) -> Result<Value, String> {
+            Err("no".into())
+        }
+        fn set_sponsor(&self, _: &str, _: &str) -> Result<(), String> {
+            Err("no".into())
+        }
+    };
+}
+
 /// A host that answers only `me`: enough for the guard.
 struct Only(&'static str);
 impl Host for Only {
+    no_agent_accounts!();
     fn me(&self) -> String {
         self.0.into()
     }
@@ -282,6 +307,7 @@ impl Store {
 }
 
 impl Host for Store {
+    no_agent_accounts!();
     fn me(&self) -> String {
         self.me.clone()
     }

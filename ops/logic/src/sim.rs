@@ -2,6 +2,10 @@
 //! group memberships, freezing at the end of an operation, and reading by rights. It knows only
 //! what the module uses, and decides reads the way the kernel's rules describe them: a right of a
 //! profile assigned at room R covers what lies in R or below; a part lies where its whole lies.
+//!
+//! Agent accounts follow the kernel's documentation of the functions for them: who may ask, what a
+//! failed one does to the operation, what a change of the sponsor or a new code ends.
+//! [`finish`] ends an operation as the kernel does, with the module's transaction hook.
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -18,6 +22,28 @@ pub struct Obj {
     pub frozen: bool,
     pub content: Option<i64>,
     pub text: Option<String>,
+    /// The number of the operation that last changed the object (a placement does not).
+    pub version: u64,
+}
+
+/// What the kernel knows about an agent account the module made.
+#[derive(Clone, Debug, Default)]
+pub struct Account {
+    /// The open redemption code.
+    pub code: Option<String>,
+    pub redeemed: bool,
+    /// Valid tokens.
+    pub tokens: u32,
+}
+
+/// What an operation did to an object, as the transaction hook is told.
+#[derive(Clone, Debug, Default)]
+pub struct Change {
+    pub kinds: BTreeSet<&'static str>,
+    pub by: BTreeSet<String>,
+    pub attached: BTreeSet<String>,
+    pub detached: BTreeSet<String>,
+    pub deleted: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -34,6 +60,8 @@ pub struct World {
     pub next: u64,
     pub carrier: String,
     pub a2a: String,
+    /// The declared room `a2a/agents`.
+    pub agents: String,
     pub root: String,
     /// Objects marked for freezing at the end of the running operation.
     pub to_freeze: BTreeSet<String>,
@@ -54,6 +82,27 @@ pub struct World {
     pub refused: BTreeMap<String, String>,
     /// Accounts that may write every account (tenant administrators).
     pub admins: BTreeSet<String>,
+    /// Accounts with the guardian role.
+    pub guardians: BTreeSet<String>,
+    /// The person who asked for the running operation, and whether through a browser session.
+    pub requester: String,
+    pub browser: bool,
+    /// The agent accounts the module made.
+    pub accounts: BTreeMap<String, Account>,
+    /// Who may give and end assignments at a room (administrators may everywhere).
+    pub granters: BTreeSet<(String, String)>,
+    /// Accounts that read assignments outside the module's rooms (administrators do as well).
+    pub assignment_readers: BTreeSet<String>,
+    /// Profiles the kernel refuses to assign, with its error (`grant.beyond_own` and the like).
+    pub refused_profiles: BTreeMap<String, String>,
+    /// The writing host function that fails, with its error.
+    pub fail: Option<(&'static str, String)>,
+    /// The first error of an order or writing host function: the operation cannot succeed any
+    /// more, even if the module goes on.
+    pub failed: Option<String>,
+    /// The number of the running operation; every object it writes gets it as version.
+    pub txn: u64,
+    pub changed: BTreeMap<String, Change>,
 }
 
 /// The opposite end of a reference, seen from its target.
@@ -73,6 +122,14 @@ fn reverse(reference: &str) -> &'static str {
         "base:GroupMembership.group" => "memberships",
         "base:GroupMembership.member" => "groupMemberships",
         "base:Assignment.holder" => "assignments",
+        "base:AgentAccount.sponsor" => "sponsored",
+        "a2a:Agent.member" => "agent",
+        "a2a:Agent.account" => "a2aAgent",
+        "a2a:RightsRequest.agent" => "requests",
+        "tasks:Task.assignees" => "assignedTasks",
+        "tasks:Task.editor" => "taskEdits",
+        "tasks:Task.concerns" => "relatedTasks",
+        "tasks:Task.escalateTo" => "escalationTasks",
         other => panic!("unknown reference {other}"),
     }
 }
@@ -91,6 +148,15 @@ fn profile_reads(name: &str) -> &'static [&'static str] {
             "a2a:Delivery",
             "a2a:Attachment",
         ],
+        "a2a:sponsor" => &[
+            "a2a:Agent",
+            "a2a:RightsRequest",
+            "a2a:Decision",
+            "tasks:Task",
+            "base:AgentAccount",
+        ],
+        "a2a:agentSelf" => &["a2a:Agent", "a2a:RightsRequest", "a2a:Decision"],
+        "a2a:sponsorReader" => &["a2a:Message", "a2a:Attachment"],
         _ => &[],
     }
 }
@@ -104,12 +170,26 @@ pub fn err_reason(id: &str, reason: &str) -> String {
     json!({ "error_id": id, "description": id, "params": { "reason": reason } }).to_string()
 }
 
+/// The attributes of a type that comes off or goes onto an object.
+fn attributes_of(t: &str) -> &'static [&'static str] {
+    match t {
+        "tasks:Task" => &["subject", "status", "role", "due", "escalatedAt"],
+        "a2a:Decision" => &["result", "decidedAt", "reason", "assignmentId"],
+        other => panic!("type not attached in the simulation: {other}"),
+    }
+}
+
 impl World {
     pub fn new() -> World {
-        let mut w = World::default();
+        let mut w = World {
+            txn: 1,
+            ..World::default()
+        };
         w.root = w.add("base:Room", json!({ "name": "root" }), &[]);
         let root = w.root.clone();
         w.a2a = w.add("base:Room", json!({ "name": "a2a" }), &[&root]);
+        let a2a = w.a2a.clone();
+        w.agents = w.add("base:Room", json!({ "name": "agents" }), &[&a2a]);
         w.carrier = w.add(
             "base:AgentAccount",
             json!({ "login": "a2a-system" }),
@@ -131,6 +211,7 @@ impl World {
                 types: vec![t.to_string()],
                 attrs: attrs.as_object().cloned().unwrap_or_default(),
                 rooms: rooms.iter().map(|r| r.to_string()).collect(),
+                version: self.txn,
                 ..Obj::default()
             },
         );
@@ -240,14 +321,39 @@ impl World {
         })
     }
 
+    /// Whether a room is `top` or lies below it.
+    pub fn below(&self, room: &str, top: &str) -> bool {
+        self.up(room).iter().any(|r| r == top)
+    }
+
     pub fn reads(&self, account: &str, id: &str) -> bool {
-        if account == self.carrier {
-            return self.objs.contains_key(id);
-        }
+        !self.read_types(account, id).is_empty()
+    }
+
+    /// The types of an object an account reads: rights go by type.
+    fn read_types(&self, account: &str, id: &str) -> Vec<String> {
         let Some(o) = self.objs.get(id) else {
-            return false;
+            return Vec::new();
         };
-        if o.types[0].starts_with("base:") {
+        o.types
+            .iter()
+            .filter(|t| self.reads_type(account, id, o, t))
+            .cloned()
+            .collect()
+    }
+
+    fn reads_type(&self, account: &str, id: &str, o: &Obj, t: &str) -> bool {
+        if t == "base:Assignment" {
+            // the carrier reads those in the module's rooms only
+            let own = account == self.carrier && self.below(&o.rooms[0], &self.a2a);
+            return own
+                || self.admins.contains(account)
+                || self.assignment_readers.contains(account);
+        }
+        if account == self.carrier {
+            return true;
+        }
+        if t.starts_with("base:") {
             // accounts, rooms, groups: what the module asks the kernel for runs as the carrier
             return id == account;
         }
@@ -260,7 +366,7 @@ impl World {
             for a in self.targets(&h, "assignments") {
                 let pname = self.profile_of(&a);
                 let at = self.objs[&a].rooms.first().cloned().unwrap_or_default();
-                if profile_reads(&pname).contains(&o.types[0].as_str()) && places.contains(&at) {
+                if profile_reads(&pname).contains(&t) && places.contains(&at) {
                     return true;
                 }
             }
@@ -269,11 +375,15 @@ impl World {
     }
 
     pub fn view(&self, account: &str, id: &str) -> Option<Value> {
-        if !self.reads(account, id) {
+        let types = self.read_types(account, id);
+        if types.is_empty() {
             return None;
         }
         let o = &self.objs[id];
         let mut references = Map::new();
+        if self.is(id, "base:Room") && !o.rooms.is_empty() {
+            references.insert("parent".into(), json!(o.rooms));
+        }
         for l in &self.links {
             let (end, other) = if l.from == id {
                 (forward(&l.reference).to_string(), &l.to)
@@ -291,10 +401,18 @@ impl World {
                     .push(json!(other));
             }
         }
+        // the parts of an account include that of its supertype
+        let accounts = types.iter().any(|t| t.ends_with("Account"));
+        let parts = types
+            .iter()
+            .map(String::as_str)
+            .chain(accounts.then_some("base:Account"))
+            .map(|t| json!({ "type": t, "attributes": o.attrs }));
         Some(json!({
             "id": id,
-            "types": o.types.iter().map(|t| json!({ "type": t })).collect::<Vec<_>>(),
-            "parts": o.types.iter().map(|t| json!({ "type": t, "attributes": o.attrs })).collect::<Vec<_>>(),
+            "_version": o.version,
+            "types": types.iter().map(|t| json!({ "type": t })).collect::<Vec<_>>(),
+            "parts": parts.collect::<Vec<_>>(),
             "references": references,
             "rooms": o.rooms,
             "frozen": o.frozen,
@@ -325,23 +443,88 @@ impl World {
         Ok(())
     }
 
+    /// An order of the module's carrier.
     pub fn apply(&mut self, ops: &Value) -> Result<Value, String> {
+        let carrier = self.carrier.clone();
+        self.apply_as(&carrier, ops)
+    }
+
+    /// An order of an account: a list of operations, or `{ops, expectVersions}`.
+    pub fn apply_as(&mut self, by: &str, order: &Value) -> Result<Value, String> {
         self.orders += 1;
         if self.crash_at == Some(self.orders) {
             return Err(self.crash_with.clone().unwrap_or_else(|| err("test.crash")));
         }
+        let (ops, expected) = match order.get("ops") {
+            Some(ops) => (ops, order["expectVersions"].as_object().cloned()),
+            None => (order, None),
+        };
+        let versions: BTreeMap<String, u64> = self
+            .objs
+            .iter()
+            .map(|(id, o)| (id.clone(), o.version))
+            .collect();
         let mut local = std::mem::take(&mut self.local);
         let mut created = BTreeMap::new();
-        let r = self.apply_ops(ops, &mut local, &mut created);
+        let mut written = BTreeSet::new();
+        let r = self.apply_ops(by, ops, &mut local, &mut created, &mut written);
         self.local = local;
-        r.map(|_| Value::Object(created.into_iter().map(|(k, v)| (k, json!(v))).collect()))
+        r?;
+        // like the kernel: only the versions of objects this order writes are compared
+        for (id, v) in expected.unwrap_or_default() {
+            if written.contains(&id) && versions.get(&id).copied() != v.as_u64() {
+                return Err(err("version.changed"));
+            }
+        }
+        Ok(Value::Object(
+            created.into_iter().map(|(k, v)| (k, json!(v))).collect(),
+        ))
+    }
+
+    /// Records a change for the transaction hook and gives the object a new version.
+    fn wrote(&mut self, by: &str, id: &str, kind: &'static str, written: &mut BTreeSet<String>) {
+        let c = self.changed.entry(id.to_string()).or_default();
+        c.kinds.insert(kind);
+        c.by.insert(by.to_string());
+        written.insert(id.to_string());
+        if let Some(o) = self.objs.get_mut(id) {
+            o.version = self.txn;
+        }
+    }
+
+    /// Whether an account may give or end an assignment at a room.
+    fn may_grant(&self, account: &str, room: &str) -> bool {
+        if account == self.carrier {
+            return self.below(room, &self.a2a);
+        }
+        self.admins.contains(account)
+            || self
+                .granters
+                .contains(&(account.to_string(), room.to_string()))
+    }
+
+    /// What the module's before-hook and the kernel's rights refuse at the module's types and at
+    /// assignments; the task part of a request is open to others.
+    fn refuse(&self, by: &str, op: &str, t: &str, id: &str) -> Result<(), String> {
+        let never = t == "a2a:Founding"
+            || t == "a2a:Hosting"
+            || (t == "a2a:Decision" && op != "create" && op != "attach");
+        let of_module = t.starts_with("a2a:")
+            || (matches!(op, "attach" | "detach")
+                && (self.is(id, "a2a:Agent") || self.is(id, "a2a:RightsRequest")));
+        if never || (of_module && by != self.carrier) {
+            return Err(err("a2a.read_only"));
+        }
+        Ok(())
     }
 
     fn apply_ops(
         &mut self,
+        by: &str,
         ops: &Value,
         local: &mut BTreeMap<String, String>,
         created: &mut BTreeMap<String, String>,
+        written: &mut BTreeSet<String>,
     ) -> Result<(), String> {
         let list = ops.as_array().cloned().unwrap_or_default();
         for op in &list {
@@ -358,20 +541,33 @@ impl World {
                         return Err(err("room.unknown"));
                     }
                     let types = op["types"].as_object().unwrap();
-                    let (t, attrs) = types.iter().next().unwrap();
-                    if t == "a2a:Founding" {
-                        return Err(err("a2a.read_only"));
+                    let mut all = Map::new();
+                    for (t, attrs) in types {
+                        self.refuse(by, "create", t, "")?;
+                        // like the kernel: an assignment names its profile and carries no other type
+                        if t == "base:Assignment" {
+                            let Some(profile) = attrs.get("profile").and_then(Value::as_str) else {
+                                return Err(err("value.required"));
+                            };
+                            if types.len() > 1 {
+                                return Err(err("assignment.alone"));
+                            }
+                            if !self.may_grant(by, &room) {
+                                return Err(err("rights.denied"));
+                            }
+                            if let Some(e) = self.refused_profiles.get(profile) {
+                                return Err(e.clone());
+                            }
+                        }
+                        all.extend(attrs.as_object().cloned().unwrap_or_default());
                     }
-                    // like the kernel: an assignment names its profile and carries no other type
-                    if t == "base:Assignment"
-                        && (types.len() > 1 || !attrs.get("profile").is_some_and(Value::is_string))
-                    {
-                        return Err(err("value.required"));
-                    }
-                    let id = self.add(t, attrs.clone(), &[&room]);
-                    if t == "a2a:Message" {
+                    self.unique(&all, "")?;
+                    let id = self.add("", Value::Object(all), &[&room]);
+                    self.objs.get_mut(&id).unwrap().types = types.keys().cloned().collect();
+                    if types.contains_key("a2a:Message") {
                         self.to_freeze.insert(id.clone());
                     }
+                    self.wrote(by, &id, "create", written);
                     if let Some(r) = op.get("ref").and_then(Value::as_str) {
                         if local.contains_key(r) {
                             return Err(err("order.duplicate_ref"));
@@ -383,15 +579,64 @@ impl World {
                 "update" => {
                     let id = self.resolve(local, &s("id"));
                     self.frozen_check(&id)?;
+                    for (t, attrs) in op["types"].as_object().unwrap() {
+                        self.refuse(by, "update", t, &id)?;
+                        let attrs = attrs.as_object().unwrap();
+                        self.unique(attrs, &id)?;
+                        let o = self
+                            .objs
+                            .get_mut(&id)
+                            .ok_or_else(|| err("object.not_found"))?;
+                        for (k, v) in attrs {
+                            o.attrs.insert(k.clone(), v.clone());
+                        }
+                    }
+                    self.wrote(by, &id, "update", written);
+                }
+                "attach" => {
+                    let id = self.resolve(local, &s("id"));
+                    let t = s("type");
+                    self.refuse(by, "attach", &t, &id)?;
                     let o = self
                         .objs
                         .get_mut(&id)
                         .ok_or_else(|| err("object.not_found"))?;
-                    for (_, attrs) in op["types"].as_object().unwrap() {
-                        for (k, v) in attrs.as_object().unwrap() {
-                            o.attrs.insert(k.clone(), v.clone());
-                        }
+                    if o.types.contains(&t) {
+                        return Err(err("type.already_attached"));
                     }
+                    attributes_of(&t);
+                    o.types.push(t.clone());
+                    o.attrs
+                        .extend(op["values"].as_object().cloned().unwrap_or_default());
+                    self.wrote(by, &id, "attach", written);
+                    self.changed.get_mut(&id).unwrap().attached.insert(t);
+                }
+                "detach" => {
+                    let id = self.resolve(local, &s("id"));
+                    let t = s("type");
+                    self.refuse(by, "detach", &t, &id)?;
+                    // like the kernel: a type whose ends still hold links does not come off
+                    let prefix = format!("{t}.");
+                    if self
+                        .links
+                        .iter()
+                        .any(|l| l.from == id && l.reference.starts_with(&prefix))
+                    {
+                        return Err(err("integrity.violated"));
+                    }
+                    let o = self
+                        .objs
+                        .get_mut(&id)
+                        .ok_or_else(|| err("object.not_found"))?;
+                    if !o.types.contains(&t) {
+                        return Err(err("type.not_attached"));
+                    }
+                    o.types.retain(|x| *x != t);
+                    for a in attributes_of(&t) {
+                        o.attrs.remove(*a);
+                    }
+                    self.wrote(by, &id, "detach", written);
+                    self.changed.get_mut(&id).unwrap().detached.insert(t);
                 }
                 "text" => {
                     let id = self.resolve(local, &s("id"));
@@ -465,6 +710,11 @@ impl World {
                     if reference.starts_with("a2a:") {
                         self.frozen_check(&from)?;
                     }
+                    let t = reference.split('.').next().unwrap_or_default();
+                    self.refuse(by, "link", t, &from)?;
+                    if !self.objs.contains_key(&from) || !self.objs.contains_key(&to) {
+                        return Err(err("object.not_found"));
+                    }
                     reverse(&reference);
                     if (reference == "base:Assignment.holder"
                         || reference == "base:GroupMembership.member")
@@ -473,17 +723,51 @@ impl World {
                         return Err(e.clone());
                     }
                     self.link(&reference, &from, &to);
+                    self.wrote(by, &from, "link", written);
                 }
                 "unlink" => {
                     let id = self.resolve(local, &s("id"));
                     self.frozen_check(&id)?;
                     let end = s("end");
-                    self.links
-                        .retain(|l| !(l.from == id && forward(&l.reference) == end));
+                    let target = op
+                        .get("target")
+                        .and_then(Value::as_str)
+                        .map(|t| self.resolve(local, t));
+                    let ends = |l: &Link| {
+                        l.from == id
+                            && forward(&l.reference) == end
+                            && target.as_ref().is_none_or(|t| *t == l.to)
+                    };
+                    for l in self.links.iter().filter(|l| ends(l)) {
+                        let t = l.reference.split('.').next().unwrap_or_default();
+                        self.refuse(by, "unlink", t, &id)?;
+                    }
+                    let n = self.links.len();
+                    self.links.retain(|l| !ends(l));
+                    if n > self.links.len() {
+                        self.wrote(by, &id, "unlink", written);
+                    } else if target.is_some() {
+                        return Err(err("reference.not_found"));
+                    }
                 }
                 "delete" => {
                     let id = self.resolve(local, &s("id"));
                     self.frozen_check(&id)?;
+                    let o = self.objs.get(&id).ok_or_else(|| err("object.not_found"))?;
+                    if self.is(&id, "base:Assignment") && !self.may_grant(by, &o.rooms[0]) {
+                        // a refusal at an object the caller does not read tells nothing of it
+                        let reads = self.reads(by, &id);
+                        return Err(err(if reads {
+                            "rights.denied"
+                        } else {
+                            "object.not_found"
+                        }));
+                    }
+                    for t in o.types.clone() {
+                        self.refuse(by, "delete", &t, &id)?;
+                    }
+                    self.wrote(by, &id, "delete", written);
+                    self.changed.get_mut(&id).unwrap().deleted = true;
                     self.objs.remove(&id);
                     self.links.retain(|l| l.from != id && l.to != id);
                 }
@@ -497,10 +781,77 @@ impl World {
         Ok(())
     }
 
+    /// Refuses a value of a unique attribute another object holds.
+    fn unique(&self, attrs: &Map<String, Value>, id: &str) -> Result<(), String> {
+        let Some(slot) = attrs.get("slot") else {
+            return Ok(());
+        };
+        let taken = self
+            .objs
+            .iter()
+            .any(|(other, o)| other != id && o.attrs.get("slot") == Some(slot));
+        if taken {
+            return Err(err("value.not_unique"));
+        }
+        Ok(())
+    }
+
+    /// Fails like the kernel for a writing function of the agent accounts: the person who asks
+    /// has a token of their own, and a failure ends the operation.
+    fn host_function(&mut self, name: &'static str, asks: bool) -> Result<(), String> {
+        let e = match &self.fail {
+            Some((f, e)) if *f == name => Some(e.clone()),
+            _ if asks && self.browser => Some(err("agent.token_required")),
+            _ => None,
+        };
+        match e {
+            Some(e) => Err(self.fails(e)),
+            None => Ok(()),
+        }
+    }
+
+    fn fails(&mut self, e: String) -> String {
+        self.failed.get_or_insert(e.clone());
+        e
+    }
+
+    pub fn sponsor(&self, account: &str) -> Option<String> {
+        self.links
+            .iter()
+            .find(|l| l.from == account && l.reference == "base:AgentAccount.sponsor")
+            .map(|l| l.to.clone())
+    }
+
+    pub fn active(&self, account: &str) -> bool {
+        self.objs[account].attrs.get("deactivated") != Some(&json!(true))
+    }
+
+    /// The agent redeems its code: it has a token from then on.
+    pub fn redeem(&mut self, account: &str, code: &str) {
+        let a = self.accounts.get_mut(account).unwrap();
+        assert_eq!(a.code.as_deref(), Some(code), "the code is not valid");
+        a.code = None;
+        a.redeemed = true;
+        a.tokens += 1;
+    }
+
+    /// Switches an account off or on, as `by` (`module`, `sponsor` or `admin`).
+    pub fn switch(&mut self, account: &str, on: bool, by: &str) {
+        let o = self.objs.get_mut(account).unwrap();
+        o.attrs.insert("deactivated".into(), json!(!on));
+        if on {
+            o.attrs.remove("deactivatedBy");
+        } else {
+            o.attrs.insert("deactivatedBy".into(), json!(by));
+        }
+    }
+
     /// The end of a module operation (the open order): what was marked is frozen, local names
     /// end.
     pub fn commit(&mut self) {
         self.local.clear();
+        self.changed.clear();
+        self.txn += 1;
         for id in std::mem::take(&mut self.to_freeze) {
             if let Some(o) = self.objs.get_mut(&id) {
                 o.frozen = true;
@@ -511,10 +862,63 @@ impl World {
     pub fn of_type(&self, t: &str) -> Vec<String> {
         self.objs
             .iter()
-            .filter(|(_, o)| o.types[0] == t)
+            .filter(|(_, o)| o.types.iter().any(|x| x == t))
             .map(|(id, _)| id.clone())
             .collect()
     }
+}
+
+/// Ends an operation as the kernel does: an error of an order or host function the module caught
+/// still refuses it, then the transaction hook checks the end state, then it is committed. The
+/// types and kinds are those `module.ts` declares.
+pub fn finish(w: &RefCell<World>) -> Result<(), String> {
+    if let Some(e) = &w.borrow().failed {
+        return Err(e.clone());
+    }
+    let hooks: [(&str, &[&str]); 4] = [
+        ("a2a:Member", &["update"]),
+        ("a2a:Agent", &["create", "link", "unlink"]),
+        (
+            "a2a:RightsRequest",
+            &["create", "attach", "detach", "link", "unlink"],
+        ),
+        ("a2a:Message", &["create"]),
+    ];
+    let changed = w.borrow().changed.clone();
+    let sys = Handle {
+        w,
+        me: w.borrow().carrier.clone(),
+    };
+    for (t, on) in hooks {
+        let list: Vec<Value> = changed
+            .iter()
+            .filter(|(id, c)| w.borrow().is(id, t) && on.iter().any(|k| c.kinds.contains(k)))
+            .map(|(id, c)| {
+                let by: Vec<&String> = c.by.iter().collect();
+                let by = if by.len() == 1 {
+                    json!(by[0])
+                } else {
+                    json!(by)
+                };
+                let mut e = json!({ "id": id, "kinds": c.kinds, "deleted": c.deleted, "by": by });
+                for (k, types) in [("attached", &c.attached), ("detached", &c.detached)] {
+                    if !types.is_empty() {
+                        e[k] = json!(types);
+                    }
+                }
+                e
+            })
+            .collect();
+        let pages = list.len().div_ceil(100);
+        for (page, part) in list.chunks(100).enumerate() {
+            crate::check::check(
+                &sys,
+                &json!({ "phase": "transaction", "type": t, "changed": part, "page": page + 1, "pages": pages }),
+            )?;
+        }
+    }
+    w.borrow_mut().commit();
+    Ok(())
 }
 
 /// A handle on the world as one account.
@@ -529,12 +933,18 @@ impl Handle<'_> {
             "key.exists()" => o.attrs.contains_key("key"),
             "sentAt.exists()" => o.attrs.contains_key("sentAt"),
             "_frozen = false" => !o.frozen,
+            "" => true,
             "state = 'open'" => o.attrs.get("state") == Some(&json!("open")),
+            "state = 'active'" => o.attrs.get("state") == Some(&json!("active")),
             "account = %me" => self.w.borrow().targets(id, "account").contains(&self.me),
             f if f.starts_with("login = '") => {
                 o.attrs.get("login").and_then(Value::as_str)
                     == f.strip_prefix("login = '")
                         .and_then(|x| x.strip_suffix('\''))
+            }
+            f if f.starts_with("role = '") || f.starts_with("profile = '") => {
+                let (name, value) = f.split_once(" = ").unwrap();
+                o.attrs.get(name).and_then(Value::as_str) == Some(value.trim_matches('\''))
             }
             other => panic!("filter not simulated: {other}"),
         }
@@ -554,7 +964,7 @@ impl Host for Handle<'_> {
     fn query(&self, t: &str, filter: &Value) -> Result<Value, String> {
         let w = self.w.borrow();
         let sub = |o: &Obj| {
-            o.types[0] == t
+            o.types.iter().any(|x| x == t)
                 || (t == "base:Account" && o.types[0].ends_with("Account"))
                 || (t == "base:AgentAccount" && o.types[0] == "base:DroneAccount")
         };
@@ -603,7 +1013,8 @@ impl Host for Handle<'_> {
             .collect())
     }
     fn order(&self, ops: &Value) -> Result<Value, String> {
-        self.w.borrow_mut().apply(ops)
+        let mut w = self.w.borrow_mut();
+        w.apply_as(&self.me, ops).map_err(|e| w.fails(e))
     }
     fn text(&self, id: &str, _: &str) -> Result<String, String> {
         let w = self.w.borrow();
@@ -616,8 +1027,11 @@ impl Host for Handle<'_> {
         let w = self.w.borrow();
         Ok(match art {
             "create@a2a:Founding" => id == w.a2a && w.holds(&self.me, "a2a:founder"),
+            "create@a2a:Hosting" => id == w.a2a && w.holds(&self.me, "a2a:agentHost"),
+            "create@base:GroupMembership" => id == w.root && w.admins.contains(&self.me),
             "write" => w.admins.contains(&self.me) && w.objs.contains_key(id),
-            _ => false,
+            // like the kernel, which takes no question about the right `grant`
+            _ => return Err(err("module.bad_art")),
         })
     }
     fn upload(&self, ticket: &str) -> Result<Vec<u8>, String> {
@@ -636,9 +1050,91 @@ impl Host for Handle<'_> {
         }
     }
     fn rooms(&self) -> Result<Value, String> {
-        Ok(json!({ "a2a": self.w.borrow().a2a }))
+        let w = self.w.borrow();
+        Ok(json!({ "a2a": w.a2a, "a2a/agents": w.agents }))
     }
     fn now_ms(&self) -> Result<i64, String> {
         Ok(1_796_337_162_506)
+    }
+    fn create_agent_account(&self, name: &str, room: &str) -> Result<String, String> {
+        let mut w = self.w.borrow_mut();
+        w.host_function("create-agent-account", true)?;
+        let person = w.requester.clone();
+        if name.is_empty() || name.chars().count() > 100 {
+            return Err(w.fails(err("agent.bad_name")));
+        }
+        if !w.objs.contains_key(room) || !w.below(room, &w.a2a) {
+            return Err(w.fails(err("agent.bad_room")));
+        }
+        if w.targets(&person, "sponsored").len() >= 20 {
+            return Err(w.fails(err("agent.module_limit")));
+        }
+        let login = format!("agent:{}", w.next);
+        let id = w.add(
+            "base:AgentAccount",
+            json!({ "login": login, "purpose": name, "origin": "module:a2a" }),
+            &[room],
+        );
+        w.link("base:AgentAccount.sponsor", &id, &person);
+        w.accounts.insert(id.clone(), Account::default());
+        Ok(id)
+    }
+    fn issue_redeem_code(&self, account: &str, ttl_minutes: u32) -> Result<Value, String> {
+        let mut w = self.w.borrow_mut();
+        w.host_function("issue-redeem-code", true)?;
+        assert!((1..=60).contains(&ttl_minutes));
+        if w.sponsor(account).as_ref() != Some(&w.requester) {
+            return Err(w.fails(err("agent.not_sponsor")));
+        }
+        if !w.active(account) {
+            return Err(w.fails(err("agent.inactive")));
+        }
+        let secret = format!("secret-{}", w.id());
+        w.accounts.get_mut(account).unwrap().code = Some(secret.clone());
+        Ok(
+            json!({ "invitation": "i", "secret": secret, "expires": format!("in {ttl_minutes} minutes") }),
+        )
+    }
+    fn deactivate_account(&self, account: &str) -> Result<(), String> {
+        let mut w = self.w.borrow_mut();
+        w.host_function("deactivate-account", false)?;
+        if w.active(account) {
+            w.switch(account, false, "module");
+        }
+        Ok(())
+    }
+    fn revoke_tokens(&self, account: &str) -> Result<u32, String> {
+        let mut w = self.w.borrow_mut();
+        w.host_function("revoke-tokens", false)?;
+        let a = w.accounts.get_mut(account).unwrap();
+        a.code = None;
+        Ok(std::mem::take(&mut a.tokens))
+    }
+    fn account_info(&self, account: &str) -> Result<Value, String> {
+        let w = self.w.borrow();
+        let a = w
+            .accounts
+            .get(account)
+            .ok_or_else(|| err("agent.not_found"))?;
+        Ok(json!({
+            "account": account, "active": w.active(account), "sponsor": w.sponsor(account),
+            "redeemedAt": a.redeemed.then_some("2026-12-03T22:32:42Z"), "attemptsAfterUse": 0,
+            "tokens": a.tokens, "tokenExpires": (a.tokens > 0).then_some("2027-03-03T22:32:42Z"), "lastUsed": null,
+        }))
+    }
+    fn set_sponsor(&self, account: &str, sponsor: &str) -> Result<(), String> {
+        let mut w = self.w.borrow_mut();
+        w.host_function("set-sponsor", true)?;
+        if !w.guardians.contains(&w.requester) {
+            return Err(w.fails(err_reason("rights.denied", "guardian")));
+        }
+        if !w.is(sponsor, "base:PersonAccount") || !w.active(sponsor) {
+            return Err(w.fails(err("agent.bad_sponsor")));
+        }
+        w.links
+            .retain(|l| !(l.from == account && l.reference == "base:AgentAccount.sponsor"));
+        w.link("base:AgentAccount.sponsor", account, sponsor);
+        w.accounts.get_mut(account).unwrap().code = None;
+        Ok(())
     }
 }

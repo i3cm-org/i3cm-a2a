@@ -81,6 +81,49 @@ pub fn mission(text: &str, field: &str) -> Result<String, String> {
     Ok(text.to_string())
 }
 
+/// The name of a profile, `<module>:<name>`: the module in lower case letters, digits and `-` (at
+/// most 32), the name in letters and digits (at most 64), each beginning with a letter.
+pub fn is_profile_name(given: &str) -> bool {
+    let Some((module, name)) = given.split_once(':') else {
+        return false;
+    };
+    module.len() <= 32
+        && module.starts_with(|c: char| c.is_ascii_lowercase())
+        && module
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+        && name.len() <= 64
+        && name.starts_with(|c: char| c.is_ascii_alphabetic())
+        && name.chars().all(|c| c.is_ascii_alphanumeric())
+}
+
+/// The note of a request and the reason of a decision: at most 2,000 characters, no control
+/// characters but line breaks and tabs.
+pub fn free_text(given: &str, field: &str) -> Result<String, String> {
+    const MAX: usize = 2000;
+    let chars = given.chars().count();
+    if chars > MAX {
+        return Err(bad(
+            "a2a.too_long",
+            "the text is longer than 2,000 characters",
+            "Shorten it.",
+            json!({ "field": field, "chars": chars, "max": MAX }),
+        ));
+    }
+    if given
+        .chars()
+        .any(|c| c.is_control() && c != '\n' && c != '\t')
+    {
+        return Err(bad(
+            "a2a.bad_parameters",
+            "the text holds control characters",
+            "Pass plain text; line breaks and tabs are allowed.",
+            json!({ "field": field }),
+        ));
+    }
+    Ok(given.to_string())
+}
+
 /// Characters that change how text is shown without being visible: bidirectional controls,
 /// zero-width characters, the byte order mark.
 fn invisible(c: char) -> bool {
