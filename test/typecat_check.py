@@ -3,17 +3,17 @@
 Usage: typecat_check.py REPORT  (REPORT: the JSON of `typecat check <types> --module <repo>`)
 
 Expected for the module a2a: no error; the warning `operation.grants_without_human` for exactly
-the operations that act as its carrier (the carrier may grant rights, none of them is
-`humanOnly`), where the type tool before kernel 0.12.8 also names the two operations that only
-hooks run (`hookOnly`) and later ones name neither; the note `inheritsRights.redundant` for the attachment's message; nothing else, in
+the operations that act as its carrier without being `humanOnly` (the carrier may grant rights);
+an older type tool also names the operations that only hooks run (`hookOnly`), later ones do not; the note `inheritsRights.redundant` for the attachment's message; nothing else, in
 particular no `partOf.rights_widened`. Findings of other modules (the kernel's sample modules)
 are listed but not judged. Standard library only; exits 1 on a difference.
 """
 import json
 import sys
 
-CARRIER_OPS = {"createTeam", "invite", "join", "leave", "send", "setSelfImage", "markHandled"}
-HOOK_OPS = {"guard", "migrate"}  # hookOnly: reported by the type tool before kernel 0.12.8
+CARRIER_OPS = {"createTeam", "invite", "join", "leave", "send", "setSelfImage", "markHandled",
+               "requestRights", "withdraw", "peers", "agents", "requests"}
+HOOK_OPS = {"guard", "check", "migrate"}  # hookOnly: reported by older type tools
 
 report = json.load(open(sys.argv[1]))
 issues = report.get("issues", [])
@@ -51,6 +51,6 @@ if other:
 
 if failed:
     for f in failed:
-        print("FAIL typecat (case 18): " + f)
+        print("FAIL typecat (case 81): " + f)
     sys.exit(1)
-print(f"ok   typecat (case 18): {len(mine)} findings of a2a as expected, {len(issues) - len(mine)} of other modules")
+print(f"ok   typecat (case 81): {len(mine)} findings of a2a as expected, {len(issues) - len(mine)} of other modules")
