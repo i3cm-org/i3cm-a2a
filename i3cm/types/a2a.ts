@@ -1,5 +1,5 @@
-import { ns, indexed, unique, texts, hasContent, partOf, inheritsRights, autoFreeze, Ref, DateTime, Enum, Int } from "@i3cm/lib";
-import { Account } from "@i3cm/base";
+import { ns, indexed, unique, texts, hasContent, partOf, inheritsRights, autoFreeze, requires, Ref, DateTime, Enum, Int } from "@i3cm/lib";
+import { Account, AgentAccount } from "@i3cm/base";
 
 /** A team: members that write to each other. Member names are unique per team. */
 @ns("a2a")
@@ -92,3 +92,43 @@ export class Attachment {
  * ever exists; its creation is refused for everybody. */
 @ns("a2a")
 export class Founding {}
+
+/** Marker type: `create` on it (profile `a2a:agentHost`) means "may bring an agent into a team". No
+ * object of it ever exists; its creation is refused for everybody. */
+@ns("a2a")
+export class Hosting {}
+
+/** An agent a person brought into a team: ties the member to the agent account the module made for
+ * it. It keeps no state of its own: it is removed when its member has left, and whether its account
+ * is switched off and who sponsors it says the kernel. It lies in a room of its own below
+ * `a2a/agents`, together with its account and its requests. */
+@ns("a2a")
+export class Agent {
+  member!: Ref<Member, "agent", "0..1">;
+  account!: Ref<AgentAccount, "a2aAgent", "0..1">;
+}
+
+/** A request of an agent for a profile at a room. It is open while it carries `tasks:Task` and
+ * decided once it carries `a2a:Decision`; the module sees to it that it carries exactly one. */
+@ns("a2a")
+export class RightsRequest {
+  /** `<module>:<name>`; whether the profile exists shows when the sponsor approves. */
+  profile!: string;
+  /** Id of the room, as text: the agent need not be able to read the room. */
+  roomId!: string;
+  /** Why the agent asks: its own words, unchecked. */
+  note?: string;
+  agent!: Ref<Agent, "requests">;
+}
+
+/** The decision on a request: attached once and never changed. Whether the right still exists says
+ * the assignment alone. */
+@ns("a2a") @requires(RightsRequest)
+export class Decision {
+  @indexed result!: Enum<"approved" | "denied" | "withdrawn">;
+  decidedAt!: DateTime;
+  /** The sponsor's words for the agent, or `sponsor_cannot_grant`. */
+  reason?: string;
+  /** The assignment an approval gave: its id as text, because the assignment may end. */
+  assignmentId?: string;
+}
