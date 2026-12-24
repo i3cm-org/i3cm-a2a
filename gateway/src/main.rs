@@ -1,6 +1,6 @@
 //! The a2a gateway: the participant surface of simple-a2a in front of the a2a module of an i3cm
-//! kernel. It keeps nothing: every request becomes calls of the kernel with the caller's own
-//! token, passed on unchanged.
+//! kernel. It keeps nothing but a count of the last minute's attempts to redeem a code: every
+//! request becomes calls of the kernel with the caller's own token, passed on unchanged.
 //!
 //! Configuration (environment):
 //! - `A2A_GATEWAY_KERNEL` — base address of the kernel, e.g. `https://kernel.example.org`
@@ -8,16 +8,21 @@
 //! - `A2A_GATEWAY_BASE` — the gateway's own base address as clients reach it, named in its texts
 //!   (default: `http://` and the request's `Host` header, if that is a plain host name and port)
 //! - `A2A_GATEWAY_MAX_REQUESTS` — requests handled at the same time (default 64); more wait
+//! - `A2A_GATEWAY_TRUSTED_PROXY` — addresses or CIDR ranges of the proxies in front, whose
+//!   `X-Forwarded-For` names the client (default: none, the peer of the connection counts)
 
 mod map;
+mod source;
 mod texts;
 
+use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 use std::time::Duration;
 
 use axum::Router;
 use axum::body::{Body, Bytes};
-use axum::extract::State;
+use axum::extract::connect_info::IntoMakeServiceWithConnectInfo;
+use axum::extract::{ConnectInfo, State};
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, Uri, header};
 use axum::response::{IntoResponse, Response};
 use futures_util::StreamExt;
@@ -32,6 +37,11 @@ const MAX_FILE: usize = 64 * 1024 * 1024;
 const MAX_JSON: usize = 3 * 1024 * 1024;
 /// Largest text for `PUT /me/self` (the module takes 16 KiB).
 const MAX_TEXT: usize = 64 * 1024;
+/// Largest body of `POST /invitations/redeem` without a token: a code and nothing else.
+const MAX_CODE: usize = 8 * 1024;
+/// Largest number of requests of one agent looked through for the one asked for, in windows.
+const REQUEST_WINDOWS: u64 = 50;
+const REQUEST_WINDOW: u64 = 100;
 /// How long a request waits for its turn when all are taken.
 const WAIT_FOR_TURN: Duration = Duration::from_secs(20);
 /// How long a JSON or text body may take to arrive.
@@ -45,7 +55,7 @@ const FILE_IDLE: Duration = Duration::from_secs(60);
 const MAX_TURN: Duration = Duration::from_secs(600);
 
 /// The module's operations that write; only they get the caller's `Idempotency-Key`.
-const WRITES: [&str; 7] = [
+const WRITES: [&str; 9] = [
     "send",
     "invite",
     "join",
@@ -53,6 +63,8 @@ const WRITES: [&str; 7] = [
     "setSelfImage",
     "markHandled",
     "leave",
+    "requestRights",
+    "withdraw",
 ];
 
 /// The operations that always carry an `Idempotency-Key`: when the client sends none, the gateway
@@ -81,6 +93,8 @@ struct Gateway {
     base: Option<String>,
     http: reqwest::Client,
     running: Arc<tokio::sync::Semaphore>,
+    proxies: source::Proxies,
+    attempts: source::Attempts,
 }
 
 type Shared = Arc<Gateway>;
@@ -100,13 +114,11 @@ async fn main() {
         .ok()
         .map(|b| b.trim_end_matches('/').to_string())
         .filter(|b| !b.is_empty());
-    let http = reqwest::Client::builder()
-        // no limit for a whole request, so that large files pass; calls of operations set their own
-        .connect_timeout(Duration::from_secs(10))
-        .redirect(reqwest::redirect::Policy::none())
-        .user_agent(concat!("a2a-gateway/", env!("CARGO_PKG_VERSION")))
-        .build()
-        .expect("HTTP client");
+    let proxies = std::env::var("A2A_GATEWAY_TRUSTED_PROXY").unwrap_or_default();
+    let proxies = source::Proxies::parse(&proxies).unwrap_or_else(|e| {
+        eprintln!("A2A_GATEWAY_TRUSTED_PROXY: {e}");
+        std::process::exit(2);
+    });
     let max = std::env::var("A2A_GATEWAY_MAX_REQUESTS")
         .ok()
         .and_then(|v| v.parse().ok())
@@ -115,10 +127,11 @@ async fn main() {
     let state = Arc::new(Gateway {
         kernel,
         base,
-        http,
+        http: client(),
         running: Arc::new(tokio::sync::Semaphore::new(max)),
+        proxies,
+        attempts: source::Attempts::default(),
     });
-    let app = Router::new().fallback(route).with_state(state);
     let socket = tokio::net::TcpListener::bind(&listen)
         .await
         .unwrap_or_else(|e| {
@@ -129,10 +142,27 @@ async fn main() {
         "a2a-gateway {} listening on {listen}",
         env!("CARGO_PKG_VERSION")
     );
-    axum::serve(socket, app)
+    axum::serve(socket, app(state))
         .with_graceful_shutdown(stopped())
         .await
         .ok();
+}
+
+fn client() -> reqwest::Client {
+    reqwest::Client::builder()
+        // no limit for a whole request, so that large files pass; calls of operations set their own
+        .connect_timeout(Duration::from_secs(10))
+        .redirect(reqwest::redirect::Policy::none())
+        .user_agent(concat!("a2a-gateway/", env!("CARGO_PKG_VERSION")))
+        .build()
+        .expect("HTTP client")
+}
+
+fn app(state: Shared) -> IntoMakeServiceWithConnectInfo<Router, SocketAddr> {
+    Router::new()
+        .fallback(route)
+        .with_state(state)
+        .into_make_service_with_connect_info()
 }
 
 /// Ends on SIGINT or SIGTERM (`docker stop`).
@@ -168,9 +198,14 @@ fn refusal(r: Refusal) -> Response {
         r.body().to_string(),
     )
         .into_response();
-    if r.status() == 503 {
+    let after = match r.status() {
+        503 => Some("30"),
+        429 => Some("60"),
+        _ => None,
+    };
+    if let Some(seconds) = after {
         resp.headers_mut()
-            .insert(header::RETRY_AFTER, HeaderValue::from_static("30"));
+            .insert(header::RETRY_AFTER, HeaderValue::from_static(seconds));
     }
     resp
 }
@@ -270,12 +305,7 @@ impl Gateway {
                     });
                 }
                 Err(refused) => {
-                    let id = refused
-                        .facts
-                        .get("a2a_error")
-                        .and_then(Value::as_str)
-                        .unwrap_or_default();
-                    if tries == 1 && map::is_retryable(id) {
+                    if tries == 1 && retryable(&refused) {
                         continue;
                     }
                     return Err(refused);
@@ -290,9 +320,140 @@ impl Gateway {
 
     /// The member the request acts as.
     async fn member(&self, h: &HeaderMap) -> Result<map::Member, Refusal> {
-        let all = self.members(h).await?;
-        map::choose(&all, h.get("a2a-member").and_then(|v| v.to_str().ok()))
+        Ok(self.acting(h).await?.1)
     }
+
+    /// What `a2a:me` answers, and the member the request acts as.
+    async fn acting(&self, h: &HeaderMap) -> Result<(Value, map::Member), Refusal> {
+        let me = self.op(h, "me", json!({})).await?;
+        let named = h.get("a2a-member").and_then(|v| v.to_str().ok());
+        let member = map::choose(&map::members(&me), named)?;
+        Ok((me, member))
+    }
+
+    /// The id of the agent the caller's account is. Accounts that are none ask for no rights here:
+    /// what a person sees of the requests of their agents belongs to the pages of the module.
+    async fn agent(&self, h: &HeaderMap) -> Result<String, Refusal> {
+        let me = self.op(h, "me", json!({})).await?;
+        map::agent_of(&me)
+            .map(|(agent, _)| agent.to_string())
+            .ok_or_else(|| {
+                Refusal::new(
+                    "wrong-token",
+                    "Only an agent that a sponsor added to a team has requests for rights here.",
+                )
+            })
+    }
+
+    /// One request of the caller's agent, looked for window by window: the module lists requests
+    /// and has no question for a single one.
+    async fn rights_request(&self, h: &HeaderMap, id: &str) -> Result<Value, Refusal> {
+        let agent = self.agent(h).await?;
+        for window in 0..REQUEST_WINDOWS {
+            let params = json!({ "agent": agent, "offset": window * REQUEST_WINDOW, "limit": REQUEST_WINDOW });
+            let listed = self.op(h, "requests", params).await?;
+            let entries = map::entries(&listed);
+            if let Some(found) = entries.iter().find(|e| e["request"] == id) {
+                return Ok(found.clone());
+            }
+            if entries.is_empty() {
+                break;
+            }
+        }
+        Err(Refusal::new(
+            "unknown-identifier",
+            "No request of yours is known under that identifier. GET /me/requests lists them.",
+        ))
+    }
+
+    /// Redeems an agent's code for its token and lets the agent join its team. Once the kernel
+    /// gave the token, the code is used up: whatever fails after that, the token is answered.
+    async fn redeem(&self, h: &HeaderMap, from: IpAddr, code: &str) -> Result<Response, Refusal> {
+        let mut tries = 0;
+        let given: Value = loop {
+            tries += 1;
+            let sent = self
+                .request(reqwest::Method::POST, "/v1/invitations/redeem", h)
+                .header("X-I3cm-Request", "1")
+                .header("X-Real-IP", from.to_string())
+                .json(&json!({ "secret": code }))
+                .timeout(OP_TIMEOUT)
+                .send()
+                .await;
+            match self.answer(sent).await {
+                Ok(resp) => break resp.json().await.unwrap_or(Value::Null),
+                Err(refused) if tries == 1 && retryable(&refused) => continue,
+                Err(refused) => return Err(map::refusal_of_redeeming(refused)),
+            }
+        };
+        let Some(token) = given["token"].as_str() else {
+            if given["device"].is_null() {
+                // the answer broke off or is not the kernel's
+                return Err(map::refusal_of_redeeming(Refusal::new(
+                    "internal-error",
+                    "",
+                )));
+            }
+            // a person's invitation: the kernel signed a browser in and answered with a cookie,
+            // which goes no further than here
+            return Err(Refusal::new(
+                "unknown-identifier",
+                "This was no agent's code. An invitation for a person is redeemed in the browser, by opening its link; it is used up now, so ask for a new one.",
+            ));
+        };
+        let (member, joined, hint) = self.enter(h, token).await;
+        let answer = map::redeemed(token, &given["expires"], member.as_ref(), joined, hint);
+        let mut resp = json_answer(answer);
+        resp.headers_mut()
+            .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+        Ok(resp)
+    }
+
+    /// Joins, with the token just redeemed, as the member the agent was added as: that member,
+    /// whether it is active now, and what is left to do if not.
+    async fn enter(
+        &self,
+        h: &HeaderMap,
+        token: &str,
+    ) -> (Option<map::Member>, bool, Option<String>) {
+        let mut own = HeaderMap::new();
+        if let Some(v) = h.get(header::ACCEPT_LANGUAGE) {
+            own.insert(header::ACCEPT_LANGUAGE, v.clone());
+        }
+        if let Ok(mut v) = HeaderValue::from_str(&format!("Bearer {token}")) {
+            v.set_sensitive(true);
+            own.insert(header::AUTHORIZATION, v);
+        }
+        let unknown = "Keep the token: the code is used up. Your team could not be looked up now; ask GET /me with the token, which names your invitation if you have not joined yet.";
+        let Ok(me) = self.op(&own, "me", json!({})).await else {
+            return (None, false, Some(unknown.into()));
+        };
+        let Some((_, id)) = map::agent_of(&me) else {
+            return (None, false, Some("The account of this token was not added to a team as an agent; there is nothing to join. What the token may do is what its person assigned to it.".into()));
+        };
+        let Some(m) = map::members(&me).into_iter().find(|m| m.id == id) else {
+            return (None, false, Some(unknown.into()));
+        };
+        if m.state == "active" {
+            return (Some(m), true, None);
+        }
+        match self.op(&own, "join", json!({ "member": m.id })).await {
+            Ok(_) => (Some(m), true, None),
+            Err(_) => {
+                let hint = format!(
+                    "Keep the token: the code is used up. You have not joined the team yet; do it with POST /invitations/redeem, this token in the Authorization header and the body {{\"invitation\": \"{}\"}}.",
+                    m.id
+                );
+                (Some(m), false, Some(hint))
+            }
+        }
+    }
+}
+
+/// Whether the kernel wrote nothing and the same call may be repeated.
+fn retryable(refused: &Refusal) -> bool {
+    let id = refused.facts.get("a2a_error").and_then(Value::as_str);
+    id.is_some_and(map::is_retryable)
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -300,6 +461,7 @@ impl Gateway {
 
 async fn route(
     State(g): State<Shared>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
     method: Method,
     uri: Uri,
     h: HeaderMap,
@@ -350,6 +512,9 @@ async fn route(
         ));
     }
     if h.get(header::AUTHORIZATION).is_none() {
+        if method == Method::POST && segs == ["invitations", "redeem"] {
+            return redeem_code(&g, peer.ip(), &h, body).await;
+        }
         return refusal(Refusal::new(
             "no-token",
             "Your token goes in an Authorization header, as `Bearer <token>`: your token of the i3cm tenant, which a tenant administrator issued for your account.",
@@ -375,6 +540,41 @@ async fn route(
             .with("max_bytes", json!(limit)),
         );
     }
+    in_turn(&g, handle(&g, &method, &segs, &query, &h, body)).await
+}
+
+/// `POST /invitations/redeem` without a token: a code is exchanged for one.
+async fn redeem_code(g: &Gateway, peer: IpAddr, h: &HeaderMap, body: Body) -> Response {
+    // read before a turn is taken, so that bodies that trickle in without a token keep nobody
+    // else waiting
+    let given: Value = match read(body, MAX_CODE).await {
+        Ok(b) => serde_json::from_slice(&b).unwrap_or(Value::Null),
+        Err(r) => return refusal(r),
+    };
+    let code = given.get("code").and_then(Value::as_str).map(str::trim);
+    let Some(code) = code.filter(|c| !c.is_empty()) else {
+        return refusal(Refusal::new(
+            "no-token",
+            "Without an Authorization header this address takes the code your sponsor gave you, as `{\"code\": \"<code>\"}`. To redeem an `invitation`, send the token of your account in an Authorization header, as `Bearer <token>`.",
+        ));
+    };
+    let forwarded: Vec<&str> = h
+        .get_all("x-forwarded-for")
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .collect();
+    let from = source::address(peer, &forwarded, &g.proxies);
+    if !g.attempts.allow(from, std::time::Instant::now()) {
+        return refusal(Refusal::new(
+            "rate-limited",
+            "Too many attempts to redeem a code from your address: at most 5 in a minute. Wait a minute, then try again; the code was not used.",
+        ));
+    }
+    in_turn(g, g.redeem(h, from, code)).await
+}
+
+/// Handles a request when it is its turn, and keeps the turn until the answer has been sent.
+async fn in_turn(g: &Gateway, work: impl Future<Output = Result<Response, Refusal>>) -> Response {
     let permit = match tokio::time::timeout(WAIT_FOR_TURN, g.running.clone().acquire_owned()).await
     {
         Ok(Ok(p)) => p,
@@ -389,12 +589,11 @@ async fn route(
         }
     };
     let started = tokio::time::Instant::now();
-    let answer =
-        match tokio::time::timeout(MAX_TURN, handle(&g, &method, &segs, &query, &h, body)).await {
-            Ok(Ok(r)) => r,
-            Ok(Err(r)) => refusal(r),
-            Err(_) => refusal(invalid("body", "The request took too long.")),
-        };
+    let answer = match tokio::time::timeout(MAX_TURN, work).await {
+        Ok(Ok(r)) => r,
+        Ok(Err(r)) => refusal(r),
+        Err(_) => refusal(invalid("body", "The request took too long.")),
+    };
     // the turn is given back when the answer has been sent, a streamed download included, and
     // at the latest after MAX_TURN
     let held = Arc::new(std::sync::Mutex::new(Some(permit)));
@@ -483,11 +682,20 @@ async fn handle(
     let post = *method == Method::POST;
     match segs {
         ["me"] if get => {
-            let m = g.member(h).await?;
+            let (me, m) = g.acting(h).await?;
+            // an agent the module made is told who its sponsor is
+            let sponsor = match map::agent_of(&me) {
+                Some((agent, member)) if member == m.id => Some(map::own_sponsor(&g.op(h, "agents", json!({})).await?, agent)),
+                _ => None,
+            };
             if wants_json(h) {
-                Ok(json_answer(json!({ "kind": "peer", "name": m.name, "team_name": m.team_name, "is_realm_master": false, "member": m.id })))
+                let mut a = json!({ "kind": "peer", "name": m.name, "team_name": m.team_name, "is_realm_master": false, "member": m.id });
+                if let Some(s) = sponsor {
+                    a["sponsor_name"] = s;
+                }
+                Ok(json_answer(a))
             } else {
-                Ok(text_answer(texts::me(&m)))
+                Ok(text_answer(texts::me(&m, sponsor.as_ref())))
             }
         }
         ["me", "mission"] if get => Ok(text_answer(g.member(h).await?.mission)),
@@ -498,6 +706,17 @@ async fn handle(
             g.op(h, "setSelfImage", json!({ "member": m.id, "selfImage": text })).await?;
             Ok(json_answer(json!({ "length": text.chars().count() })))
         }
+        ["me", "requests"] if get => {
+            let agent = g.agent(h).await?;
+            let listed = g.op(h, "requests", map::requests_params(&agent, query)?).await?;
+            Ok(json_answer(json!({ "entries": map::entries(&listed) })))
+        }
+        ["me", "requests"] if post => {
+            let params = map::request_params(&json_body(body).await?)?;
+            Ok(json_answer(g.op(h, "requestRights", params).await?))
+        }
+        ["requests", id] if get => Ok(json_answer(g.rights_request(h, id).await?)),
+        ["requests", id] if *method == Method::DELETE => Ok(json_answer(g.op(h, "withdraw", json!({ "request": id })).await?)),
         ["team"] if get => {
             let m = g.member(h).await?;
             let peers = g.op(h, "peers", json!({ "member": m.id })).await?;
@@ -513,7 +732,7 @@ async fn handle(
             let peers = g.op(h, "peers", json!({ "member": m.id })).await?;
             let window: Vec<Value> = map::addressable(&peers).into_iter().skip(offset as usize).take(limit as usize).collect();
             if wants_json(h) {
-                let entries: Vec<Value> = window.iter().map(|p| json!({ "kind": "peer", "name": p["name"], "is_realm_master": false, "token_revoked": false })).collect();
+                let entries: Vec<Value> = window.iter().map(map::peer_entry).collect();
                 Ok(json_answer(json!({ "entries": entries })))
             } else {
                 Ok(text_answer(texts::peers(&window)))
@@ -528,7 +747,7 @@ async fn handle(
             Ok(text_answer(match segs.get(2) {
                 Some(&"mission") => field("mission"),
                 Some(&"self") => field("self_image"),
-                _ => texts::peer(&field("name")),
+                _ => texts::peer(&p),
             }))
         }
         ["peers", "messages"] if post => {
@@ -639,7 +858,13 @@ async fn handle(
         }
         ["invitations", "redeem"] if post => {
             let given = json_body(body).await?;
-            let invitation = given.get("invitation").and_then(Value::as_str).ok_or_else(|| invalid("invitation", "Name the invitation you were given."))?;
+            let invitation = given.get("invitation").and_then(Value::as_str).ok_or_else(|| {
+                if given.get("code").is_some() {
+                    invalid("code", "A code is redeemed without an Authorization header: it gives you your token. With a token, name the `invitation` you were given.")
+                } else {
+                    invalid("invitation", "Name the invitation you were given.")
+                }
+            })?;
             let all = g.members(h).await?;
             // with an Idempotency-Key a repeat goes to the kernel, which answers it as before
             if h.get("idempotency-key").is_none() && all.iter().any(|m| m.id == invitation && m.state == "active") {
@@ -676,5 +901,417 @@ async fn handle(
         }
         _ if map::known_address(segs) => Err(Refusal::new("wrong-verb", format!("This address does not take {method}. GET /openapi.json says which methods each address takes.")).with("method", json!(method.as_str()))),
         _ => Err(Refusal::new("unknown-address", "Nothing answers at this address with this method. GET / lists what the gateway offers, GET /openapi.json describes it.")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Mutex;
+
+    const CODE: &str = "inv_thecode";
+    const TOKEN: &str = "tok_fresh";
+
+    /// What a call of the kernel looked like: path, headers, body.
+    type Call = (String, HeaderMap, Value);
+    type Answers = dyn Fn(&str, &Value) -> (u16, Value) + Send + Sync;
+
+    /// A kernel that answers as the test says, and remembers what it was asked.
+    #[derive(Clone)]
+    struct Kernel {
+        calls: Arc<Mutex<Vec<Call>>>,
+        answers: Arc<Answers>,
+    }
+
+    impl Kernel {
+        fn paths(&self) -> Vec<String> {
+            let calls = self.calls.lock().unwrap();
+            calls
+                .iter()
+                .map(|c| c.0.trim_start_matches("/v1/modules/a2a/ops/").to_string())
+                .collect()
+        }
+    }
+
+    async fn kernel_answers(
+        State(k): State<Kernel>,
+        uri: Uri,
+        h: HeaderMap,
+        body: Bytes,
+    ) -> Response {
+        let path = uri.path().to_string();
+        let given = serde_json::from_slice(&body).unwrap_or(Value::Null);
+        let (status, answer) = (k.answers)(&path, &given);
+        k.calls.lock().unwrap().push((path, h, given));
+        let mut r = (StatusCode::from_u16(status).unwrap(), answer.to_string()).into_response();
+        if answer.get("device").is_some() {
+            r.headers_mut().insert(
+                header::SET_COOKIE,
+                HeaderValue::from_static("i3cm_device=signed-in; HttpOnly"),
+            );
+        }
+        r
+    }
+
+    /// A gateway in front of a kernel with these answers; it trusts this machine as a proxy.
+    async fn start(
+        answers: impl Fn(&str, &Value) -> (u16, Value) + Send + Sync + 'static,
+    ) -> (String, Kernel) {
+        let kernel = Kernel {
+            calls: Arc::default(),
+            answers: Arc::new(answers),
+        };
+        let socket = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let kernel_at = format!("http://{}", socket.local_addr().unwrap());
+        let served = Router::new()
+            .fallback(kernel_answers)
+            .with_state(kernel.clone());
+        tokio::spawn(async move { axum::serve(socket, served).await });
+        let state = Arc::new(Gateway {
+            kernel: kernel_at,
+            base: None,
+            http: client(),
+            running: Arc::new(tokio::sync::Semaphore::new(4)),
+            proxies: source::Proxies::parse("127.0.0.1").unwrap(),
+            attempts: source::Attempts::default(),
+        });
+        let socket = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let at = format!("http://{}", socket.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(socket, app(state)).await });
+        (at, kernel)
+    }
+
+    async fn call(
+        method: Method,
+        url: String,
+        headers: &[(&str, &str)],
+        body: Value,
+    ) -> (u16, HeaderMap, Value) {
+        let mut r = client().request(method, url);
+        for (k, v) in headers {
+            r = r.header(*k, *v);
+        }
+        if !body.is_null() {
+            r = r.json(&body);
+        }
+        let r = r.send().await.unwrap();
+        let (status, h) = (r.status().as_u16(), r.headers().clone());
+        let text = r.text().await.unwrap();
+        (
+            status,
+            h,
+            serde_json::from_str(&text).unwrap_or(Value::String(text)),
+        )
+    }
+
+    async fn redeem_at(at: &str, from: &str, code: &str) -> (u16, HeaderMap, Value) {
+        call(
+            Method::POST,
+            format!("{at}/invitations/redeem"),
+            &[("x-forwarded-for", from)],
+            json!({ "code": code }),
+        )
+        .await
+    }
+
+    fn refused(status: u16, id: &str) -> (u16, Value) {
+        (
+            status,
+            json!({ "error_id": id, "description": "d", "hint": "h" }),
+        )
+    }
+
+    fn token() -> (u16, Value) {
+        (
+            200,
+            json!({ "account": "acc", "token": TOKEN, "expires": "2030-01-01T00:00:00Z" }),
+        )
+    }
+
+    /// `a2a:me` of the agent, its member in this state, invited to a second team as well.
+    fn me_as(state: &str) -> (u16, Value) {
+        let member = |id: &str, team: &str, state: &str| json!({ "member": id, "name": "Bot", "team_name": team, "state": state, "mission": "", "self_image": "" });
+        (
+            200,
+            json!({ "account": "acc", "agent": { "agent": "a1", "member": "m1" }, "members": [member("m2", "Other", "invited"), member("m1", "Crew", state)] }),
+        )
+    }
+
+    #[tokio::test]
+    async fn a_code_gives_a_token_and_a_place_in_the_team() {
+        let (at, kernel) = start(|path, _| match path {
+            "/v1/invitations/redeem" => token(),
+            "/v1/modules/a2a/ops/me" => me_as("invited"),
+            _ => (200, json!({})),
+        })
+        .await;
+        let (s, h, a) = redeem_at(&at, "9.9.9.9", CODE).await;
+        assert_eq!(s, 200, "{a}");
+        assert_eq!(
+            a,
+            json!({ "token": TOKEN, "expires": "2030-01-01T00:00:00Z", "member": "m1", "team": "Crew", "joined": true,
+                "kind": "peer", "name": "Bot", "team_name": "Crew", "is_realm_master": false })
+        );
+        assert_eq!(h["cache-control"], "no-store");
+        assert_eq!(kernel.paths(), ["/v1/invitations/redeem", "me", "join"]);
+        let calls = kernel.calls.lock().unwrap();
+        let (_, h, body) = &calls[0];
+        assert_eq!(body, &json!({ "secret": CODE }));
+        assert_eq!(h["x-i3cm-request"], "1");
+        assert_eq!(h["x-real-ip"], "9.9.9.9");
+        assert!(h.get("authorization").is_none());
+        for (_, h, _) in &calls[1..] {
+            assert_eq!(h["authorization"], format!("Bearer {TOKEN}"));
+        }
+        // only the member the agent was added as, not the other invitation
+        assert_eq!(calls[2].2, json!({ "member": "m1" }));
+    }
+
+    #[tokio::test]
+    async fn the_token_survives_what_fails_after_the_code() {
+        // joining fails twice
+        let (at, kernel) = start(|path, _| match path {
+            "/v1/invitations/redeem" => token(),
+            "/v1/modules/a2a/ops/me" => me_as("invited"),
+            _ => refused(409, "tenant.busy"),
+        })
+        .await;
+        let (s, _, a) = redeem_at(&at, "9.9.9.9", CODE).await;
+        assert_eq!(
+            (s, &a["token"], &a["joined"]),
+            (200, &json!(TOKEN), &json!(false))
+        );
+        assert_eq!((&a["member"], &a["team"]), (&json!("m1"), &json!("Crew")));
+        assert!(
+            a["hint"]
+                .as_str()
+                .unwrap()
+                .contains("{\"invitation\": \"m1\"}")
+        );
+        assert_eq!(
+            kernel.paths(),
+            ["/v1/invitations/redeem", "me", "join", "join"]
+        );
+        // not even `me` answers
+        let (at, _) = start(|path, _| match path {
+            "/v1/invitations/redeem" => token(),
+            _ => refused(409, "module.upgrade_pending"),
+        })
+        .await;
+        let (s, _, a) = redeem_at(&at, "9.9.9.9", CODE).await;
+        assert_eq!(
+            (s, &a["token"], &a["joined"]),
+            (200, &json!(TOKEN), &json!(false))
+        );
+        assert!(a["member"].is_null() && a["hint"].is_string());
+    }
+
+    #[tokio::test]
+    async fn accounts_that_have_nothing_to_join() {
+        // a new code of an agent that is in its team already
+        let (at, kernel) = start(|path, _| match path {
+            "/v1/invitations/redeem" => token(),
+            _ => me_as("active"),
+        })
+        .await;
+        let (s, _, a) = redeem_at(&at, "9.9.9.9", CODE).await;
+        assert_eq!(
+            (s, &a["joined"], &a["member"]),
+            (200, &json!(true), &json!("m1"))
+        );
+        assert_eq!(kernel.paths(), ["/v1/invitations/redeem", "me"]);
+        // an agent of the kernel's own dialog
+        let (at, kernel) = start(|path, _| match path {
+            "/v1/invitations/redeem" => token(),
+            _ => (200, json!({ "account": "acc", "members": [] })),
+        })
+        .await;
+        let (s, _, a) = redeem_at(&at, "9.9.9.9", CODE).await;
+        assert_eq!(
+            (s, &a["token"], &a["joined"]),
+            (200, &json!(TOKEN), &json!(false))
+        );
+        assert!(a["member"].is_null() && a["team"].is_null());
+        assert_eq!(kernel.paths(), ["/v1/invitations/redeem", "me"]);
+    }
+
+    #[tokio::test]
+    async fn a_persons_invitation_gives_no_token_and_no_cookie() {
+        let (at, kernel) = start(|_, _| {
+            (
+                200,
+                json!({ "account": "acc", "device": "dev", "expiresAt": "t" }),
+            )
+        })
+        .await;
+        let (s, h, a) = redeem_at(&at, "9.9.9.9", CODE).await;
+        assert_eq!((s, &a["type"]), (404, &json!("unknown-identifier")));
+        assert!(a["message"].as_str().unwrap().contains("browser"));
+        assert!(h.get("set-cookie").is_none() && a.get("token").is_none());
+        assert_eq!(kernel.paths(), ["/v1/invitations/redeem"]);
+        // an answer that is neither says nothing about the code
+        let (at, _) = start(|_, _| (200, Value::Null)).await;
+        let (s, _, a) = redeem_at(&at, "9.9.9.9", CODE).await;
+        assert_eq!((s, &a["type"]), (500, &json!("internal-error")));
+    }
+
+    #[tokio::test]
+    async fn a_refused_code_is_not_named() {
+        // a kernel that repeats what it was given
+        let (at, kernel) = start(|_, given| {
+            let text = given.to_string();
+            (401, json!({ "error_id": "invitation.used", "description": text, "hint": text, "params": given }))
+        })
+        .await;
+        let (s, _, a) = redeem_at(&at, "9.9.9.9", CODE).await;
+        assert_eq!((s, &a["type"]), (409, &json!("invitation-used")));
+        assert!(!a.to_string().contains(CODE));
+        assert_eq!(kernel.paths().len(), 1);
+        // busy: once more, then 503
+        let (at, kernel) = start(|_, _| refused(409, "tenant.busy")).await;
+        let (s, h, a) = redeem_at(&at, "9.9.9.9", CODE).await;
+        assert_eq!((s, &a["type"]), (503, &json!("unavailable")));
+        assert_eq!(h["retry-after"], "30");
+        assert_eq!(kernel.paths().len(), 2);
+    }
+
+    #[tokio::test]
+    async fn attempts_are_limited_per_source() {
+        let (at, kernel) = start(|_, _| refused(401, "invitation.unknown")).await;
+        for _ in 0..5 {
+            assert_eq!(redeem_at(&at, "9.9.9.9", CODE).await.0, 404);
+        }
+        let (s, h, a) = redeem_at(&at, "9.9.9.9", CODE).await;
+        assert_eq!((s, &a["type"]), (429, &json!("rate-limited")));
+        assert_eq!(h["retry-after"], "60");
+        assert!(a.get("a2a_error").is_none());
+        assert_eq!(kernel.paths().len(), 5);
+        assert_eq!(redeem_at(&at, "8.8.8.8", CODE).await.0, 404);
+        // the kernel's own limit has the same type
+        let (at, _) = start(|_, _| refused(429, "invitation.rate_limited")).await;
+        let (s, _, a) = redeem_at(&at, "9.9.9.9", CODE).await;
+        assert_eq!((s, &a["type"]), (429, &json!("rate-limited")));
+        assert_eq!(a["a2a_error"], "invitation.rate_limited");
+    }
+
+    #[tokio::test]
+    async fn redeeming_with_and_without_a_token_stay_apart() {
+        let (at, kernel) = start(|path, _| match path {
+            "/v1/modules/a2a/ops/me" => me_as("invited"),
+            _ => (200, json!({})),
+        })
+        .await;
+        let url = format!("{at}/invitations/redeem");
+        // without a token and without a code: as before, a token is missing
+        for body in [
+            json!({ "invitation": "m1" }),
+            json!({ "code": "" }),
+            json!({ "code": 1 }),
+            json!([]),
+            Value::Null,
+        ] {
+            let (s, _, a) = call(Method::POST, url.clone(), &[], body).await;
+            assert_eq!((s, &a["type"]), (401, &json!("no-token")), "{a}");
+        }
+        let (s, _, _) = call(Method::GET, url.clone(), &[], Value::Null).await;
+        assert_eq!(s, 401);
+        let (s, _, a) = call(
+            Method::POST,
+            url.clone(),
+            &[],
+            json!({ "code": "x".repeat(MAX_CODE) }),
+        )
+        .await;
+        assert_eq!((s, &a["type"]), (413, &json!("too-large")));
+        assert!(kernel.paths().is_empty());
+        // with a token: the invitation, and no code
+        let auth = [("authorization", "Bearer mine")];
+        let (s, _, a) = call(Method::POST, url.clone(), &auth, json!({ "code": CODE })).await;
+        assert_eq!((s, &a["field"]), (400, &json!("code")));
+        let (s, _, a) = call(Method::POST, url, &auth, json!({ "invitation": "m1" })).await;
+        assert_eq!(
+            (s, a),
+            (
+                200,
+                json!({ "kind": "peer", "name": "Bot", "team_name": "Crew", "is_realm_master": false })
+            )
+        );
+    }
+
+    #[tokio::test]
+    async fn an_agent_reads_its_sponsor_and_its_requests() {
+        let (at, kernel) = start(|path, given| match path.rsplit('/').next().unwrap() {
+            "me" => me_as("active"),
+            "agents" => (200, json!({ "entries": [{ "agent": "a1", "sponsor": { "account": "p", "member": "m0", "name": "Ann" } }] })),
+            "requests" if given["offset"] == 0 => (200, json!({ "entries": [{ "request": "r1", "state": "open" }] })),
+            "requests" if given["offset"] == 100 => (200, json!({ "entries": [{ "request": "r2", "state": "denied", "reason": "sponsor_cannot_grant", "effective": null }] })),
+            "requests" => (200, json!({ "entries": [] })),
+            "requestRights" => (200, json!({ "request": "r3" })),
+            _ => (200, json!({ "request": given["request"], "result": "withdrawn" })),
+        })
+        .await;
+        let auth = [
+            ("authorization", "Bearer t"),
+            ("accept", "application/json"),
+        ];
+        let get = |path: &str| call(Method::GET, format!("{at}{path}"), &auth, Value::Null);
+        let (_, _, a) = get("/me").await;
+        assert_eq!(
+            (&a["name"], &a["sponsor_name"]),
+            (&json!("Bot"), &json!("Ann"))
+        );
+        let (_, _, a) = get("/me/requests?state=open").await;
+        assert_eq!(
+            a,
+            json!({ "entries": [{ "request": "r1", "state": "open" }] })
+        );
+        assert_eq!(
+            kernel.calls.lock().unwrap().last().unwrap().2,
+            json!({ "agent": "a1", "offset": 0, "limit": 25, "state": "open" })
+        );
+        let (_, _, a) = get("/requests/r2").await;
+        assert_eq!(
+            (&a["state"], &a["reason"]),
+            (&json!("denied"), &json!("sponsor_cannot_grant"))
+        );
+        assert!(a.get("effective").is_some_and(Value::is_null));
+        let (s, _, a) = get("/requests/r9").await;
+        assert_eq!((s, &a["type"]), (404, &json!("unknown-identifier")));
+        let asked = json!({ "profile": "dms:reader", "roomId": "room" });
+        let (_, _, a) = call(Method::POST, format!("{at}/me/requests"), &auth, asked).await;
+        assert_eq!(a, json!({ "request": "r3" }));
+        let (_, _, a) = call(
+            Method::DELETE,
+            format!("{at}/requests/r1"),
+            &auth,
+            Value::Null,
+        )
+        .await;
+        assert_eq!(a, json!({ "request": "r1", "result": "withdrawn" }));
+        let (s, _, a) = get("/agents").await;
+        assert_eq!((s, &a["type"]), (404, &json!("unknown-address")));
+    }
+
+    #[tokio::test]
+    async fn other_accounts_have_no_sponsor_and_no_requests() {
+        let (at, kernel) = start(|_, _| {
+            (200, json!({ "account": "p", "members": [{ "member": "m0", "name": "Ann", "team_name": "Crew", "state": "active" }] }))
+        })
+        .await;
+        let auth = [
+            ("authorization", "Bearer t"),
+            ("accept", "application/json"),
+        ];
+        let get = |path: &str| call(Method::GET, format!("{at}{path}"), &auth, Value::Null);
+        let (_, _, a) = get("/me").await;
+        assert_eq!(
+            a,
+            json!({ "kind": "peer", "name": "Ann", "team_name": "Crew", "is_realm_master": false, "member": "m0" })
+        );
+        for path in ["/me/requests", "/requests/r1"] {
+            let (s, _, a) = get(path).await;
+            assert_eq!((s, &a["type"]), (403, &json!("wrong-token")));
+        }
+        assert_eq!(kernel.paths(), ["me", "me", "me"]);
     }
 }

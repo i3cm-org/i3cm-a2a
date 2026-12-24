@@ -1,0 +1,184 @@
+//! Where a request comes from, and how often one source may try to redeem a code. No input or
+//! output here; the count is the only thing the gateway remembers from one request to the next.
+
+use std::collections::HashMap;
+use std::net::{IpAddr, SocketAddr};
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+/// Attempts to redeem a code one source has in [`WINDOW`].
+pub const ATTEMPTS: usize = 5;
+pub const WINDOW: Duration = Duration::from_secs(60);
+/// Sources counted at the same time, so that the count cannot fill the memory.
+const MAX_SOURCES: usize = 10_000;
+
+/// The proxies whose `X-Forwarded-For` is believed: addresses and CIDR ranges.
+#[derive(Debug, Default)]
+pub struct Proxies(Vec<(IpAddr, u32)>);
+
+impl Proxies {
+    /// Reads a comma-separated list; an entry that is neither an address nor a range is an error.
+    pub fn parse(list: &str) -> Result<Self, String> {
+        list.split(',')
+            .map(str::trim)
+            .filter(|e| !e.is_empty())
+            .map(|entry| {
+                let bad = || format!("`{entry}` is no address and no CIDR range");
+                let (net, bits) = entry
+                    .split_once('/')
+                    .map_or((entry, None), |(n, b)| (n, Some(b)));
+                let net: IpAddr = net.parse().map_err(|_| bad())?;
+                let widest = if net.is_ipv4() { 32 } else { 128 };
+                let bits = match bits {
+                    None => widest,
+                    Some(b) => b.parse().ok().filter(|b| *b <= widest).ok_or_else(bad)?,
+                };
+                Ok((net, bits))
+            })
+            .collect::<Result<_, _>>()
+            .map(Proxies)
+    }
+
+    fn contain(&self, addr: IpAddr) -> bool {
+        self.0.iter().any(|(net, bits)| match (net, addr) {
+            (IpAddr::V4(n), IpAddr::V4(a)) => {
+                let host = u32::MAX.checked_shr(*bits).unwrap_or(0);
+                n.to_bits() | host == a.to_bits() | host
+            }
+            (IpAddr::V6(n), IpAddr::V6(a)) => {
+                let host = u128::MAX.checked_shr(*bits).unwrap_or(0);
+                n.to_bits() | host == a.to_bits() | host
+            }
+            _ => false,
+        })
+    }
+}
+
+/// The address a request comes from: the peer of the connection or, if that is a trusted proxy,
+/// the last address in `X-Forwarded-For` that is none. What stands before it the client may have
+/// written itself.
+pub fn address(peer: IpAddr, forwarded: &[&str], trusted: &Proxies) -> IpAddr {
+    let mut at = peer.to_canonical();
+    let mut hops = forwarded.iter().rev().flat_map(|v| v.rsplit(','));
+    while trusted.contain(at) {
+        let Some(hop) = hops.next().and_then(|e| hop(e.trim())) else {
+            break;
+        };
+        at = hop;
+    }
+    at
+}
+
+/// An entry of `X-Forwarded-For`: an address, by some proxies with a port.
+fn hop(entry: &str) -> Option<IpAddr> {
+    let addr = entry
+        .parse::<IpAddr>()
+        .or_else(|_| entry.parse::<SocketAddr>().map(|s| s.ip()));
+    addr.ok().map(|a| a.to_canonical())
+}
+
+/// The attempts of the last minute per source, in the memory of this process.
+#[derive(Default)]
+pub struct Attempts(Mutex<HashMap<IpAddr, Vec<Instant>>>);
+
+impl Attempts {
+    /// Counts an attempt; false if the source has used up its attempts (this one is not counted).
+    pub fn allow(&self, from: IpAddr, now: Instant) -> bool {
+        let recent = |t: &Instant| now.saturating_duration_since(*t) < WINDOW;
+        let mut per = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        if per.len() >= MAX_SOURCES && !per.contains_key(&from) {
+            per.retain(|_, times| times.iter().any(recent));
+            if per.len() >= MAX_SOURCES {
+                // no room to count this source; the kernel's own limit still holds
+                return true;
+            }
+        }
+        let times = per.entry(from).or_default();
+        times.retain(recent);
+        if times.len() >= ATTEMPTS {
+            return false;
+        }
+        times.push(now);
+        true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ip(s: &str) -> IpAddr {
+        s.parse().unwrap()
+    }
+
+    #[test]
+    fn proxies_are_addresses_and_ranges() {
+        let p = Proxies::parse("10.0.0.1, 192.168.4.0/22,fd00::/8").unwrap();
+        for inside in ["10.0.0.1", "192.168.7.255", "fd12::1"] {
+            assert!(p.contain(ip(inside)), "{inside}");
+        }
+        for outside in ["10.0.0.2", "192.168.8.0", "fe80::1"] {
+            assert!(!p.contain(ip(outside)), "{outside}");
+        }
+        assert!(Proxies::parse("0.0.0.0/0").unwrap().contain(ip("8.8.8.8")));
+        assert!(!Proxies::parse("").unwrap().contain(ip("127.0.0.1")));
+        for bad in ["proxy.example.org", "10.0.0.0/33", "10.0.0.0/x"] {
+            assert!(Proxies::parse(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn only_a_trusted_proxy_names_the_source() {
+        let p = Proxies::parse("10.0.0.0/24").unwrap();
+        // from anybody else the header counts for nothing
+        assert_eq!(address(ip("1.2.3.4"), &["9.9.9.9"], &p), ip("1.2.3.4"));
+        assert_eq!(address(ip("10.0.0.1"), &["9.9.9.9"], &p), ip("9.9.9.9"));
+        // what the client wrote itself stands before what the proxy added
+        assert_eq!(
+            address(ip("10.0.0.1"), &["6.6.6.6, 9.9.9.9"], &p),
+            ip("9.9.9.9")
+        );
+        assert_eq!(
+            address(ip("10.0.0.1"), &["6.6.6.6", "9.9.9.9, 10.0.0.2"], &p),
+            ip("9.9.9.9")
+        );
+        assert_eq!(
+            address(ip("10.0.0.1"), &["9.9.9.9:4711"], &p),
+            ip("9.9.9.9")
+        );
+        assert_eq!(address(ip("10.0.0.1"), &["unknown"], &p), ip("10.0.0.1"));
+        assert_eq!(address(ip("10.0.0.1"), &[], &p), ip("10.0.0.1"));
+        // an IPv4 address on an IPv6 socket is the IPv4 address
+        assert_eq!(
+            address(ip("::ffff:10.0.0.1"), &["::ffff:9.9.9.9"], &p),
+            ip("9.9.9.9")
+        );
+    }
+
+    #[test]
+    fn five_attempts_a_minute_per_source() {
+        let a = Attempts::default();
+        let start = Instant::now();
+        let at = |s: u64| start + Duration::from_secs(s);
+        for i in 0..5 {
+            assert!(a.allow(ip("1.1.1.1"), at(i)), "attempt {i}");
+        }
+        assert!(!a.allow(ip("1.1.1.1"), at(5)));
+        assert!(a.allow(ip("2.2.2.2"), at(5)));
+        assert!(!a.allow(ip("1.1.1.1"), at(59)));
+        assert!(a.allow(ip("1.1.1.1"), at(60)));
+        assert!(!a.allow(ip("1.1.1.1"), at(60)));
+    }
+
+    #[test]
+    fn the_count_stays_small() {
+        let a = Attempts::default();
+        let start = Instant::now();
+        for i in 0..(MAX_SOURCES as u32 + 10) {
+            assert!(a.allow(IpAddr::V4(i.into()), start));
+        }
+        assert_eq!(a.0.lock().unwrap().len(), MAX_SOURCES);
+        assert!(a.allow(ip("99.0.0.1"), start + WINDOW));
+        assert_eq!(a.0.lock().unwrap().len(), 1);
+    }
+}
