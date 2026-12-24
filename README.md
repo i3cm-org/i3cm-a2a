@@ -112,7 +112,8 @@ moving branch; `KERNEL_REF` names another.
 CI runs on every push: `.github/workflows/ci.yml` builds and checks the module (tests and clippy
 of `a2a-logic`, the catalog check of the kernel's type tool against `v0.12.6`),
 `.github/workflows/gateway.yml` the gateway. On a
-version tag they build and publish the signed module package and the gateway image.
+version tag they build and publish the signed module package; the gateway image is built there but
+not published yet: build it from `gateway/Containerfile`.
 
 ## License
 

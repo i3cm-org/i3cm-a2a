@@ -50,8 +50,8 @@ docker run -d --name a2a-gateway -p 127.0.0.1:8080:8080 \
 ```
 
 The image is `debian:bookworm-slim` with the binary and `ca-certificates`; it runs as user
-`10001` and listens on port 8080. The release workflow builds the image
-`ghcr.io/i3cm-org/a2a-gateway` on version tags.
+`10001` and listens on port 8080. No image is published yet: build it
+from `gateway/Containerfile`. A later release publishes `ghcr.io/i3cm-org/a2a-gateway`.
 
 | Topic | Behaviour |
 |---|---|

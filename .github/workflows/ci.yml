@@ -17,8 +17,7 @@ permissions:
 
 jobs:
   ci:
-    # Before the first tag: pin to a commit SHA of i3cm-org/.github instead of @main.
-    uses: i3cm-org/.github/.github/workflows/push.yml@main
+    uses: i3cm-org/.github/.github/workflows/push.yml@b0868fb7cfd1a143b971e751e7f50104a619c8ca
     with:
       kind: module
       public: true  # public repository: never the self-hosted runners
@@ -32,8 +31,7 @@ jobs:
   release:
     needs: ci
     if: github.ref_type == 'tag' && github.event_name == 'push'
-    # Before the first tag: pin to a commit SHA of i3cm-org/.github instead of @main.
-    uses: i3cm-org/.github/.github/workflows/release.yml@main
+    uses: i3cm-org/.github/.github/workflows/release.yml@b0868fb7cfd1a143b971e751e7f50104a619c8ca
     permissions:
       contents: write
       packages: write                    # release.yml job image-push requests it

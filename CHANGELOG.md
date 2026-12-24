@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.2.0 (unreleased)
+## 0.2.0 (2026-12-24)
 
 Stage 2, first package: the module on the i3cm kernel 0.12.6 or later (`minKernel: "0.12.6"`, WIT
 world `i3cm:module@0.8.0`).
@@ -50,6 +50,8 @@ world `i3cm:module@0.8.0`).
 - After the upgrade the kernel's event sequence numbers start anew: watchers take a new head,
   read the open inbox and continue.
 - Upgrade the gateway together with the module.
+- The release carries the signed module package. The gateway image is not published yet; build it
+  from `gateway/Containerfile`.
 
 ## 0.1.0
 
