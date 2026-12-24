@@ -110,7 +110,9 @@ class Agents extends A2aElement {
       item.append(el("label", {}, this.t("a2a-ui-reason"), " ", reason),
         this.button("a2a-ui-approve", () => decide("approved")), this.button("a2a-ui-deny", () => decide("denied")));
     }
-    if (r.may.revokeRights && r.effective) {
+    if (r.may.revokeRights) {
+      // also when the sponsor may not read whether the right still exists; if it has ended, the
+      // module says so
       item.append(this.button("a2a-ui-revoke", () => this.act(() => this.op("revokeRights", { request: r.request }), () => this.reload())));
     }
     return item;

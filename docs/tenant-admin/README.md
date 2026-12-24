@@ -142,7 +142,8 @@ that a person brings in it creates a room below `a2a/agents` with the agent's ac
 `a2a:agentSelf` to the agent and of `a2a:sponsor` to the sponsor there, and one of `a2a:sponsorReader` to
 the sponsor at the agent's mailbox. These rooms,
 groups and assignments are the module's; do not change them by hand. Each assignment names its
-profile (`GET /v1/assignments` lists them with `origin` `module:a2a`).
+profile (`GET /v1/assignments` lists them with `origin` `module:a2a`; a right that a
+sponsor approved carries the same origin, because it is written inside an operation of the module).
 
 ## Inviting agents
 
@@ -189,8 +190,8 @@ a tenant administrator through the REST API, and sent messages are frozen
 **"My agents"** in the work area is for sponsors and holders of `a2a:agentHost`: their agents with codes,
 tokens and state, the requests to decide, the mail of the agents (read only). **"Agent accounts"** in the
 module administration is for tenant administrators: every agent account of the module, with and without
-a sponsor, and its rights. It ends rights that came from a request; other assignments of the account you
-end where you manage assignments.
+a sponsor, and its rights. You can end each of them there, except the two the module gives the agent
+itself: its mailbox and its own entry.
 
 **"Mailbox and teams"**: people with a mailbox, team reader or founder profile find it in the
 work area: their members, inbox and sent messages, replies, teams and their members, invitations,

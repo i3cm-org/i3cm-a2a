@@ -126,9 +126,14 @@ fn managed(caller: &dyn Host, sys: &dyn Host, id: &str) -> Result<Agent, String>
 }
 
 /// The accounts a person sponsors among those the module made. The end also names accounts of
-/// other modules; the carrier reads every account, so no page of it is empty before the last.
+/// other modules; the carrier reads every account, so no page of it is empty before the last. Any
+/// other account sponsors nobody: the kernel knows the end at people's accounts only and refuses
+/// the question elsewhere (`reference.unknown_end`).
 fn sponsored(sys: &dyn Host, person: &str) -> Result<Vec<Value>, String> {
     let mut out = Vec::new();
+    if !has_type(&sys.get(person)?, "base:PersonAccount") {
+        return Ok(out);
+    }
     for id in all_ends(sys, person, "sponsored")? {
         let account = sys.get(&id)?;
         if attr_str(&account, "base:AgentAccount", "origin") == ORIGIN {
@@ -206,7 +211,8 @@ pub fn add_agent(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Value, 
         )
     };
     let me = caller.me();
-    if is_agent(&sys.get(&me)?) || !caller.may(&module_room(sys)?, "create@a2a:Hosting")? {
+    let person = has_type(&sys.get(&me)?, "base:PersonAccount");
+    if !person || !caller.may(&module_room(sys)?, "create@a2a:Hosting")? {
         return Err(refused());
     }
     let own = active_member(caller, sys, p)?;
@@ -374,7 +380,11 @@ pub fn remove_agent(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Valu
         sys.revoke_tokens(&a.account)?;
     }
     if !ops.is_empty() {
-        sys.order(&Value::Array(ops))?;
+        // the member is written unless the agent was removed before: an agent that joined
+        // meanwhile is in the team's group, which `ops` would not know
+        let mut versions = vec![(a.member.as_str(), &a.version)];
+        versions.extend(open.iter().map(|r| (r.id.as_str(), &r.version)));
+        sys.order(&expecting(ops, &versions))?;
     }
     Ok(json!({ "agent": id, "removed": true }))
 }
@@ -425,27 +435,37 @@ pub fn transfer_sponsor(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<
             ops.extend(rooms::assignment_ops(local, profile, new, room));
         }
     }
-    for r in requests::open_of(sys, &a.id)? {
+    let open = requests::open_of(sys, &a.id)?;
+    for r in &open {
         // read first: ending a link that is not there refuses the order, and the kernel would
         // make a second link beside an equal one
         let assignees = all_ends(sys, &r.id, "assignees")?;
+        let before = ops.len();
         if let Some(o) = old.as_ref().filter(|o| assignees.contains(o)) {
             ops.push(json!({ "op": "unlink", "id": r.id, "end": "assignees", "target": o }));
         }
         if !assignees.iter().any(|x| x == new) {
             ops.push(json!({ "op": "link", "reference": "tasks:Task.assignees", "from": r.id, "to": new }));
         }
+        if ops.len() > before {
+            ops.insert(before, requests::hold(&r.id));
+        }
     }
     if changes {
         sys.set_sponsor(&a.account, new)?;
     }
     if changes || !ops.is_empty() {
-        ops.push(touch(&new_member, ACTIVE));
-        ops.push(touch(&a.member, &a.state));
-        sys.order(&expecting(
-            ops,
-            &[(&new_member, &m["_version"]), (&a.member, &a.version)],
-        ))?;
+        // first, so that whatever changed meanwhile answers `version.changed`
+        ops.splice(
+            0..0,
+            [touch(&new_member, ACTIVE), touch(&a.member, &a.state)],
+        );
+        let mut versions = vec![
+            (new_member.as_str(), &m["_version"]),
+            (a.member.as_str(), &a.version),
+        ];
+        versions.extend(open.iter().map(|r| (r.id.as_str(), &r.version)));
+        sys.order(&expecting(ops, &versions))?;
     }
     Ok(json!({ "agent": id, "sponsor": new }))
 }
@@ -553,7 +573,8 @@ pub fn agents(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Value, Str
             }
         }
     }
-    let may_add = caller.may(&module_room(sys)?, "create@a2a:Hosting")?;
+    let may_add = has_type(&account, "base:PersonAccount")
+        && caller.may(&module_room(sys)?, "create@a2a:Hosting")?;
     Ok(json!({
         "entries": window.entries,
         "limit": { "max": AGENTS_PER_SPONSOR, "used": mine.len() },

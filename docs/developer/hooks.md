@@ -18,7 +18,9 @@ Every before-hook runs the handler `guard`, an operation that acts as the carrie
 and is marked `hookOnly` (it cannot be called directly). `guard` lets a write pass when it is made
 by the carrier itself (inside one of the module's operations) and refuses every other one with
 `422 a2a.read_only`; `params` names `on`, `type` and `id`. This also refuses a tenant
-administrator who writes through the REST API with the administrator's own account.
+administrator who writes through the REST API with the administrator's own account. One write passes:
+an update of a request that names only its part `tasks:Task`. An update runs the hooks of every type of
+the object, and that part belongs to the module `tasks`, whose own hooks decide.
 
 | Type | Hooks |
 |---|---|

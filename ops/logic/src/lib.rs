@@ -768,16 +768,18 @@ pub fn join(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Value, Strin
         json!({ "op": "update", "id": me.id, "types": { "a2a:Member": { "state": ACTIVE, "slot": new_slot } } }),
     ];
     ops.extend(rooms::membership_ops("gm", &group, &account_id, &tr));
-    sys.order(&Value::Array(ops)).map_err(|e| {
-        if kernel_error_id(&e).is_some_and(|id| id.ends_with("not_unique")) {
-            agent_already_member()
-        } else if rooms::refuses_account(&e) {
-            // an account delegated to an agent of a person joins nothing
-            rooms::not_invitable()
-        } else {
-            e
-        }
-    })?;
+    // a member that left or was removed meanwhile does not come back
+    sys.order(&expecting(ops, &[(&me.id, &me.version)]))
+        .map_err(|e| {
+            if kernel_error_id(&e).is_some_and(|id| id.ends_with("not_unique")) {
+                agent_already_member()
+            } else if rooms::refuses_account(&e) {
+                // an account delegated to an agent of a person joins nothing
+                rooms::not_invitable()
+            } else {
+                e
+            }
+        })?;
     Ok(json!({ "member": me.id, "state": ACTIVE }))
 }
 
@@ -830,7 +832,8 @@ pub fn leave(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Value, Stri
                 }
             }
         }
-        sys.order(&Value::Array(ops))?;
+        // a member that joined meanwhile is in the team's group, which `ops` would not know
+        sys.order(&expecting(ops, &[(&me.id, &me.version)]))?;
     }
     Ok(json!({ "member": me.id, "state": LEFT }))
 }
@@ -1302,7 +1305,8 @@ pub fn guard(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Value, Stri
             json!({ "on": p.get("on"), "type": p.get("type") }),
         ));
     }
-    if caller.me() == sys.me() {
+    // an update runs the hooks of every type of the object, whichever part it writes
+    if caller.me() == sys.me() || (on == "update" && writes_the_task_only(p)) {
         return Ok(json!({}));
     }
     Err(error(
@@ -1312,6 +1316,15 @@ pub fn guard(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Value, Stri
         "Use the module's operations; a2a:me, a2a:agents and a2a:requests say what you may do.",
         json!({ "on": p.get("on"), "type": p.get("type"), "id": p.get("id") }),
     ))
+}
+
+/// Whether an update of a request names nothing but its task part. That part belongs to the module
+/// `tasks`, whose own hooks decide; refusing its escalation would stop it for the whole tenant.
+fn writes_the_task_only(p: &Value) -> bool {
+    param_str(p, "type") == Some(requests::REQUEST)
+        && p.pointer("/op/types")
+            .and_then(Value::as_object)
+            .is_some_and(|types| !types.is_empty() && types.keys().all(|t| t == requests::TASK))
 }
 
 // ---------------------------------------------------------------------------------------------

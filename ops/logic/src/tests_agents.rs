@@ -222,6 +222,21 @@ fn only_people_with_the_profile_bring_agents_into_their_own_team() {
         add(&h.c.m_carol, "x"),
         "a2a.not_your_member",
     );
+    // so is an account that is neither a person nor an agent; it lists no agents and leaves a team
+    let robot = {
+        let mut w = h.c.w.borrow_mut();
+        let root = w.root.clone();
+        let robot = w.add("base:DroneAccount", json!({ "login": "robot" }), &[&root]);
+        w.assign("a2a:agentHost", &robot);
+        robot
+    };
+    h.no(&robot, add_agent, add(&h.c.m_bob, "x"), "a2a.not_allowed");
+    let listed = h.ok(&robot, agents, json!({}));
+    assert_eq!(listed["entries"], json!([]));
+    assert_eq!(
+        listed.get("may").map(|m| &m["addAgent"]),
+        listed.get("may").map(|_| &json!(false))
+    );
     // a person who has not joined yet
     let dora = h.c.w.borrow_mut().person("dora");
     h.c.w.borrow_mut().assign("a2a:agentHost", &dora);
@@ -985,6 +1000,8 @@ fn an_approval_gives_the_right_on_the_sponsors_own_handle() {
         h.targets(&assignment, "holder"),
         std::slice::from_ref(&h.account)
     );
+    // made in an order of module code: the origin does not tell it from the module's own
+    assert_eq!(h.attr(&assignment, "origin"), "module:a2a");
     let e = h.ok(&h.c.alice, requests, json!({}))["entries"][0].clone();
     assert_eq!(
         (&e["state"], &e["effective"]),
@@ -1075,6 +1092,7 @@ fn a_decision_is_well_formed_and_the_sponsors_alone() {
         json!({ "request": r, "result": "denied", "refused": true, "reason": "x" }),
         json!({ "request": r, "result": "denied", "refused": "yes" }),
         json!({ "request": r, "result": "denied", "reason": "\u{1b}[0m" }),
+        json!({ "request": r, "result": "denied", "reason": "only\u{202e}daer" }),
     ] {
         h.no(&h.c.alice, decide, p, "a2a.bad_parameters");
     }
@@ -1274,6 +1292,23 @@ fn the_guard_keeps_marker_types_empty_and_decisions_unchanged() {
         let p = json!({ "on": on, "type": t });
         assert_eq!(guard(&sys, &sys, &p).is_ok(), carrier_may, "{t} {on}");
         refusal(guard(&admin, &sys, &p), "a2a.read_only");
+    }
+    // an update runs the hooks of every type of the object: what writes the task part alone passes
+    for (t, types, passes) in [
+        (REQUEST, json!({ TASK: { "escalatedAt": "x" } }), true),
+        (
+            REQUEST,
+            json!({ TASK: {}, REQUEST: { "note": "x" } }),
+            false,
+        ),
+        (REQUEST, json!({ REQUEST: { "note": "x" } }), false),
+        (REQUEST, json!({ "base:Object": {} }), false),
+        (REQUEST, json!({}), false),
+        ("a2a:Agent", json!({ TASK: {} }), false),
+        (DECISION, json!({ TASK: {} }), false),
+    ] {
+        let p = json!({ "on": "update", "type": t, "op": { "op": "update", "types": types } });
+        assert_eq!(guard(&admin, &sys, &p).is_ok(), passes, "{t} {types}");
     }
 }
 
@@ -1814,8 +1849,11 @@ fn a_transfer_overtaken_by_the_new_sponsor_leaving_or_the_removal_fails() {
     // the other way round: the new sponsor leaves while the transfer gets ahead
     let h = hosted().joined();
     let p = json!({ "member": h.c.m_carol });
-    let r = overtaken(&h.c.w, &h.c.carol, leave, p, &|| h.transfer(&h.c.carol));
-    refusal(r, "a2a.sponsor_has_agents");
+    let r = overtaken(&h.c.w, &h.c.carol, leave, p.clone(), &|| {
+        h.transfer(&h.c.carol)
+    });
+    refusal(r, "version.changed");
+    h.no(&h.c.carol, leave, p, "a2a.sponsor_has_agents");
     assert_eq!(h.attr(&h.c.m_carol, "state"), "active");
 }
 
@@ -1832,10 +1870,11 @@ fn a_new_agent_never_has_a_sponsor_who_left() {
     h.transfer(&h.c.carol);
     let p = json!({ "member": h.c.m_alice });
     let add = json!({ "member": h.c.m_alice, "name": "late" });
-    let r = overtaken(&h.c.w, &h.c.alice, leave, p, &|| {
+    let r = overtaken(&h.c.w, &h.c.alice, leave, p.clone(), &|| {
         h.ok(&h.c.alice, add_agent, add.clone());
     });
-    refusal(r, "a2a.sponsor_has_agents");
+    refusal(r, "version.changed");
+    h.no(&h.c.alice, leave, p, "a2a.sponsor_has_agents");
 }
 
 #[test]
@@ -1846,16 +1885,63 @@ fn a_request_and_a_removal_leave_nothing_open() {
         h.remove(&h.c.alice)
     });
     refusal(r, "version.changed");
-    // the request gets ahead: the removal is refused by the hook and works when repeated
+    // the request gets ahead and writes the member: the removal is refused and works when repeated
     let h = hosted().joined();
     let p = json!({ "agent": h.agent });
     let made = RefCell::new(String::new());
     let r = overtaken(&h.c.w, &h.c.alice, remove_agent, p, &|| {
         *made.borrow_mut() = h.request("files:reader", &h.files);
     });
-    refusal(r, "a2a.inconsistent");
+    refusal(r, "version.changed");
     h.remove(&h.c.alice);
     assert_eq!(h.attr(&made.borrow(), "result"), "withdrawn");
+}
+
+#[test]
+fn joining_and_removing_or_leaving_do_not_overtake_each_other() {
+    let redeemed = || {
+        let h = hosted();
+        h.c.w.borrow_mut().redeem(&h.account, &h.code);
+        h
+    };
+    // the agent joins while it is removed: the removal knows nothing of its membership
+    let h = redeemed();
+    let p = json!({ "agent": h.agent });
+    let r = overtaken(&h.c.w, &h.c.alice, remove_agent, p, &|| {
+        h.ok(&h.account, join, json!({ "member": h.member }));
+    });
+    refusal(r, "version.changed");
+    assert!(h.c.w.borrow().active(&h.account));
+    h.remove(&h.c.alice);
+    assert!(h.targets(&h.account, "groupMemberships").is_empty());
+    // the agent is removed while it joins: it stays removed
+    let h = redeemed();
+    let p = json!({ "member": h.member });
+    let r = overtaken(&h.c.w, &h.account, join, p, &|| h.remove(&h.c.alice));
+    refusal(r, "version.changed");
+    assert_eq!(h.attr(&h.member, "state"), "left");
+    assert!(h.targets(&h.account, "groupMemberships").is_empty());
+    // the same for a person who joins and declines at once
+    for joins_first in [true, false] {
+        let h = hosted();
+        let dora = h.c.w.borrow_mut().person("dora");
+        let p = json!({ "member": h.c.m_alice, "account": "dora", "name": "dora", "mission": "m" });
+        let m = text(&h.ok(&h.c.alice, invite, p), "member");
+        let p = json!({ "member": m });
+        let (op, ahead): (Op, Op) = if joins_first {
+            (leave, join)
+        } else {
+            (join, leave)
+        };
+        let r = overtaken(&h.c.w, &dora, op, p.clone(), &|| {
+            h.ok(&dora, ahead, p.clone());
+        });
+        refusal(r, "version.changed");
+        let state = if joins_first { "active" } else { "left" };
+        assert_eq!(h.attr(&m, "state"), state);
+        h.ok(&dora, leave, p);
+        assert!(h.targets(&dora, "groupMemberships").is_empty());
+    }
 }
 
 #[test]

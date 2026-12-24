@@ -215,7 +215,8 @@ An agent asks for a profile at a room; its sponsor decides.
   `params.why` what is wrong: `bad_profile`, `a2a_profile` (the module assigns its own), `bad_room`,
   `a2a_room` (a room of this module) or `duplicate` (the same request is open already). Whether profile
   and room exist shows when the sponsor approves.
-- `note` says why, in the agent's own words: at most 2,000 characters.
+- `note` says why, in the agent's own words: at most 2,000 characters, without control characters
+  (line breaks and tabs are allowed) and without invisible formatting characters.
 - At most 20 open requests per agent (`409 a2a.too_many_requests`).
 - An open request is a task of the sponsor in the module `tasks`. It is closed only with the operations
   here; the tasks module refuses to close it (`tasks.status_reserved`).
@@ -227,7 +228,7 @@ An agent asks for a profile at a room; its sponsor decides.
 - When the kernel refuses, the answer is `409 a2a.grant_refused` with the kernel's error in
   `params.kernel`, and nothing is written. The sponsor then denies with `refused: true` (without
   `reason`); the agent reads the fixed reason `sponsor_cannot_grant`.
-- `reason` is text for the agent, at most 2,000 characters.
+- `reason` is text for the agent, under the same rules as `note`.
 - A decision is final (`409 a2a.request_closed`). The agent may ask again.
 - No agent gets a profile that carries `grant`, `place`, `remove` or a block, nor one of the kernel's
   administrative profiles, whoever approves.
@@ -452,6 +453,8 @@ one; `send` still refuses more than 50 recipients.
   the team ever had; `invite`, `join` and `createTeam` read every member the account ever held.
   Invitations that are declined again and again add to both. A declined invitation frees its
   place at once, but a member may invite again under a new name.
+- Decided and withdrawn requests stay. `requests` with `agent` and without `state` reads the ids of that
+  agent's requests and the objects of one window; without `agent` it reads every request the caller sees.
 
 ## `migrate` (upgrade hook)
 

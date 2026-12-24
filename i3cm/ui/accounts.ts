@@ -8,8 +8,12 @@ interface Assignment {
   id: string;
   profile: string;
   room: string | null;
-  origin: string;
 }
+
+/** What the module itself gives an agent and what keeps it working. The profile tells it, not the
+ * origin of the assignment: the kernel names the module there for every right a sponsor approved,
+ * too. */
+const OWN = ["a2a:mailbox", "a2a:agentSelf"];
 
 const LIMIT = 50;
 
@@ -85,7 +89,7 @@ class Accounts extends A2aElement {
       const from = new Map(approved.map((x) => [x.assignmentId, x.request]));
       const items = await Promise.all(held.map(async (h) => {
         const item = el("li", {}, `${h.profile} · ${h.room ? await this.roomName(h.room) : "—"} `);
-        if (h.origin === "module:a2a") {
+        if (OWN.includes(h.profile)) {
           item.append(this.t("a2a-ui-own-right"));
           return item;
         }

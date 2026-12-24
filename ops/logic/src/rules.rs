@@ -98,7 +98,8 @@ pub fn is_profile_name(given: &str) -> bool {
 }
 
 /// The note of a request and the reason of a decision: at most 2,000 characters, no control
-/// characters but line breaks and tabs.
+/// characters but line breaks and tabs, no invisible formatting characters. Somebody decides by
+/// what they read there.
 pub fn free_text(given: &str, field: &str) -> Result<String, String> {
     const MAX: usize = 2000;
     let chars = given.chars().count();
@@ -112,11 +113,11 @@ pub fn free_text(given: &str, field: &str) -> Result<String, String> {
     }
     if given
         .chars()
-        .any(|c| c.is_control() && c != '\n' && c != '\t')
+        .any(|c| (c.is_control() && c != '\n' && c != '\t') || invisible(c))
     {
         return Err(bad(
             "a2a.bad_parameters",
-            "the text holds control characters",
+            "the text holds control or invisible formatting characters",
             "Pass plain text; line breaks and tabs are allowed.",
             json!({ "field": field }),
         ));

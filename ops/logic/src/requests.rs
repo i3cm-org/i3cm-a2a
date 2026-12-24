@@ -11,8 +11,9 @@ use serde_json::{Value, json};
 use crate::agents::{self, Agent, Window};
 use crate::rooms::SPONSOR;
 use crate::{
-    ACTIVE, Host, attr, attr_str, bad, created, error, expecting, first_ref, has_type, is_agent,
-    kernel_error_id, module_room, not_allowed, now, param_str, query_all, required, rooms, rules,
+    ACTIVE, Host, all_ends, attr, attr_str, bad, created, error, expecting, first_ref, has_type,
+    is_agent, kernel_error_id, module_room, not_allowed, now, param_str, query_all, required,
+    rooms, rules,
 };
 
 pub const REQUEST: &str = "a2a:RightsRequest";
@@ -32,6 +33,7 @@ pub struct Open {
     pub id: String,
     pub profile: String,
     pub room: String,
+    pub version: Value,
 }
 
 /// The objects of all open requests: those that carry a task with the module's role. Asked by the
@@ -53,6 +55,7 @@ pub fn open_of(sys: &dyn Host, agent: &str) -> Result<Vec<Open>, String> {
             id: param_str(r, "id").unwrap_or_default().to_string(),
             profile: attr_str(r, REQUEST, "profile"),
             room: attr_str(r, REQUEST, "roomId"),
+            version: r["_version"].clone(),
         })
         .collect())
 }
@@ -68,14 +71,23 @@ pub fn open_by_agent(sys: &dyn Host) -> Result<BTreeMap<String, usize>, String> 
     Ok(out)
 }
 
+/// An update that writes nothing but the version of a request. It stands before the operations at the
+/// ends of its task: with `expectVersions` a request decided meanwhile then refuses the order with
+/// `version.changed`, and not because the ends are gone with the task.
+pub fn hold(request: &str) -> Value {
+    json!({ "op": "update", "id": request, "types": { REQUEST: {} } })
+}
+
 /// The operations that decide an open request: its task comes off and the decision goes on. Every
 /// end of the task is emptied first, also those others filled, because the kernel takes no type
 /// off whose ends still hold links.
 pub fn close_ops(request: &str, decision: Value) -> Vec<Value> {
-    let mut ops: Vec<Value> = ["assignees", "editor", "concerns", "escalateTo"]
-        .iter()
-        .map(|end| json!({ "op": "unlink", "id": request, "end": end }))
-        .collect();
+    let mut ops = vec![hold(request)];
+    ops.extend(
+        ["assignees", "editor", "concerns", "escalateTo"]
+            .iter()
+            .map(|end| json!({ "op": "unlink", "id": request, "end": end })),
+    );
     ops.push(json!({ "op": "detach", "id": request, "type": TASK }));
     ops.push(json!({ "op": "attach", "id": request, "type": DECISION, "values": decision }));
     ops
@@ -394,6 +406,26 @@ pub fn requests(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Value, S
     {
         return Err(agents::unknown_agent(a));
     }
+    let mut window = Window::new(offset, limit);
+    if let Some(agent) = wanted {
+        // the end lists the requests in the order they were linked, that is oldest first; each is
+        // read only as far as the window goes
+        for id in all_ends(reader, agent, "requests")?.iter().rev() {
+            if window.full() {
+                break;
+            }
+            if state.is_none() && window.skip() {
+                continue;
+            }
+            let mut r = reader.get(id)?;
+            r["id"] = json!(id);
+            if state.is_some_and(|s| s != state_of(&r)) || (state.is_some() && window.skip()) {
+                continue;
+            }
+            window.push(seen.entry(caller, &r, agent));
+        }
+        return Ok(json!({ "entries": window.entries }));
+    }
     let mut found = query_all(
         reader,
         REQUEST,
@@ -404,17 +436,12 @@ pub fn requests(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Value, S
             .cmp(&crate::created_at(a))
             .then_with(|| b["id"].as_str().cmp(&a["id"].as_str()))
     });
-    let mut window = Window::new(offset, limit);
     for r in &found {
         if window.full() {
             break;
         }
         let agent = first_ref(r, "agent").unwrap_or_default();
-        if wanted.is_some_and(|w| w != agent)
-            || state.is_some_and(|s| s != state_of(r))
-            || !seen.sees(&agent)?
-            || window.skip()
-        {
+        if state.is_some_and(|s| s != state_of(r)) || !seen.sees(&agent)? || window.skip() {
             continue;
         }
         window.push(seen.entry(caller, r, &agent));

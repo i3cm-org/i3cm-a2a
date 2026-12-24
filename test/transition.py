@@ -459,8 +459,13 @@ if MODE == "verify":
 if MODE == "refused":
     s, r = call("GET", "/v1/modules", ADMIN)
     m = next((x for x in r if x.get("name") == "a2a"), None) if isinstance(r, list) else None
-    ok(m is not None and m.get("loaded") is False and (m.get("loadError") or {}).get("error_id") == "module.kernel_too_old",
-       "case 77: a kernel 0.12 leaves the module 0.3 out (module.kernel_too_old)", m or r)
+    # A kernel 0.12 maps the module's part before it looks at minKernel, and its hooks have one kind in
+    # `on` where the transaction hook of this module has a list. So the refusal is module.bad_part, with
+    # the hint for a part made for a later kernel (merged_catalog_checked in the kernel's install.rs).
+    e = (m or {}).get("loadError") or {}
+    ok(m is not None and m.get("loaded") is False and m.get("active") is False and e.get("error_id") == "module.bad_part"
+       and "a version of the module made for kernel 0.12.6" in e.get("hint", ""),
+       "case 77: a kernel 0.12 leaves the module 0.3 out, as made for a later kernel (module.bad_part)", m or r)
     print(f"\n{checks} checks passed")
     sys.exit(0)
 
@@ -476,7 +481,7 @@ if MODE == "stock":
     s, r = op(token("alice"), "join", {"member": members["alice"]})
     ok(s == 200, "alice joins", r)
     for login in ("bob", "pat"):
-        s, r = op(token("alice"), "invite", {"member": members["alice"], "name": login, "account": login})
+        s, r = op(token("alice"), "invite", {"member": members["alice"], "name": login, "mission": "m", "account": login})
         ok(s == 200, f"alice invites {login}", r)
         members[login] = r["member"]
         s, r = op(token(login), "join", {"member": r["member"]})

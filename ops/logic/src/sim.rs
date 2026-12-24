@@ -100,6 +100,9 @@ pub struct World {
     /// The first error of an order or writing host function: the operation cannot succeed any
     /// more, even if the module goes on.
     pub failed: Option<String>,
+    /// Whether the running order comes from module code: the kernel then marks every assignment it
+    /// creates with `origin`, also one made on the caller's own handle.
+    pub module_code: bool,
     /// The number of the running operation; every object it writes gets it as version.
     pub txn: u64,
     pub changed: BTreeMap<String, Change>,
@@ -132,6 +135,39 @@ fn reverse(reference: &str) -> &'static str {
         "tasks:Task.escalateTo" => "escalationTasks",
         other => panic!("unknown reference {other}"),
     }
+}
+
+/// The types that know an end. The kernel refuses to list any other end of an object
+/// (`reference.unknown_end`), instead of answering an empty list.
+fn knows_end(o: &Obj, end: &str) -> bool {
+    let types: &[&str] = match end {
+        "team" => &["a2a:Member", "a2a:Message"],
+        "account" => &["a2a:Member", "a2a:Delivery", "a2a:Agent"],
+        "sender" | "senderAccount" | "inReplyTo" | "replies" | "attachments" | "referencedBy" => {
+            &["a2a:Message"]
+        }
+        "message" => &["a2a:Delivery", "a2a:Attachment"],
+        "recipient" => &["a2a:Delivery"],
+        "ref" => &["a2a:Attachment"],
+        "members" | "messages" => &["a2a:Team"],
+        "sent" | "agent" if o.types.iter().any(|t| t == "a2a:Member") => return true,
+        "agent" => &["a2a:RightsRequest"],
+        "member" => &["a2a:Agent", "base:GroupMembership"],
+        "deliveries" => &["a2a:Message", "a2a:Member"],
+        "requests" => &["a2a:Agent"],
+        "group" => &["base:GroupMembership"],
+        "memberships" => &["base:Group"],
+        "holder" => &["base:Assignment"],
+        "sponsored" => &["base:PersonAccount"],
+        "sponsor" | "a2aAgent" => &["base:AgentAccount"],
+        "assignees" | "editor" | "concerns" | "escalateTo" => &["tasks:Task"],
+        "a2aMembers" | "a2aSent" | "a2aDeliveries" | "groupMemberships" | "assignments" => {
+            return o.types.iter().any(|t| t.ends_with("Account"))
+                || (end == "assignments" && o.types.iter().any(|t| t == "base:Group"));
+        }
+        other => panic!("end not simulated: {other}"),
+    };
+    o.types.iter().any(|t| types.contains(&t.as_str()))
 }
 
 fn forward(reference: &str) -> &str {
@@ -467,15 +503,24 @@ impl World {
         let mut local = std::mem::take(&mut self.local);
         let mut created = BTreeMap::new();
         let mut written = BTreeSet::new();
-        let r = self.apply_ops(by, ops, &mut local, &mut created, &mut written);
-        self.local = local;
-        r?;
-        // like the kernel: only the versions of objects this order writes are compared
-        for (id, v) in expected.unwrap_or_default() {
-            if written.contains(&id) && versions.get(&id).copied() != v.as_u64() {
-                return Err(err("version.changed"));
+        let expected = expected.unwrap_or_default();
+        let mut r = Ok(());
+        for op in ops.as_array().into_iter().flatten() {
+            r = self.apply_ops(by, &json!([op]), &mut local, &mut created, &mut written);
+            // like the kernel: only the versions of objects this order writes are compared, each
+            // by the first operation that writes the object
+            let stale = |(id, v): (&String, &Value)| {
+                written.contains(id) && versions.get(id).copied() != v.as_u64()
+            };
+            if r.is_ok() && expected.iter().any(stale) {
+                r = Err(err("version.changed"));
+            }
+            if r.is_err() {
+                break;
             }
         }
+        self.local = local;
+        r?;
         Ok(Value::Object(
             created.into_iter().map(|(k, v)| (k, json!(v))).collect(),
         ))
@@ -561,6 +606,9 @@ impl World {
                         }
                         all.extend(attrs.as_object().cloned().unwrap_or_default());
                     }
+                    if self.module_code && types.contains_key("base:Assignment") {
+                        all.insert("origin".into(), json!("module:a2a"));
+                    }
                     self.unique(&all, "")?;
                     let id = self.add("", Value::Object(all), &[&room]);
                     self.objs.get_mut(&id).unwrap().types = types.keys().cloned().collect();
@@ -579,6 +627,13 @@ impl World {
                 "update" => {
                     let id = self.resolve(local, &s("id"));
                     self.frozen_check(&id)?;
+                    // like the kernel: an update runs the hooks of every type of the object
+                    let types = self.objs.get(&id).map(|o| o.types.clone());
+                    for t in types.unwrap_or_default() {
+                        if !crate::writes_the_task_only(&json!({ "type": t, "op": op })) {
+                            self.refuse(by, "update", &t, &id)?;
+                        }
+                    }
                     for (t, attrs) in op["types"].as_object().unwrap() {
                         self.refuse(by, "update", t, &id)?;
                         let attrs = attrs.as_object().unwrap();
@@ -729,6 +784,10 @@ impl World {
                     let id = self.resolve(local, &s("id"));
                     self.frozen_check(&id)?;
                     let end = s("end");
+                    let o = self.objs.get(&id).ok_or_else(|| err("object.not_found"))?;
+                    if !knows_end(o, &end) {
+                        return Err(err("reference.unknown_end"));
+                    }
                     let target = op
                         .get("target")
                         .and_then(Value::as_str)
@@ -1005,6 +1064,9 @@ impl Host for Handle<'_> {
         if !w.reads(&self.me, id) && id != self.me {
             return Err(err("object.not_found"));
         }
+        if !knows_end(&w.objs[id], end) {
+            return Err(err("reference.unknown_end"));
+        }
         Ok(w.targets(id, end)
             .into_iter()
             .skip(offset as usize)
@@ -1014,7 +1076,10 @@ impl Host for Handle<'_> {
     }
     fn order(&self, ops: &Value) -> Result<Value, String> {
         let mut w = self.w.borrow_mut();
-        w.apply_as(&self.me, ops).map_err(|e| w.fails(e))
+        w.module_code = true;
+        let r = w.apply_as(&self.me, ops);
+        w.module_code = false;
+        r.map_err(|e| w.fails(e))
     }
     fn text(&self, id: &str, _: &str) -> Result<String, String> {
         let w = self.w.borrow();
