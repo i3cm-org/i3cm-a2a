@@ -32,12 +32,11 @@
 #
 # PARTS=new leaves out OUT/mid and OUT/old, which only test/transition.sh needs.
 #
-# The module 0.3.0 comes from its package, a2a-0.3.0.tar.gz: PREV_PACKAGE names the file, and
-# PREV_SHA256 its SHA-256. With PREV_SHA256 alone the package comes from the release. Without either
-# OUT/prev is left out, and with it the way from-0.3 of test/transition.sh, which needs OUT/new and
-# OUT/prev alone:
+# The module 0.3.0 comes from the package of its release, or from the file PREV_PACKAGE names; PREV_SHA256
+# is its SHA-256 when it is another one. The way from-0.3 of test/transition.sh needs OUT/new and OUT/prev
+# alone:
 #
-#   PARTS=new PREV_PACKAGE=test/a2a-0.3.0.tar.gz PREV_SHA256=<sha256> sh test/prebuild.sh
+#   PARTS=new sh test/prebuild.sh
 #   PREBUILT=test/.work/prebuilt sh test/transition.sh from-0.3
 #
 # The module 0.1.0 comes from its package: $OLD_PACKAGE, default dist/a2a-0.1.0.tar.gz, or
@@ -66,7 +65,7 @@ if [ "$parts" = all ]; then
     { echo "$pkg is not the package of the module 0.1.0" >&2; exit 1; }
 fi
 prev=${PREV_PACKAGE:-}
-prev_sha=${PREV_SHA256:-}
+prev_sha=${PREV_SHA256:-d2f97642cd54152e893ee607a040129a073706edae7a8cf6972dc0907dcc6930}
 if [ -n "$prev" ]; then
   [ -f "$prev" ] && [ -n "$prev_sha" ] || { echo "PREV_PACKAGE needs the file and PREV_SHA256" >&2; exit 1; }
   prev=$(cd "$(dirname "$prev")" && pwd)/$(basename "$prev")
