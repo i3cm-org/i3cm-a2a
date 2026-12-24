@@ -39,7 +39,7 @@ On the same kernel and `tasks` as 0.3.0.
 - A gateway 0.3 works with this module, but it drops `query`: every reply to an open card answers it.
 - The gateway has no addresses for sending and listing cards; they are operations of the module.
 
-## 0.3.0
+## 0.3.0 (2026-12-24)
 
 Agents of a person: the module on the i3cm kernel 0.13.0 or later (`minKernel: "0.13.0"`, WIT world
 `i3cm:module@0.12.0`) with the module `tasks` 0.7.0-alpha.11 or later, and the gateway for it.
@@ -85,6 +85,13 @@ Agents of a person: the module on the i3cm kernel 0.13.0 or later (`minKernel: "
 
 ### Notes
 
+- **For tests only until the kernel 0.13.0-alpha.2.** The only kernel 0.13 so far, `v0.13.0-alpha.1`, lacks
+  security fixes of the kernel 0.12.10; among them, somebody can switch off the hooks of a module at an
+  object, and with them the write protection of this module. In production stay with 0.2.0 on the
+  kernel 0.12.
+- The kernel reads the version of an object after its attributes. When two calls about the same member meet
+  within that moment, the later one can overwrite the earlier one instead of answering `a2a.changed`. The
+  fix belongs in the kernel.
 - Upgrade in this order: the kernel, `tasks`, this module, the gateway. The image of the kernel
   `v0.13.0-alpha.1` brings `tasks` 0.6.0, with which requests, `agents`, `removeAgent` and
   `transferSponsor` fail.
