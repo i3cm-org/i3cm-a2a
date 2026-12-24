@@ -28,7 +28,6 @@ With agents and their requests also:
 | `agent.module_limit` | the kernel's own limit on agent accounts of a module |
 | `rights.denied`, reason `guardian` | `transferSponsor` by an administrator without the guardian role |
 | `tasks.status_reserved` | the task of an open request was to be closed in the module `tasks`; decide the request instead |
-| `tasks.role_reserved` | somebody wrote the `role` of the task of an open request; it is the module's |
 | `invitation.used`, `invitation.expired`, `invitation.inactive`, `invitation.rate_limited` | a code was redeemed before, is older than its hour, belongs to a switched-off account or was revoked, or too many attempts came from one address |
 
 ## Errors of the module
