@@ -45,6 +45,9 @@ const MAX_CODE: usize = 8 * 1024;
 const CODE_PREFIX: &str = "inv_";
 /// Requests of one agent asked for at a time when one of them is looked for (the module's limit).
 const REQUEST_WINDOW: u64 = 100;
+/// Windows looked through at most, that is the newest 10,000 requests: a request with an unknown id
+/// costs the kernel no more than this.
+const REQUEST_WINDOWS: u64 = 100;
 /// How long a request waits for its turn when all are taken.
 const WAIT_FOR_TURN: Duration = Duration::from_secs(20);
 /// How long a JSON or text body may take to arrive.
@@ -349,18 +352,18 @@ impl Gateway {
     }
 
     /// One request of the caller's agent, looked for window by window: the module lists requests
-    /// and has no question for a single one. It lists the newest first and fills every window, so an
-    /// empty one is the end, and requests made meanwhile push none past the search.
+    /// and has no question for a single one. It lists the newest first and fills every window, so one
+    /// that is not full is the last, and requests made meanwhile push none past the search.
     async fn rights_request(&self, h: &HeaderMap, id: &str) -> Result<Value, Refusal> {
         let agent = self.agent(h).await?;
-        for window in 0.. {
+        for window in 0..REQUEST_WINDOWS {
             let params = json!({ "agent": agent, "offset": window * REQUEST_WINDOW, "limit": REQUEST_WINDOW });
             let listed = self.op(h, "requests", params).await?;
             let entries = map::entries(&listed);
             if let Some(found) = entries.iter().find(|e| e["request"] == id) {
                 return Ok(found.clone());
             }
-            if entries.is_empty() {
+            if (entries.len() as u64) < REQUEST_WINDOW {
                 break;
             }
         }
@@ -1058,7 +1061,7 @@ mod tests {
             _ => (200, json!({})),
         })
         .await;
-        let (s, h, a) = redeem_at(&at, "9.9.9.9", CODE).await;
+        let (s, h, a) = redeem_at(&at, "203.0.113.9", CODE).await;
         assert_eq!(s, 200, "{a}");
         assert_eq!(
             a,
@@ -1071,7 +1074,7 @@ mod tests {
         let (_, h, body) = &calls[0];
         assert_eq!(body, &json!({ "secret": CODE }));
         assert_eq!(h["x-i3cm-request"], "1");
-        assert_eq!(h["x-real-ip"], "9.9.9.9");
+        assert_eq!(h["x-real-ip"], "203.0.113.9");
         assert!(h.get("authorization").is_none());
         for (_, h, _) in &calls[1..] {
             assert_eq!(h["authorization"], format!("Bearer {TOKEN}"));
@@ -1089,7 +1092,7 @@ mod tests {
             _ => refused(409, "tenant.busy"),
         })
         .await;
-        let (s, _, a) = redeem_at(&at, "9.9.9.9", CODE).await;
+        let (s, _, a) = redeem_at(&at, "203.0.113.9", CODE).await;
         assert_eq!(
             (s, &a["token"], &a["joined"]),
             (200, &json!(TOKEN), &json!(false))
@@ -1111,7 +1114,7 @@ mod tests {
             _ => refused(409, "module.upgrade_pending"),
         })
         .await;
-        let (s, _, a) = redeem_at(&at, "9.9.9.9", CODE).await;
+        let (s, _, a) = redeem_at(&at, "203.0.113.9", CODE).await;
         assert_eq!(
             (s, &a["token"], &a["joined"]),
             (200, &json!(TOKEN), &json!(false))
@@ -1127,7 +1130,7 @@ mod tests {
             _ => me_as("active"),
         })
         .await;
-        let (s, _, a) = redeem_at(&at, "9.9.9.9", CODE).await;
+        let (s, _, a) = redeem_at(&at, "203.0.113.9", CODE).await;
         assert_eq!(
             (s, &a["joined"], &a["member"]),
             (200, &json!(true), &json!("m1"))
@@ -1139,7 +1142,7 @@ mod tests {
             _ => (200, json!({ "account": "acc", "members": [] })),
         })
         .await;
-        let (s, _, a) = redeem_at(&at, "9.9.9.9", CODE).await;
+        let (s, _, a) = redeem_at(&at, "203.0.113.9", CODE).await;
         assert_eq!(
             (s, &a["token"], &a["joined"]),
             (200, &json!(TOKEN), &json!(false))
@@ -1157,14 +1160,14 @@ mod tests {
             )
         })
         .await;
-        let (s, h, a) = redeem_at(&at, "9.9.9.9", CODE).await;
+        let (s, h, a) = redeem_at(&at, "203.0.113.9", CODE).await;
         assert_eq!((s, &a["type"]), (404, &json!("unknown-identifier")));
         assert!(a["message"].as_str().unwrap().contains("browser"));
         assert!(h.get("set-cookie").is_none() && a.get("token").is_none());
         assert_eq!(kernel.paths(), ["/v1/invitations/redeem"]);
         // an answer that is neither says nothing about the code
         let (at, _) = start(|_, _| (200, Value::Null)).await;
-        let (s, _, a) = redeem_at(&at, "9.9.9.9", CODE).await;
+        let (s, _, a) = redeem_at(&at, "203.0.113.9", CODE).await;
         assert_eq!((s, &a["type"]), (500, &json!("internal-error")));
     }
 
@@ -1176,13 +1179,13 @@ mod tests {
             (401, json!({ "error_id": "invitation.used", "description": text, "hint": text, "params": given }))
         })
         .await;
-        let (s, _, a) = redeem_at(&at, "9.9.9.9", CODE).await;
+        let (s, _, a) = redeem_at(&at, "203.0.113.9", CODE).await;
         assert_eq!((s, &a["type"]), (409, &json!("invitation-used")));
         assert!(!a.to_string().contains(CODE));
         assert_eq!(kernel.paths().len(), 1);
         // busy: once more, then 503
         let (at, kernel) = start(|_, _| refused(409, "tenant.busy")).await;
-        let (s, h, a) = redeem_at(&at, "9.9.9.9", CODE).await;
+        let (s, h, a) = redeem_at(&at, "203.0.113.9", CODE).await;
         assert_eq!((s, &a["type"]), (503, &json!("unavailable")));
         assert_eq!(h["retry-after"], "30");
         assert_eq!(kernel.paths().len(), 2);
@@ -1192,17 +1195,17 @@ mod tests {
     async fn attempts_are_limited_per_source() {
         let (at, kernel) = start(|_, _| refused(401, "invitation.unknown")).await;
         for _ in 0..5 {
-            assert_eq!(redeem_at(&at, "9.9.9.9", CODE).await.0, 404);
+            assert_eq!(redeem_at(&at, "203.0.113.9", CODE).await.0, 404);
         }
-        let (s, h, a) = redeem_at(&at, "9.9.9.9", CODE).await;
+        let (s, h, a) = redeem_at(&at, "203.0.113.9", CODE).await;
         assert_eq!((s, &a["type"]), (429, &json!("rate-limited")));
         assert_eq!(h["retry-after"], "60");
         assert!(a.get("a2a_error").is_none());
         assert_eq!(kernel.paths().len(), 5);
-        assert_eq!(redeem_at(&at, "8.8.8.8", CODE).await.0, 404);
+        assert_eq!(redeem_at(&at, "203.0.113.8", CODE).await.0, 404);
         // the kernel's own limit has the same type
         let (at, _) = start(|_, _| refused(429, "invitation.rate_limited")).await;
-        let (s, _, a) = redeem_at(&at, "9.9.9.9", CODE).await;
+        let (s, _, a) = redeem_at(&at, "203.0.113.9", CODE).await;
         assert_eq!((s, &a["type"]), (429, &json!("rate-limited")));
         assert_eq!(a["a2a_error"], "invitation.rate_limited");
     }
@@ -1211,7 +1214,7 @@ mod tests {
     async fn secrets_that_are_no_codes_stay_here() {
         let (at, kernel) = start(|_, _| token()).await;
         for secret in ["claim-of-a-new-tenant", "INV_thecode", "xinv_thecode"] {
-            let (s, _, a) = redeem_at(&at, "9.9.9.9", secret).await;
+            let (s, _, a) = redeem_at(&at, "203.0.113.9", secret).await;
             assert_eq!((s, &a["type"]), (404, &json!("unknown-identifier")));
             assert!(!a.to_string().contains(secret));
         }
@@ -1223,7 +1226,7 @@ mod tests {
         let (at, kernel) = start(|_, _| refused(401, "invitation.unknown")).await;
         redeem_at(&at, "2001:db8:0:1::9", CODE).await;
         // a client's bytes that are no text do not hide what the proxy added
-        let line = HeaderValue::from_bytes(b"\xff\xfe, 9.9.9.9").unwrap();
+        let line = HeaderValue::from_bytes(b"\xff\xfe, 203.0.113.9").unwrap();
         client()
             .post(format!("{at}/invitations/redeem"))
             .header("x-forwarded-for", line)
@@ -1233,7 +1236,7 @@ mod tests {
             .unwrap();
         let calls = kernel.calls.lock().unwrap();
         let sources: Vec<_> = calls.iter().map(|c| c.1["x-real-ip"].clone()).collect();
-        assert_eq!(sources, ["2001:db8:0:1::9", "9.9.9.9"]);
+        assert_eq!(sources, ["2001:db8:0:1::9", "203.0.113.9"]);
     }
 
     #[tokio::test]
@@ -1262,6 +1265,36 @@ mod tests {
             .await;
             assert_eq!(s, status, "{a}");
         }
+    }
+
+    /// How often the gateway asks for requests until it gives up on an id none of `all` has.
+    async fn windows_until_unknown(all: u64) -> usize {
+        let (at, kernel) = start(move |path, given| match path.rsplit('/').next().unwrap() {
+            "me" => me_as("active"),
+            _ => {
+                let from = given["offset"].as_u64().unwrap();
+                let to = all.min(from + given["limit"].as_u64().unwrap());
+                let entries: Vec<_> = (from..to).map(|i| json!({ "request": i })).collect();
+                (200, json!({ "entries": entries }))
+            }
+        })
+        .await;
+        let url = format!("{at}/requests/none");
+        let auth = [("authorization", "Bearer t")];
+        let (s, _, a) = call(Method::GET, url, &auth, Value::Null).await;
+        assert_eq!((s, &a["type"]), (404, &json!("unknown-identifier")));
+        kernel.paths().iter().filter(|p| *p == "requests").count()
+    }
+
+    #[tokio::test]
+    async fn the_search_for_a_request_ends() {
+        for (all, windows) in [(0, 1), (1, 1), (99, 1), (100, 2), (199, 2), (250, 3)] {
+            assert_eq!(windows_until_unknown(all).await, windows, "{all}");
+        }
+        assert_eq!(
+            windows_until_unknown(u64::MAX).await,
+            REQUEST_WINDOWS as usize
+        );
     }
 
     #[tokio::test]
@@ -1313,7 +1346,12 @@ mod tests {
         let (at, kernel) = start(|path, given| match path.rsplit('/').next().unwrap() {
             "me" => me_as("active"),
             "agents" => (200, json!({ "entries": [{ "agent": "a1", "sponsor": { "account": "p", "member": "m0", "name": "Ann" } }] })),
-            "requests" if given["offset"] == 0 => (200, json!({ "entries": [{ "request": "r1", "state": "open" }] })),
+            // the search asks for whole windows, the first of which is full
+            "requests" if given["offset"] == 0 => {
+                let entry = json!({ "request": "r1", "state": "open" });
+                let n = if given["limit"] == REQUEST_WINDOW { 100 } else { 1 };
+                (200, json!({ "entries": vec![entry; n] }))
+            }
             "requests" if given["offset"] == 100 => (200, json!({ "entries": [{ "request": "r2", "state": "denied", "reason": "sponsor_cannot_grant", "effective": null }] })),
             "requests" => (200, json!({ "entries": [] })),
             "requestRights" => (200, json!({ "request": "r3" })),

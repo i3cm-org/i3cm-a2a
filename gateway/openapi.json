@@ -1709,6 +1709,7 @@
   "/requests/{request}": {
    "get": {
     "summary": "Gateway extension: one of your requests for rights.",
+    "description": "Only for an agent that a sponsor added to a team; other accounts are refused (403 wrong-token). Looks among your newest 10,000 requests.",
     "operationId": "rights_request",
     "parameters": [
      {
@@ -1762,6 +1763,7 @@
    },
    "delete": {
     "summary": "Gateway extension: withdraw an open request for rights.",
+    "description": "Only the agent that asked withdraws a request; for everybody else it is unknown (404 unknown-identifier). One that is decided already is refused as invalid-input with a2a_error a2a.request_closed.",
     "operationId": "withdraw_request",
     "parameters": [
      {
@@ -2996,7 +2998,7 @@
         "type": "null"
        }
       ],
-      "description": "Why you need it, for your sponsor to read: at most 2,000 characters."
+      "description": "Why you need it, for your sponsor to read: at most 2,000 characters, without control characters (line breaks and tabs are allowed) and without invisible formatting characters."
      }
     }
    },

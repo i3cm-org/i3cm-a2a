@@ -34,7 +34,11 @@ impl Proxies {
                     None => widest,
                     Some(b) => b.parse().ok().filter(|b| *b <= widest).ok_or_else(bad)?,
                 };
-                Ok((net, bits))
+                // an IPv4 address written as IPv6 is the IPv4 address, as everywhere here
+                Ok(match net.to_canonical() {
+                    IpAddr::V4(v4) if net.is_ipv6() && bits >= 96 => (v4.into(), bits - 96),
+                    _ => (net, bits),
+                })
             })
             .collect::<Result<_, _>>()
             .map(Proxies)
@@ -70,9 +74,15 @@ pub fn address(peer: IpAddr, forwarded: &[&str], trusted: &Proxies) -> IpAddr {
     at
 }
 
-/// An entry of `X-Forwarded-For`: an address, by some proxies with a port.
+/// An entry of `X-Forwarded-For`: an address, by some proxies with a port, an IPv6 address by some
+/// in brackets.
 fn hop(entry: &str) -> Option<IpAddr> {
-    let addr = entry
+    let bare = entry
+        .strip_prefix('[')
+        .and_then(|e| e.strip_suffix(']'))
+        .filter(|e| e.contains(':'))
+        .unwrap_or(entry);
+    let addr = bare
         .parse::<IpAddr>()
         .or_else(|_| entry.parse::<SocketAddr>().map(|s| s.ip()));
     addr.ok().map(|a| a.to_canonical())
@@ -131,8 +141,21 @@ mod tests {
         for outside in ["10.0.0.2", "192.168.8.0", "fe80::1"] {
             assert!(!p.contain(ip(outside)), "{outside}");
         }
-        assert!(Proxies::parse("0.0.0.0/0").unwrap().contain(ip("8.8.8.8")));
+        assert!(
+            Proxies::parse("0.0.0.0/0")
+                .unwrap()
+                .contain(ip("203.0.113.8"))
+        );
         assert!(!Proxies::parse("").unwrap().contain(ip("127.0.0.1")));
+        // IPv4 written as IPv6 means the same proxies
+        for (mapped, inside, outside) in [
+            ("::ffff:10.0.0.1", "10.0.0.1", "10.0.0.2"),
+            ("::ffff:10.0.0.0/120", "10.0.0.255", "10.0.1.0"),
+        ] {
+            let p = Proxies::parse(mapped).unwrap();
+            assert!(p.contain(ip(inside)) && !p.contain(ip(outside)), "{mapped}");
+            assert_eq!(address(ip(inside), &["203.0.113.9"], &p), ip("203.0.113.9"));
+        }
         for bad in ["proxy.example.org", "10.0.0.0/33", "10.0.0.0/x"] {
             assert!(Proxies::parse(bad).is_err(), "{bad}");
         }
@@ -142,27 +165,47 @@ mod tests {
     fn only_a_trusted_proxy_names_the_source() {
         let p = Proxies::parse("10.0.0.0/24").unwrap();
         // from anybody else the header counts for nothing
-        assert_eq!(address(ip("1.2.3.4"), &["9.9.9.9"], &p), ip("1.2.3.4"));
-        assert_eq!(address(ip("10.0.0.1"), &["9.9.9.9"], &p), ip("9.9.9.9"));
+        assert_eq!(
+            address(ip("192.0.2.4"), &["203.0.113.9"], &p),
+            ip("192.0.2.4")
+        );
+        assert_eq!(
+            address(ip("10.0.0.1"), &["203.0.113.9"], &p),
+            ip("203.0.113.9")
+        );
         // what the client wrote itself stands before what the proxy added
         assert_eq!(
-            address(ip("10.0.0.1"), &["6.6.6.6, 9.9.9.9"], &p),
-            ip("9.9.9.9")
+            address(ip("10.0.0.1"), &["198.51.100.6, 203.0.113.9"], &p),
+            ip("203.0.113.9")
         );
         assert_eq!(
-            address(ip("10.0.0.1"), &["6.6.6.6", "9.9.9.9, 10.0.0.2"], &p),
-            ip("9.9.9.9")
+            address(
+                ip("10.0.0.1"),
+                &["198.51.100.6", "203.0.113.9, 10.0.0.2"],
+                &p
+            ),
+            ip("203.0.113.9")
         );
         assert_eq!(
-            address(ip("10.0.0.1"), &["9.9.9.9:4711"], &p),
-            ip("9.9.9.9")
+            address(ip("10.0.0.1"), &["203.0.113.9:4711"], &p),
+            ip("203.0.113.9")
         );
-        assert_eq!(address(ip("10.0.0.1"), &["unknown"], &p), ip("10.0.0.1"));
+        for (written, meant) in [
+            ("2001:db8::9", "2001:db8::9"),
+            ("[2001:db8::9]", "2001:db8::9"),
+            ("[2001:db8::9]:4711", "2001:db8::9"),
+            // no address: the proxy itself is all that is known
+            ("[2001:db8::9", "10.0.0.1"),
+            ("[203.0.113.9]", "10.0.0.1"),
+            ("unknown", "10.0.0.1"),
+        ] {
+            assert_eq!(address(ip("10.0.0.1"), &[written], &p), ip(meant));
+        }
         assert_eq!(address(ip("10.0.0.1"), &[], &p), ip("10.0.0.1"));
         // an IPv4 address on an IPv6 socket is the IPv4 address
         assert_eq!(
-            address(ip("::ffff:10.0.0.1"), &["::ffff:9.9.9.9"], &p),
-            ip("9.9.9.9")
+            address(ip("::ffff:10.0.0.1"), &["::ffff:203.0.113.9"], &p),
+            ip("203.0.113.9")
         );
     }
 
@@ -172,13 +215,13 @@ mod tests {
         let start = Instant::now();
         let at = |s: u64| start + Duration::from_secs(s);
         for i in 0..5 {
-            assert!(a.allow(ip("1.1.1.1"), at(i)), "attempt {i}");
+            assert!(a.allow(ip("192.0.2.1"), at(i)), "attempt {i}");
         }
-        assert!(!a.allow(ip("1.1.1.1"), at(5)));
-        assert!(a.allow(ip("2.2.2.2"), at(5)));
-        assert!(!a.allow(ip("1.1.1.1"), at(59)));
-        assert!(a.allow(ip("1.1.1.1"), at(60)));
-        assert!(!a.allow(ip("1.1.1.1"), at(60)));
+        assert!(!a.allow(ip("192.0.2.1"), at(5)));
+        assert!(a.allow(ip("192.0.2.2"), at(5)));
+        assert!(!a.allow(ip("192.0.2.1"), at(59)));
+        assert!(a.allow(ip("192.0.2.1"), at(60)));
+        assert!(!a.allow(ip("192.0.2.1"), at(60)));
     }
 
     #[test]
@@ -192,24 +235,24 @@ mod tests {
         assert!(a.allow(ip("2001:db8:0:2::1"), now));
         // IPv4 addresses written as IPv6 stay apart, and are the same as the plain ones
         for _ in 0..5 {
-            assert!(a.allow(ip("::ffff:1.1.1.1"), now));
+            assert!(a.allow(ip("::ffff:192.0.2.1"), now));
         }
-        assert!(!a.allow(ip("1.1.1.1"), now));
-        assert!(a.allow(ip("::ffff:1.1.1.2"), now));
+        assert!(!a.allow(ip("192.0.2.1"), now));
+        assert!(a.allow(ip("::ffff:192.0.2.2"), now));
     }
 
     #[test]
     fn the_count_stays_small() {
         let a = Attempts::default();
         let start = Instant::now();
-        for i in 0..MAX_SOURCES as u32 {
-            assert!(a.allow(IpAddr::V4(i.into()), start));
+        for i in 0..MAX_SOURCES {
+            assert!(a.allow(ip(&format!("2001:db8:0:{i:x}::1")), start));
         }
-        assert!(!a.allow(ip("99.0.0.1"), start), "no room to count");
+        assert!(!a.allow(ip("203.0.113.1"), start), "no room to count");
         assert_eq!(a.0.lock().unwrap().len(), MAX_SOURCES);
         // a source counted already goes on, and expired ones make room
-        assert!(a.allow(ip("0.0.0.1"), start));
-        assert!(a.allow(ip("99.0.0.1"), start + WINDOW));
+        assert!(a.allow(ip("2001:db8:0:1::1"), start));
+        assert!(a.allow(ip("203.0.113.1"), start + WINDOW));
         assert_eq!(a.0.lock().unwrap().len(), 1);
     }
 }

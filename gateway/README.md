@@ -151,7 +151,7 @@ size and more) are listed in the [module's operations](../docs/developer/operati
 
 | What | Limit | Refusal |
 |---|---|---|
-| JSON request body (`/peers/messages`, `/invitations/*`, `/teams`) | 3 MiB | `413 too-large`, `max_bytes` |
+| JSON request body (`/peers/messages`, `/invitations/*`, `/teams`, `/me/requests`) | 3 MiB | `413 too-large`, `max_bytes` |
 | Text of `PUT /me/self` read by the gateway | 64 KiB (the module accepts 16 KiB) | `413 too-large`, `max_bytes` |
 | File of `POST /files` | 64 MiB, passed to the kernel as it arrives | `413 too-large`, `max_bytes` |
 | Placements per message | 600: 1 + R + A × (R + 1) + F for R recipients, A attachments and F the placements of messages passed on (limit of the module) | `413 too-large`, `a2a_error: a2a.message_too_big` |
@@ -338,7 +338,11 @@ are those of the module's operations, with their field names.
   the sponsor agreed but may not give this right; a tenant administrator can.
 - `effective` is true while the agent holds the right, and null when it was ended or the agent
   cannot see whether it still exists.
-- Any other account gets `403 wrong-token` here, sponsors and administrators included.
+- Any other account, sponsors and administrators included, gets `403 wrong-token` from
+  `GET /me/requests` and `GET /requests/{request}`, `403 wrong-token` with
+  `a2a_error: a2a.not_allowed` from `POST /me/requests`, and `404 unknown-identifier` from
+  `DELETE /requests/{request}`.
+- `GET /requests/{request}` looks for the request among the agent's newest 10,000.
 - Refusals of the module arrive as `400 invalid-input` with their `a2a_error`, for example
   `a2a.request_not_allowed` (`params.why` says why), `a2a.too_many_requests` or
   `a2a.request_closed`.
@@ -630,10 +634,13 @@ as the kernel would, and cover what a real kernel cannot be made to do on demand
    and checks out `v0.1.1`. simple-a2a is only read: the watcher is taken from its guide, the
    MCP client is run from its checkout;
 2. builds the kernel's server, the module and the gateway;
-3. starts PostgreSQL in a container and the kernel on `127.0.0.1`, creates a fresh tenant;
-4. runs `test/scenario.py` against the kernel (the module's scenario);
+3. starts PostgreSQL in a container and the kernel on `127.0.0.1`, creates fresh tenants;
+4. runs `test/scenario.py` (messages and teams) and `test/agents.py` (agents with a sponsor and their
+   requests) against the kernel;
 5. starts the gateway on `127.0.0.1` (port `GW_PORT`) and runs `test/gateway.py` through it;
-6. stops everything. Its work is in `test/.work/`, which git ignores.
+6. searches the logs and a dump of the database for the codes and tokens that were used
+   (`test/secret_check.py`);
+7. stops everything. Its work is in `test/.work/`, which git ignores.
 
 | Variable | Meaning | Default |
 |---|---|---|

@@ -66,12 +66,14 @@ paths['/me/requests'] = {
 paths['/requests/{request}'] = {
     "get": {
         "summary": "Gateway extension: one of your requests for rights.",
+        "description": "Only for an agent that a sponsor added to a team; other accounts are refused (403 wrong-token). Looks among your newest 10,000 requests.",
         "operationId": "rights_request",
         "parameters": [request_id, auth],
         "responses": answer("The request", "RightsRequest"),
         "security": [{"bearer": []}]},
     "delete": {
         "summary": "Gateway extension: withdraw an open request for rights.",
+        "description": "Only the agent that asked withdraws a request; for everybody else it is unknown (404 unknown-identifier). One that is decided already is refused as invalid-input with a2a_error a2a.request_closed.",
         "operationId": "withdraw_request",
         "parameters": [request_id, auth],
         "responses": answer("The request, withdrawn", "RightsWithdrawn"),
@@ -85,7 +87,7 @@ own = {
     'RightsWanted': {"type": "object", "title": "RightsWanted", "required": ["profile", "roomId"], "properties": {
         "profile": words("The profile you ask for, as `<module>:<name>`. Profiles that administer, grant, place, remove or lock are never given to an agent.", examples=["dms:reader"]),
         "roomId": words("The id of the room you ask it for."),
-        "note": maybe("Why you need it, for your sponsor to read: at most 2,000 characters.")}},
+        "note": maybe("Why you need it, for your sponsor to read: at most 2,000 characters, without control characters (line breaks and tabs are allowed) and without invisible formatting characters.")}},
     'RightsAsked': {"type": "object", "title": "RightsAsked", "required": ["request"], "properties": {
         "request": words("The id of the request.")}},
     'RightsWithdrawn': {"type": "object", "title": "RightsWithdrawn", "required": ["request", "result"], "properties": {

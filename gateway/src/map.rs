@@ -150,7 +150,7 @@ pub fn refusal_of_redeeming(refused: Refusal) -> Refusal {
             "rate-limited",
             "Too many attempts to redeem a code. Wait a minute, then try again.",
         ),
-        _ if id.starts_with("invitation.") || id == "claim.invalid" => Refusal::new(
+        _ if id.starts_with("invitation.") => Refusal::new(
             "unknown-identifier",
             "No open invitation is known under this code. Check that you copied all of it, or ask your sponsor for a new one.",
         ),
@@ -999,7 +999,6 @@ mod tests {
             (401, "invitation.revoked", "unknown-identifier", 404),
             (401, "invitation.unknown", "unknown-identifier", 404),
             (401, "invitation.inactive", "unknown-identifier", 404),
-            (409, "claim.invalid", "unknown-identifier", 404),
             (429, "invitation.rate_limited", "rate-limited", 429),
             (409, "module.upgrade_pending", "unavailable", 503),
             (409, "tenant.busy", "unavailable", 503),
