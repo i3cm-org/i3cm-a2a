@@ -6,8 +6,8 @@ Numbers that are missing are not used by these tests; much of the rest is checke
 
 | Script | Runs |
 |---|---|
-| `integration.sh` | `typecat_check.py`, `scenario.py`, `agents.py`, `gateway.py`, `secret_check.py` |
-| `transition.sh` | `transition.py`, in the ways `direct`, `interrupted` and `from-0.2` |
+| `integration.sh` | `typecat_check.py`, `scenario.py`, `agents.py`, `cards.py`, `gateway.py`, `secret_check.py` |
+| `transition.sh` | `transition.py`, in the ways `direct`, `interrupted`, `from-0.2` and `from-0.3` |
 
 ## Messages and teams (`scenario.py`)
 
@@ -64,10 +64,34 @@ Numbers that are missing are not used by these tests; much of the rest is checke
 | 66 | Everybody in the team sees who sponsors an agent; the agent sees its own entry without account and tokens. |
 | 67 | After a transfer the old sponsor no longer reads the agent's mail, and the new one reads the older mail as well. |
 | 68 | The last sponsor of a removed agent reads its mail until they leave the team. |
-| 69 | The escalation of the module `tasks` runs over open requests as over any late task, also when somebody attached a late task to a delivery, a member or a team, and the sponsor decides all the same, whatever others linked to the task. |
+| 69 | The escalation of the module `tasks` runs over open requests as over any late task, also when somebody attached a late task to a member or a team, which nobody can do to a delivery, and the sponsor decides all the same, whatever others linked to the task. |
 | 70 | The page "My agents" is there for those who may add agents, "Agent accounts" for administrators, and neither for other members. |
 | 72 | `agents` and `requests` answer each caller their own entries and an administrator all, in windows. |
 | 80 | Of calls at the same moment that exclude each other one succeeds, and no agent is left without an active sponsor and no removed agent with an open request. |
+
+## Cards (`cards.py`)
+
+| Case | What is checked |
+|---|---|
+| 82 | An agent asks a person: the card is frozen, lies in both mailboxes, wakes the person, is a task among theirs alone, and reads as a message whose text holds the questions. |
+| 83 | A card in the wrong form, or to somebody unknown, to oneself or to an agent, is refused with the field and the reason, and nothing is written. |
+| 84 | The sponsor of the asking agent reads the card but does not answer it; others in the team do not read it. |
+| 85 | Only the person answers, with options of the question; the task stays until the last question is answered; the asker is woken; an answer can be changed, and the latest counts. |
+| 86 | An ordinary reply answers all open questions and reaches the members in `copyTo`, who do not get the card; one that asks back reaches the asker alone and answers nothing; an empty one is refused. |
+| 87 | A card is replaced or withdrawn by its asker as long as nothing is answered, once, and for the same person; the old one takes no answer, and a withdrawal wakes nobody. |
+| 88 | Information is no task; whether it was handled only its recipient learns. |
+| 89 | Whoever had a card passed on sees that it is answered, not what. |
+| 90 | Nobody writes, freezes or completes the parts of a card past the module, administrators included; the escalation of the module `tasks` runs over a late card, which is answered all the same. |
+| 91 | The boxes show what waits by weight, what is done and what was sent, in windows, and only for the caller's own members. |
+| 92 | Whoever leaves keeps no task; the asker sees it, withdraws the card, and asks them nothing new. |
+| 93 | Of calls at the same moment that exclude each other one succeeds; the loser is told that something changed, and repeats; no task is left behind and none is missing. |
+| 94 | A card with 20 questions of full length is sent and answered at once, with the times printed; questions and answers count when it is passed on. |
+
+## The gateway (`gateway.py`)
+
+| Case | What is checked |
+|---|---|
+| 95 | A person replies to a card through the gateway: with `query` the card stays open, without it the reply answers. |
 
 ## Upgrades (`transition.sh`)
 
@@ -78,9 +102,10 @@ Numbers that are missing are not used by these tests; much of the rest is checke
 | 25 | An upgrade that was killed after its first section is not done, continues when it is started again, and leaves no assignment, group or placement twice. |
 | 26 | The upgrade runs in several sections, whose times are printed, and moves a message with 64 attachments to 43 recipients. |
 | 27 | Every member finds the same open deliveries, and a watcher that takes a new head is woken by the next message. |
-| 62 | The way from 0.1 leads directly to 0.3, where agents and requests work at once. |
-| 76 | A tenant comes from 0.2, or from an upgrade interrupted under 0.2, to 0.3: no object of a finished stock changes, tokens go on working, an agent is added, and its request works once `tasks` is new enough. |
-| 77 | A kernel 0.12 leaves the module 0.3 out with the error `module.bad_part`. |
+| 62 | The way from 0.1 leads directly to 0.4, where agents and requests work at once. |
+| 76 | A tenant comes from 0.2, or from an upgrade interrupted under 0.2, to 0.4: no object of a finished stock changes, tokens go on working, an agent is added, and its request works once `tasks` is new enough. |
+| 77 | A kernel 0.12 leaves the module 0.4 out with the error `module.bad_part`. |
+| 96 | A tenant comes from 0.3 to 0.4: no object changes, tokens, agents and requests go on working, and a card is sent and answered. |
 
 ## Whole runs (`integration.sh`)
 

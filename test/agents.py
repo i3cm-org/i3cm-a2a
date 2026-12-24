@@ -487,8 +487,11 @@ strangers_at(req)
 s, r = order(ADMIN, [{"op": "create", "ref": "t", "room": root, "types": {"tasks:Task": {"subject": "late", "status": "open", "due": "2020-01-01T00:00:00Z"}}}])
 ok(s == 200, "another late task of the tenant", r)
 late = r["created"]["t"]
-# a worker may put a task on other objects of the module too: one of them would stop the run for the tenant
-carrying = {"a delivery": delivery, "a member": bot["member"], "a team": team}
+# a worker may put a task on other objects of the module too: one of them would stop the run for the tenant.
+# Not on a delivery: a card's task belongs there (test/cards.py)
+refused(order(WES, [{"op": "attach", "id": delivery, "type": "tasks:Task", "values": {"subject": "late", "status": "open"}}]), "a2a.read_only",
+        "case 69: nobody puts a task on a delivery")
+carrying = {"a member": bot["member"], "a team": team}
 for what, oid in carrying.items():
     s, r = order(WES, [{"op": "attach", "id": oid, "type": "tasks:Task", "values": {"subject": "late", "status": "open", "due": "2020-01-01T00:00:00Z"}},
                        {"op": "link", "reference": "tasks:Task.assignees", "from": oid, "to": wes_acc}])

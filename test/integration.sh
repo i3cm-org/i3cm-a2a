@@ -2,8 +2,8 @@
 # Integration test of the a2a module and its gateway against a real kernel.
 #
 # Starts PostgreSQL and the kernel's server with the module's code and the module tasks, activates
-# the module in a fresh tenant and runs test/scenario.py against it, then test/agents.py in a
-# second tenant, and checks the catalog check of the kernel's type tool against the expected list
+# the module in a fresh tenant and runs test/scenario.py against it, then test/agents.py and
+# test/cards.py in tenants of their own, and checks the catalog check of the kernel's type tool against the expected list
 # (test/typecat_check.py). Then starts the gateway in front of the kernel and runs test/gateway.py
 # through it, with the watcher and the MCP client of simple-a2a (read only). At the end no code and
 # no token the tests used may stand in the log of the server or of the gateway, nor in the
@@ -41,7 +41,7 @@ cat "$pre/versions.txt"
 # case 81: the type tool's findings against the expected list
 python3 "$here/test/typecat_check.py" "$pre/new/typecat.json"
 
-rm -rf "$work/modules" "$work/data" "$work/tenant.json" "$work/agents.json" "$work"/*.log
+rm -rf "$work/modules" "$work/data" "$work/tenant.json" "$work/agents.json" "$work/cards.json" "$work"/*.log
 mkdir -p "$work/modules" "$work/data"
 cp "$pre/a2a.wasm" "$pre/tasks.wasm" "$work/modules/"
 
@@ -55,7 +55,8 @@ export I3CM_DATA_DIR="$work/data"
 export I3CM_ALLOW_DEVELOPMENT=true
 export I3CM_TRUSTED_PROXIES=127.0.0.1
 
-(umask 077 && "$server" init-tenant it > "$work/tenant.json" && "$server" init-tenant agents --development > "$work/agents.json")
+(umask 077 && "$server" init-tenant it > "$work/tenant.json" && "$server" init-tenant agents --development > "$work/agents.json" &&
+  "$server" init-tenant cards --development > "$work/cards.json")
 start_server "$server" "$work/server.log"
 url=http://127.0.0.1:$port
 used() { python3 "$here/test/secret_check.py" run "$secrets" "$@"; }
@@ -65,6 +66,9 @@ used "$here/test/scenario.py" "$url" "$work/tenant.json" || status=$?
 if [ $status -eq 0 ]; then
   export A2A_SERVER="$server" A2A_CLI="$pre/new/i3cm"
   used "$here/test/agents.py" "$url" "$work/agents.json" agents || status=$?
+fi
+if [ $status -eq 0 ]; then
+  used "$here/test/cards.py" "$url" "$work/cards.json" || status=$?
 fi
 if [ $status -eq 0 ]; then
   A2A_GATEWAY_KERNEL="$url" A2A_GATEWAY_LISTEN="127.0.0.1:$gw_port" A2A_GATEWAY_TRUSTED_PROXY=127.0.0.1 \

@@ -1,15 +1,15 @@
 #!/bin/sh
-# The move of a tenant to the module 0.3 on kernel 0.13, with prebuilt programs only
+# The move of a tenant to the module 0.4 on kernel 0.13, with prebuilt programs only
 # (test/prebuild.sh): nothing is compiled here. The cases are listed in test/CASES.md.
 #
-#   PREBUILT=<dir> sh test/transition.sh [direct | interrupted | from-0.2]
+#   PREBUILT=<dir> sh test/transition.sh [direct | interrupted | from-0.2 | from-0.3]
 #
 # direct (the default; cases 23 to 27 and 62): from the module 0.1 on kernel 0.11.
 # 1. starts the old kernel (old/i3cm-server, kernel 0.11.3) with the module 0.1.0 in a fresh
 #    tenant and builds a stock: two teams with active, invited and departed members, a person,
 #    replies, files, references, a member without an account, and a message with 64 attachments
 #    to 43 recipients (test/transition.py prepare);
-# 2. stops it, waits until "upgrade-012" sees no live server, installs the module 0.3 and runs the
+# 2. stops it, waits until "upgrade-012" sees no live server, installs the module 0.4 and runs the
 #    new kernel's "upgrade-012" (check);
 # 3. starts "upgrade-012 --apply" and kills it once the first section of the module's upgrade hook
 #    has committed (case 25); checks that the tenant is not done and messages still lie in a2a,
@@ -20,17 +20,23 @@
 #    (test/transition.py verify).
 #
 # interrupted (case 76): the same, but the first "--apply" is the one of kernel 0.12.6 with the
-# module 0.2.0 (mid/). The tenant is left with an unfinished upgrade to 0.2.0, and the module 0.3
+# module 0.2.0 (mid/). The tenant is left with an unfinished upgrade to 0.2.0, and the module 0.4
 # brings it to its end.
 #
 # from-0.2 (cases 76 and 77): a tenant that runs the module 0.2.0 on kernel 0.12.6.
-# 1. that kernel leaves the module 0.3 out, because the module names a later kernel;
+# 1. that kernel leaves the module 0.4 out, because the module names a later kernel;
 # 2. a stock with the module 0.2.0 (test/transition.py stock);
-# 3. the new kernel and the module 0.3, still with tasks 0.6.0: nothing of the stock has changed, an
+# 3. the new kernel and the module 0.4, still with tasks 0.6.0: nothing of the stock has changed, an
 #    agent comes, and its request for rights fails and writes nothing (test/transition.py old-tasks);
 # 4. the same with the tasks module it needs: the request goes (test/transition.py finished).
 #
-# Each run needs a database of its own. Needs python3, curl and, but for from-0.2, psql (see
+# from-0.3 (case 96): a tenant that runs the module 0.3.0 on kernel 0.13, with an agent, mail and a
+# delivery that carries a task of somebody else.
+# 1. the stock with the module 0.3.0 (test/transition.py agents; needs OUT/prev of prebuild.sh);
+# 2. the module 0.4 on the same kernel: nothing of the stock has changed, and the members there send
+#    and answer cards (test/transition.py cards).
+#
+# Each run needs a database of its own. Needs python3, curl and, but for from-0.2 and from-0.3, psql (see
 # test/lib.sh), and docker unless DATABASE_URL names an empty database for this test.
 #
 #   PREBUILT      directory written by test/prebuild.sh (required)
@@ -42,7 +48,7 @@ set -eu
 
 here=$(cd "$(dirname "$0")/.." && pwd)
 way=${1:-direct}
-case $way in direct | interrupted | from-0.2) ;; *) echo "unknown way $way" >&2; exit 2 ;; esac
+case $way in direct | interrupted | from-0.2 | from-0.3) ;; *) echo "unknown way $way" >&2; exit 2 ;; esac
 [ -n "${PREBUILT:-}" ] || { echo "PREBUILT names the output of test/prebuild.sh" >&2; exit 2; }
 pre=$(cd "$PREBUILT" && pwd)
 port=${PORT:-18814}
@@ -70,7 +76,7 @@ install() { # catalog, component of a2a, component of tasks (none before kernel 
   [ -z "${3:-}" ] || cp "$3" "$work/modules/tasks.wasm"
 }
 
-if [ $way = from-0.2 ]; then
+if [ $way = from-0.2 ] || [ $way = from-0.3 ]; then
   step() { # program, log, mode of test/transition.py and its arguments
     start_server "$1" "$work/$2"
     log=$work/$2
@@ -78,8 +84,17 @@ if [ $way = from-0.2 ]; then
     python3 "$here/test/transition.py" "$@" || { echo "--- server log (tail)" >&2; tail -60 "$log" >&2; exit 1; }
     stop_server
   }
+  if [ $way = from-0.3 ]; then
+    [ -f "$pre/prev/a2a.wasm" ] || { echo "$pre/prev is missing: run test/prebuild.sh with PREV_SHA256" >&2; exit 2; }
+    install "$pre/prev/catalog.json" "$pre/prev/a2a.wasm" "$pre/tasks.wasm"
+    "$new" init-tenant it > "$work/tenant.json"
+    step "$new" server-prev.log agents "$url" "$work/tenant.json" "$work/state.json"
+    install "$pre/new/catalog.json" "$pre/a2a.wasm" "$pre/tasks.wasm"
+    step "$new" server-new.log cards "$url" "$work/tenant.json" "$work/state.json"
+    exit 0
+  fi
   mid=$pre/mid/i3cm-server
-  # 1. the module 0.3 in the modules directory of kernel 0.12.6
+  # 1. the module 0.4 in the modules directory of kernel 0.12.6
   install "$pre/mid/base.json" "$pre/a2a.wasm"
   cp "$pre/new/a2a.json" "$work/modules/a2a.json"
   "$mid" init-tenant refused > "$work/refused.json"
@@ -158,7 +173,7 @@ if [ -z "$cut" ]; then
   exit 1
 fi
 first=$(sections)
-# whatever began the upgrade, the new kernel and the module 0.3 bring it to its end
+# whatever began the upgrade, the new kernel and the module 0.4 bring it to its end
 install "$pre/new/catalog.json" "$pre/a2a.wasm" "$pre/tasks.wasm"
 "$new" upgrade-012 > "$work/check-cut.json" 2>/dev/null || true
 psql_q "$in_a2a_sql" > "$work/in-a2a-cut.txt"
@@ -184,7 +199,7 @@ python3 "$here/test/transition.py" sections "$work/sections.txt" "$first" "$work
 python3 "$here/test/transition.py" after "$work/check-after.json" || status=$?
 if [ $status -eq 0 ]; then
   start_server "$new" "$work/server-new.log"
-  # 5. the tenant on 0.3
+  # 5. the tenant on 0.4
   python3 "$here/test/transition.py" verify "$url" "$work/tenant.json" "$work/state.json" || status=$?
 fi
 if [ $status -ne 0 ]; then
