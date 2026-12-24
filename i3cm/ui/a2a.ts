@@ -221,21 +221,40 @@ class Mailbox extends A2aElement {
   private compose(body: HTMLElement, answer: Envelope | null): void {
     const m = this.me();
     if (!m) return;
-    const to = el("input", { type: "text", value: answer ? answer.sender_name : "" }) as HTMLInputElement;
+    // to a card with questions one either answers all that are open, or only asks back; whom that
+    // reaches says the module, unless recipients are named
+    const asked = answer?.card?.kind === "question" && answer.recipients.some((r) => r.name === m.name);
+    const query = el("input", { type: "checkbox" }) as HTMLInputElement;
+    const toLabel = el("span", {}, this.t("a2a-ui-recipients"));
+    const to = el("input", { type: "text", value: answer && !asked ? answer.sender_name : "" }) as HTMLInputElement;
     const subject = el("input", { type: "text", value: answer ? `Re: ${answer.subject}` : "" }) as HTMLInputElement;
     const text = el("textarea", { rows: 12 }) as HTMLTextAreaElement;
     // everybody who reads what is written here: the sponsors of the agents among the recipients
     const along = el("ul", { class: "a2a-along", "aria-live": "polite" });
     let peers: Peer[] = [];
+    let copies: string[] = [];
     const showAlong = () => {
-      const names = this.names(to.value).map((n) => n.toLowerCase());
+      let names = this.names(to.value);
+      if (answer && asked) {
+        const unnamed = query.checked ? [answer.sender_name] : [answer.sender_name, ...copies];
+        toLabel.textContent = this.t(query.checked ? "a2a-ui-recipients-query" : "a2a-ui-recipients-answer");
+        to.placeholder = unnamed.join(", ");
+        if (names.length === 0) names = unnamed;
+      }
+      names = names.map((n) => n.toLowerCase());
       const agents = peers.filter((p) => p.agent && p.state === "active" && (names.length === 0 || names.includes(p.name.toLowerCase())));
       along.replaceChildren(...agents.map((p) => el("li", {}, `${p.name}: ${this.readsAlong(p)}`)));
     };
     to.addEventListener("input", showAlong);
+    query.addEventListener("change", showAlong);
+    if (answer && asked) {
+      showAlong();
+      this.op<{ copy_to: string[] }>("card", { id: answer.message_id }).then((c) => { copies = c.copy_to; showAlong(); }, (e) => this.fail(e));
+    }
     this.op<{ entries: Peer[] }>("peers", { member: m.member }).then((r) => { peers = r.entries; showAlong(); }, (e) => this.fail(e));
     const form = el("form", { class: "a2a-form" },
-      el("label", {}, this.t("a2a-ui-recipients"), to), along,
+      asked ? el("div", {}, el("label", {}, query, " ", this.t("a2a-ui-query")), el("p", {}, this.t("a2a-ui-query-hint"))) : null,
+      el("label", {}, toLabel, to), along,
       el("label", {}, this.t("a2a-ui-subject"), subject),
       el("label", {}, this.t("a2a-ui-body"), text),
       el("button", { type: "submit" }, this.t("a2a-ui-send")));
@@ -243,13 +262,22 @@ class Mailbox extends A2aElement {
       ev.preventDefault();
       const params: Record<string, unknown> = { member: m.member, to: this.names(to.value), subject: subject.value, body: text.value };
       if (answer) params.inReplyTo = answer.message_id;
+      if (asked && query.checked) params.query = true;
+      const changed = (e: unknown) => e instanceof ApiError && e.error_id === "a2a.changed";
       try {
-        await this.op("send", params);
+        try {
+          await this.op("send", params);
+        } catch (e) {
+          // nothing was written: once more
+          if (!changed(e)) throw e;
+          await this.op("send", params);
+        }
         this.changed();
         this.view = "sent";
         await this.render();
       } catch (e) {
-        this.fail(e);
+        if (changed(e)) this.note.textContent = this.t("a2a-ui-again");
+        else this.fail(e);
       }
     });
     body.replaceChildren(form);

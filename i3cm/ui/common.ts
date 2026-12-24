@@ -17,6 +17,8 @@ export interface Envelope {
   subject: string;
   attachments: Attachment[];
   in_reply_to: string | null;
+  /** The message is a card. */
+  card?: { key: string; kind: "question" | "info" };
   delivery?: string;
   state?: string;
   body?: string;
@@ -64,7 +66,7 @@ const WINDOW = 100;
 /** Rows a list shows at first and adds with "Load more". */
 export const PAGE = 50;
 
-const DATA_SOURCES = ["me", "peers", "inbox", "outbox", "message", "agents", "requests"];
+const DATA_SOURCES = ["me", "peers", "inbox", "outbox", "message", "agents", "requests", "cards", "card"];
 
 /** What goes on a command line as it is; anything else is put in single quotes. */
 const PLAIN = /^[A-Za-z0-9_=.:/-]+$/;
