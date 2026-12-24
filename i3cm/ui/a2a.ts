@@ -3,7 +3,12 @@
 // members, invite, join, leave, and starting a team for founders. Everything goes through the
 // module's operations; the server checks every call. Texts of others are shown as text, never as
 // markup.
-import { I3cmElement, ApiError, el, objectHref } from "@i3cm/ui";
+//
+// The entry of the module's browser code: it also loads the pages "My agents" and "Agent accounts".
+import { ApiError, el, objectHref, pageHref } from "@i3cm/ui";
+import { A2aElement, PAGE, type Envelope } from "./common.ts";
+import "./agents.ts";
+import "./accounts.ts";
 
 interface Member {
   member: string;
@@ -14,31 +19,19 @@ interface Member {
   mission: string | null;
 }
 
-interface Attachment {
+/** Another member of the team. An agent somebody brought in names who sponsors it: that person reads
+ * its mail. */
+interface Peer {
   name: string;
-  file_id?: string;
-  message_id?: string;
-  size: number | null;
-}
-
-interface Envelope {
-  message_id: string;
-  sender_name: string;
-  recipients: { name: string }[];
-  sent_at: string;
-  subject: string;
-  attachments: Attachment[];
-  in_reply_to: string | null;
-  delivery?: string;
-  state?: string;
-  body?: string;
+  state: string;
+  mission: string | null;
+  agent?: boolean;
+  sponsor?: { name: string } | null;
 }
 
 type View = "inbox" | "sent" | "teams";
 
-const PAGE = 50;
-
-class Mailbox extends I3cmElement {
+class Mailbox extends A2aElement {
   private members: Member[] = [];
   private mayFound = false;
   private current: string | null = null;
@@ -46,29 +39,12 @@ class Mailbox extends I3cmElement {
   private openOnly = false;
   private shown = PAGE;
   private loaded = false;
-  private note: HTMLElement = el("div", { class: "a2a-note", role: "status" });
 
   override update(): void {
     if (!this.loaded) {
       this.loaded = true;
       void this.reload();
     }
-  }
-
-  private async op<T>(name: string, params: Record<string, unknown>): Promise<T> {
-    const write = !["me", "peers", "inbox", "outbox", "message"].includes(name);
-    const headers: Record<string, string> = { "Content-Type": "application/json" };
-    if (write) headers["Idempotency-Key"] = crypto.randomUUID();
-    const r = await this.api(`/v1/modules/a2a/ops/${name}`, { method: "POST", headers, body: JSON.stringify(params) });
-    return (await r.json()) as T;
-  }
-
-  private fail(e: unknown): void {
-    let text = String(e);
-    if (e instanceof ApiError) {
-      text = [e.description, e.hint].filter((x) => !!x).join(" ");
-    }
-    this.note.replaceChildren(el("strong", {}, this.t("a2a-ui-error")), ": ", text);
   }
 
   private async reload(): Promise<void> {
@@ -192,25 +168,7 @@ class Mailbox extends I3cmElement {
     try {
       const e = await this.op<Envelope>("message", { id, body: true });
       const m = this.me();
-      const view = el("article", { class: "a2a-message" });
-      view.append(
-        el("h3", {}, el("a", { href: objectHref(e.message_id) }, e.subject || "—")),
-        el("div", {}, `${this.t("a2a-ui-from")}: ${e.sender_name} · ${this.t("a2a-ui-to")}: ${e.recipients.map((r) => r.name).join(", ")} · ${new Date(e.sent_at).toLocaleString(this.lang)}`),
-        // Markdown of another account: shown as text, never as markup
-        el("pre", { class: "a2a-text" }, e.body ?? ""));
-      if (e.attachments.length > 0) {
-        const ul = el("ul", {});
-        for (const a of e.attachments) {
-          if (a.file_id) {
-            const fid = a.file_id;
-            ul.append(el("li", {}, el("a", { href: "#", onclick: (ev: Event) => { ev.preventDefault(); void this.download(fid, a.name); } }, a.name), a.size !== null ? ` (${a.size} B)` : ""));
-          } else if (a.message_id) {
-            const mid = a.message_id;
-            ul.append(el("li", {}, el("a", { href: "#", onclick: (ev: Event) => { ev.preventDefault(); void this.read(body, mid); } }, a.name), " ↗"));
-          }
-        }
-        view.append(el("h4", {}, this.t("a2a-ui-attachments")), ul);
-      }
+      const view = this.messageView(e, (mid) => void this.read(body, mid));
       const actions = el("div", { class: "a2a-tools" });
       if (m && m.state === "active") {
         actions.append(el("button", { type: "button", onclick: () => this.compose(body, e) }, this.t("a2a-ui-reply")));
@@ -250,16 +208,14 @@ class Mailbox extends I3cmElement {
     }
   }
 
-  private async download(id: string, name: string): Promise<void> {
-    try {
-      const r = await this.api(`/v1/objects/${encodeURIComponent(id)}/content`);
-      const url = URL.createObjectURL(await r.blob());
-      const a = el("a", { href: url, download: name }) as HTMLAnchorElement;
-      a.click();
-      setTimeout(() => URL.revokeObjectURL(url), 60_000);
-    } catch (e) {
-      this.fail(e);
-    }
+  /** Who reads along with an agent, or an empty text for anybody else. */
+  private readsAlong(p: Peer): string {
+    if (!p.agent) return "";
+    return p.sponsor ? this.t("a2a-ui-reads-along", { name: p.sponsor.name }) : this.t("a2a-ui-no-sponsor");
+  }
+
+  private names(given: string): string[] {
+    return given.split(",").map((s) => s.trim()).filter((s) => s.length > 0);
   }
 
   private compose(body: HTMLElement, answer: Envelope | null): void {
@@ -268,15 +224,24 @@ class Mailbox extends I3cmElement {
     const to = el("input", { type: "text", value: answer ? answer.sender_name : "" }) as HTMLInputElement;
     const subject = el("input", { type: "text", value: answer ? `Re: ${answer.subject}` : "" }) as HTMLInputElement;
     const text = el("textarea", { rows: 12 }) as HTMLTextAreaElement;
+    // everybody who reads what is written here: the sponsors of the agents among the recipients
+    const along = el("ul", { class: "a2a-along", "aria-live": "polite" });
+    let peers: Peer[] = [];
+    const showAlong = () => {
+      const names = this.names(to.value).map((n) => n.toLowerCase());
+      const agents = peers.filter((p) => p.agent && p.state === "active" && (names.length === 0 || names.includes(p.name.toLowerCase())));
+      along.replaceChildren(...agents.map((p) => el("li", {}, `${p.name}: ${this.readsAlong(p)}`)));
+    };
+    to.addEventListener("input", showAlong);
+    this.op<{ entries: Peer[] }>("peers", { member: m.member }).then((r) => { peers = r.entries; showAlong(); }, (e) => this.fail(e));
     const form = el("form", { class: "a2a-form" },
-      el("label", {}, this.t("a2a-ui-recipients"), to),
+      el("label", {}, this.t("a2a-ui-recipients"), to), along,
       el("label", {}, this.t("a2a-ui-subject"), subject),
       el("label", {}, this.t("a2a-ui-body"), text),
       el("button", { type: "submit" }, this.t("a2a-ui-send")));
     form.addEventListener("submit", async (ev: Event) => {
       ev.preventDefault();
-      const names = to.value.split(",").map((s) => s.trim()).filter((s) => s.length > 0);
-      const params: Record<string, unknown> = { member: m.member, to: names, subject: subject.value, body: text.value };
+      const params: Record<string, unknown> = { member: m.member, to: this.names(to.value), subject: subject.value, body: text.value };
       if (answer) params.inReplyTo = answer.message_id;
       try {
         await this.op("send", params);
@@ -311,6 +276,7 @@ class Mailbox extends I3cmElement {
               await this.reload();
             } catch (e) {
               this.fail(e);
+              if (e instanceof ApiError && e.error_id === "a2a.sponsor_has_agents") this.showAgents(e);
             }
           },
         }, this.t(key));
@@ -318,9 +284,12 @@ class Mailbox extends I3cmElement {
       if (m.state === "active") {
         tools.append(act("a2a-ui-leave", "leave", "a2a-ui-leave-confirm"));
         try {
-          const peers = await this.op<{ entries: { name: string; state: string; mission: string | null }[] }>("peers", { member: m.member });
+          const peers = await this.op<{ entries: Peer[] }>("peers", { member: m.member });
           const ul = el("ul", {});
-          for (const p of peers.entries) ul.append(el("li", {}, `${p.name} (${p.state})`, p.mission ? ` — ${p.mission}` : ""));
+          for (const p of peers.entries) {
+            const along = this.readsAlong(p);
+            ul.append(el("li", {}, `${p.name} (${p.state})`, along ? ` · ${along}` : "", p.mission ? ` — ${p.mission}` : ""));
+          }
           box.append(el("h4", {}, this.t("a2a-ui-members")), ul);
         } catch (e) {
           this.fail(e);
@@ -331,6 +300,14 @@ class Mailbox extends I3cmElement {
       body.append(box);
     }
     if (this.mayFound) body.append(this.foundForm());
+  }
+
+  /** The agents that keep a sponsor in the team, with the page that removes them. */
+  private showAgents(e: ApiError): void {
+    const agents = (e.params.agents ?? []) as { id: string; name?: string }[];
+    this.note.append(
+      el("ul", {}, ...agents.map((a) => el("li", {}, a.name ?? a.id))),
+      el("a", { href: pageHref("a2a", "agents") }, this.t("a2a-page-agents")));
   }
 
   private inviteForm(m: Member): HTMLElement {

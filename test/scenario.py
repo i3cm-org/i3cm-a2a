@@ -1,7 +1,7 @@
 """End-to-end scenario of the a2a module against a running kernel.
 
 Usage: scenario.py BASE_URL TENANT_JSON  (TENANT_JSON: output of `i3cm-server init-tenant`)
-Standard library only. Exits 1 at the first failed check.
+Standard library only. Exits 1 at the first failed check. The cases are listed in test/CASES.md.
 """
 import json
 import sys

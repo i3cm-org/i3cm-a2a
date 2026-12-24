@@ -6,25 +6,25 @@ use serde_json::{Value, json};
 
 use crate::migrate::{self, State};
 use crate::rooms::{self, PLACEMENTS_PER_MESSAGE};
-use crate::sim::{Handle, World, err, err_reason};
+use crate::sim::{Handle, World, err, err_reason, finish};
 use crate::*;
 
-type Op = fn(&dyn Host, &dyn Host, &Value) -> Result<Value, String>;
+pub type Op = fn(&dyn Host, &dyn Host, &Value) -> Result<Value, String>;
 
-/// Runs an operation as `account` in one order: on an error nothing stays, on success what was
-/// marked is frozen.
-fn run(w: &RefCell<World>, account: &str, op: Op, p: Value) -> Result<Value, String> {
+/// Runs an operation as `account` in one order: on an error, also one of the transaction hook,
+/// nothing stays; on success what was marked is frozen.
+pub fn run(w: &RefCell<World>, account: &str, op: Op, p: Value) -> Result<Value, String> {
     let before = w.borrow().clone();
     let sys_id = w.borrow().carrier.clone();
+    w.borrow_mut().requester = account.into();
     let caller = Handle {
         w,
         me: account.into(),
     };
     let sys = Handle { w, me: sys_id };
-    let r = op(&caller, &sys, &p);
-    match &r {
-        Ok(_) => w.borrow_mut().commit(),
-        Err(_) => *w.borrow_mut() = before,
+    let r = op(&caller, &sys, &p).and_then(|v| finish(w).map(|_| v));
+    if r.is_err() {
+        *w.borrow_mut() = before;
     }
     r
 }
@@ -33,19 +33,19 @@ fn reads(w: &RefCell<World>, account: &str, id: &str) -> bool {
     w.borrow().reads(account, id)
 }
 
-struct Crew {
-    w: RefCell<World>,
-    alice: String,
-    bob: String,
-    carol: String,
-    team: String,
-    m_alice: String,
-    m_bob: String,
-    m_carol: String,
+pub struct Crew {
+    pub w: RefCell<World>,
+    pub alice: String,
+    pub bob: String,
+    pub carol: String,
+    pub team: String,
+    pub m_alice: String,
+    pub m_bob: String,
+    pub m_carol: String,
 }
 
 /// Alice (a founder) starts a team and invites Bob (an agent) and Carol.
-fn crew() -> Crew {
+pub fn crew() -> Crew {
     let mut world = World::new();
     let alice = world.person("alice");
     let bob = world.agent("bob");
@@ -109,8 +109,8 @@ fn only_founders_start_teams() {
     )
     .unwrap();
     let wb = w.borrow();
-    // team room and mailbox room, the group, two assignments (beside the founder's), one membership
-    assert_eq!(wb.of_type("base:Room").len(), 4);
+    // beside root, `a2a` and `a2a/agents`: team room and mailbox room, the group, two assignments (beside the founder's), one membership
+    assert_eq!(wb.of_type("base:Room").len(), 5);
     assert_eq!(wb.of_type("base:Group").len(), 1);
     assert_eq!(wb.of_type("base:GroupMembership").len(), 1);
     assert_eq!(wb.of_type("base:Assignment").len(), 3);
@@ -440,7 +440,7 @@ fn a_delegated_founder_gets_no_team_and_nothing_stays() {
         assert!(e.contains("a2a.account_not_invitable"), "{id}: {e}");
         let wb = w.borrow();
         assert!(wb.of_type("a2a:Team").is_empty() && wb.of_type("base:Group").is_empty());
-        assert_eq!(wb.of_type("base:Room").len(), 2);
+        assert_eq!(wb.of_type("base:Room").len(), 3);
     }
 }
 
@@ -467,15 +467,15 @@ fn the_account_gets_its_rights_in_orders_of_their_own() {
 // The upgrade from 0.1
 
 /// Data as version 0.1 left it: everything in `a2a`, with the links to accounts.
-struct Old {
-    w: RefCell<World>,
-    accounts: Vec<String>,
-    members: Vec<String>,
-    messages: Vec<String>,
-    team: String,
+pub struct Old {
+    pub w: RefCell<World>,
+    pub accounts: Vec<String>,
+    pub members: Vec<String>,
+    pub messages: Vec<String>,
+    pub team: String,
 }
 
-fn old_data(recipients: usize, big_attachments: usize) -> Old {
+pub fn old_data(recipients: usize, big_attachments: usize) -> Old {
     let mut w = World::new();
     let a2a = w.a2a.clone();
     let team = w.add(
@@ -545,7 +545,7 @@ fn old_data(recipients: usize, big_attachments: usize) -> Old {
 
 /// Runs the upgrade hook until it is done; each section is one order (rolled back on an error).
 /// Answers the number of sections, or the error.
-fn upgrade(w: &RefCell<World>, mut state: Option<Value>) -> Result<usize, String> {
+pub fn upgrade(w: &RefCell<World>, mut state: Option<Value>) -> Result<usize, String> {
     let sys_id = w.borrow().carrier.clone();
     for n in 1..1000 {
         let before = w.borrow().clone();
@@ -557,9 +557,9 @@ fn upgrade(w: &RefCell<World>, mut state: Option<Value>) -> Result<usize, String
         if let Some(s) = &state {
             p["state"] = s.clone();
         }
-        match migrate::migrate(&sys, &p) {
+        // the transaction hook runs at the end of every section as well
+        match migrate::migrate(&sys, &p).and_then(|r| finish(w).map(|_| r)) {
             Ok(r) => {
-                w.borrow_mut().commit();
                 if r.get("more") == Some(&json!(true)) {
                     state = r.get("state").cloned();
                 } else {
@@ -577,7 +577,7 @@ fn upgrade(w: &RefCell<World>, mut state: Option<Value>) -> Result<usize, String
 }
 
 /// What the upgrade must leave: a comparable picture of placements, links and rights.
-fn picture(w: &World) -> Vec<String> {
+pub fn picture(w: &World) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     let name = |id: &str| -> String {
         let o = &w.objs[id];
@@ -724,7 +724,7 @@ fn a_restart_between_sections_keeps_nothing_twice() {
                 p["state"] = s.clone();
             }
             let r = migrate::migrate(&sys, &p).unwrap();
-            old.w.borrow_mut().commit();
+            finish(&old.w).unwrap();
             state = r.get("state").cloned();
         }
         upgrade(&old.w, None).unwrap();
@@ -903,7 +903,7 @@ fn a_member_without_account_is_counted_not_fatal() {
             p["state"] = s.clone();
         }
         let r = migrate::migrate(&sys, &p).unwrap();
-        old.w.borrow_mut().commit();
+        finish(&old.w).unwrap();
         if r["done"] == true {
             break r["stats"].clone();
         }

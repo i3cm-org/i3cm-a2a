@@ -7,14 +7,22 @@
 
 use serde_json::{Value, json};
 
-use crate::{Host, error};
+use crate::{Host, all_ends, error, first_ref, has_type, query_all, team_room};
 
 /// The module's own room, as `module.ts` declares it.
 pub const MODULE_ROOM: &str = "a2a";
+/// The room below it that holds one room per agent, as `module.ts` declares it.
+pub const AGENTS_ROOM: &str = "a2a/agents";
 /// Profile assigned at a team room to the team's group.
 pub const TEAM_READER: &str = "a2a:teamReader";
 /// Profile assigned at a mailbox room to the member's account.
 pub const MAILBOX: &str = "a2a:mailbox";
+/// Profile assigned at an agent's room to the agent's account.
+pub const AGENT_SELF: &str = "a2a:agentSelf";
+/// Profile assigned at an agent's room to its sponsor; also the responsible role of its requests.
+pub const SPONSOR: &str = "a2a:sponsor";
+/// Profile assigned at an agent's mailbox room to its sponsor, who reads along.
+pub const SPONSOR_READER: &str = "a2a:sponsorReader";
 /// Placements one message may cause at most when it is sent.
 pub const PLACEMENTS_PER_MESSAGE: usize = 600;
 /// Placements one section of the upgrade writes at most.
@@ -81,6 +89,86 @@ pub fn assignment_ops(local: &str, profile: &str, holder: &str, room: &str) -> V
         json!({ "op": "create", "ref": local, "room": room, "types": { "base:Assignment": { "profile": profile } } }),
         json!({ "op": "link", "reference": "base:Assignment.holder", "from": local, "to": holder }),
     ]
+}
+
+/// An assignment of a profile of the module.
+pub struct Assigned {
+    pub id: String,
+    pub holder: String,
+    pub room: String,
+}
+
+/// The assignments of one of the module's profiles to any of `holders`. Asked by the profile's name
+/// and not through the ends of the account: an account may hold any number of assignments the
+/// carrier cannot read, and paging through an end does not say reliably where it stops. The carrier
+/// reads only assignments in the module's rooms.
+pub fn assignments_of(
+    sys: &dyn Host,
+    profile: &str,
+    holders: &[&str],
+) -> Result<Vec<Assigned>, String> {
+    let filter =
+        json!({ "where": format!("profile = '{profile}'"), "references": true, "limit": 500 });
+    let mut out = Vec::new();
+    for a in query_all(sys, "base:Assignment", filter)? {
+        let (Some(id), Some(holder)) =
+            (a.get("id").and_then(Value::as_str), first_ref(&a, "holder"))
+        else {
+            continue;
+        };
+        if holders.contains(&holder.as_str()) {
+            out.push(Assigned {
+                id: id.to_string(),
+                room: only_room(&sys.get(id)?, id)?,
+                holder,
+            });
+        }
+    }
+    Ok(out)
+}
+
+/// The operations that take an account out of its team's group: none when an administrator ended
+/// the membership already.
+pub fn membership_end_ops(
+    sys: &dyn Host,
+    member_key: &str,
+    team: &str,
+    account: &str,
+) -> Result<Vec<Value>, String> {
+    let team_key = member_key.split('/').next().unwrap_or_default();
+    let group = team_group(sys, team_key, &team_room(sys, team)?)?;
+    let mut ops = Vec::new();
+    for gm in all_ends(sys, &group, "memberships")? {
+        if first_ref(&sys.get(&gm)?, "member").as_deref() == Some(account) {
+            ops.push(json!({ "op": "delete", "id": gm }));
+        }
+    }
+    Ok(ops)
+}
+
+/// The id of the room `a2a/agents`.
+pub fn agents_room(sys: &dyn Host) -> Result<String, String> {
+    sys.rooms()?
+        .get(AGENTS_ROOM)
+        .and_then(Value::as_str)
+        .map(String::from)
+        .ok_or_else(|| "the module's room a2a/agents is missing in this tenant".to_string())
+}
+
+/// Whether `room` is `top` or lies below it. A room the carrier does not find, or an object that is
+/// no room, is not.
+pub fn is_below(sys: &dyn Host, room: &str, top: &str) -> Result<bool, String> {
+    let mut at = Some(room.to_string());
+    while let Some(r) = at {
+        if r == top {
+            return Ok(true);
+        }
+        at = match sys.get(&r) {
+            Ok(o) if has_type(&o, "base:Room") => first_ref(&o, "parent"),
+            _ => None,
+        };
+    }
+    Ok(false)
 }
 
 /// The rooms an object lies in, as `get` answers them (readable rooms only).
@@ -190,6 +278,17 @@ pub fn account_order_error(e: String) -> String {
     } else {
         e
     }
+}
+
+/// The answer for an agent account of the module: it belongs to the one member it was made for.
+pub fn not_invitable_agent() -> String {
+    error(
+        "a2a.account_not_invitable",
+        409,
+        "this agent account belongs to one member of one team and joins no other",
+        "Bring another agent into the team with a2a:addAgent.",
+        json!({}),
+    )
 }
 
 /// The answer for an account the module may not make a participant.

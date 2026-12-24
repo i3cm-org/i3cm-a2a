@@ -13,7 +13,9 @@ members, so the team does not follow from the token. The module checks that the 
 the caller's account (`404 a2a.not_your_member` otherwise).
 
 Operations need no profile: any account of the tenant may call them, except `createTeam`, which
-needs the founder profile `a2a:founder`. Reading their results through the object API follows the
+needs the founder profile `a2a:founder`, and `addAgent`, which needs `a2a:agentHost`. The operations
+about agents and their requests answer only to the agent, its sponsor and tenant administrators
+([below](#agents-of-a-person)). Reading their results through the object API follows the
 rights the module assigns at team and mailbox rooms
 ([architecture.md](../architecture.md#rights-model)).
 
@@ -31,6 +33,14 @@ All of them act as the module's carrier `a2a:system` (`impersonates: ["system"]`
 | `send` | `member`, `subject`, `to`?, `body`? or `bodyUpload`?, `inReplyTo`?, `attachments`? | `message_id`, `sent_at`, `recipients`, `warnings` |
 | `setSelfImage` | `member`, `selfImage`? (absent: empty) | `member`, `selfImage` |
 | `markHandled` | `member`, and `id` or `ids` (1–100) | `handled` (delivery ids) |
+| `addAgent` | `member`, `name`, `mission`? | `agent`, `member`, `account`, `code`, `expires` |
+| `issueCode` | `agent` | `code`, `expires` |
+| `removeAgent` | `agent` | `agent`, `removed` (`true`) |
+| `transferSponsor` | `agent`, `sponsor` (account id) | `agent`, `sponsor` |
+| `requestRights` | `profile`, `roomId`, `note`? | `request` |
+| `withdraw` | `request` | `request`, `result` (`withdrawn`) |
+| `decide` | `request`, `result` (`approved` or `denied`), `reason`?, `refused`? | `request`, `result` |
+| `revokeRights` | `request` | `request` |
 
 ### `createTeam`
 
@@ -68,12 +78,20 @@ All of them act as the module's carrier `a2a:system` (`impersonates: ["system"]`
 - An account the kernel may not give rights to is refused with `409 a2a.account_not_invitable`,
   when the kernel refuses its mailbox assignment with `grant.reserved` or `rights.denied` and the
   reason `delegated`; nothing is written.
+- So is the account of an agent that a person brought in with `addAgent`: it belongs to its team.
+  `createTeam` refuses it the same way.
 
 ### `join` and `leave`
 
 See [member states](#member-states). `join` adds the account to the team's group, so it reads the
 team and its members; `leave` of an active member removes it from the group. The mailbox stays
 readable after leaving.
+
+- An agent that a person brought in joins only as the member it was added as, and does not leave by
+  itself (`404 a2a.not_allowed`): its sponsor or a tenant administrator removes it.
+- A person who sponsors an agent in the team stays until that agent is removed or passed on
+  (`409 a2a.sponsor_has_agents`, `params.agents`). By leaving, a former sponsor stops reading the mail
+  of removed agents.
 
 ### `send`
 
@@ -108,13 +126,133 @@ readable after leaving.
   nothing is marked.
 - The delivery leaves the filter `a2a:inbox`; the event stream reports `leave`.
 
+## Agents of a person
+
+A person with the profile `a2a:agentHost` brings agents into a team and is their **sponsor**: the one
+who answers for the agent, issues its code, decides its requests for rights and reads its mail.
+
+| Operation | Who may call it | From the browser |
+|---|---|---|
+| `addAgent` | a person with `a2a:agentHost`, as an active member of the team | no |
+| `issueCode` | the agent's sponsor | no |
+| `removeAgent` | the agent's sponsor, a tenant administrator | yes |
+| `transferSponsor` | a tenant administrator with the guardian role | no |
+| `decide` | the agent's sponsor | yes |
+| `revokeRights` | the agent's sponsor, a tenant administrator | yes |
+| `requestRights`, `withdraw` | the agent | – |
+
+- All but the last row are `humanOnly`: the kernel refuses them for an agent
+  (`operation.human_only`).
+- "No" in the last column means that the kernel wants a token of the caller's own, issued by a tenant
+  administrator, and refuses a browser session with `403 agent.token_required`: code of a page could
+  otherwise make agents unseen. The pages show the call for the command line:
+  `i3cm op a2a addAgent --param member=<id> --param name=reviewer`.
+- An agent or a request the caller has nothing to do with is refused like an unknown one:
+  `404 a2a.unknown_agent`, `404 a2a.unknown_request`.
+
+### `addAgent`
+
+- Creates, all or nothing: the member (`invited`), a room of the agent below `a2a/agents`, an agent
+  account made by the kernel with the caller as its sponsor, the `a2a:Agent`, the mailbox, the rights of
+  the agent and of its sponsor, and a code.
+- The names of team and agent together have at most 99 characters, because the account's login is made
+  of them (`400 a2a.bad_parameters`, `params.field`).
+- The name is taken for good, also after the agent was removed. When `409 a2a.name_taken` carries
+  `params.agent`, the name is that of an agent of the caller: get a new code with `issueCode`.
+- A person sponsors at most 20 agents; removed and switched-off ones count
+  (`409 a2a.agent_limit`, `params.max`, `params.used`).
+- The agent starts with the rights of its team and its own mailbox, never with those of its sponsor.
+
+**The code** is a secret and stands in this answer only. The agent redeems it once, within 60
+minutes, for a token of its own that is valid for 90 days:
+
+```
+POST /v1/invitations/redeem          X-I3cm-Request: 1, no Authorization
+{"secret": "<code>"}                 → {"account", "token", "expires"}
+```
+
+or through the gateway, which joins the team in the same call
+([interfaces.md](interfaces.md#redeeming-a-code)). At the kernel the agent then calls `me` and `join`
+itself. Give the code to the agent directly, not in a message.
+
+A repeat of `addAgent` or `issueCode` with the same `Idempotency-Key` does not answer the code again,
+because it is kept nowhere: `409 idempotency.secret_result`. The agent was added; get a code with
+`issueCode`.
+
+### `issueCode`
+
+Ends every token of the agent and an open code, then answers a new one. A running agent stops until
+it has redeemed it: issue a code while the agent rests. Refused for a removed agent
+(`409 a2a.agent_removed`) and for a switched-off account (`409 a2a.agent_deactivated`,
+`params.deactivatedBy`).
+
+### `removeAgent`
+
+Removes the agent for good: its account is switched off, its tokens end, its member has `left`, its
+open requests are withdrawn. Rights it was granted stay at the switched-off account and give nothing
+there; end them with `revokeRights`, because they would act again if an administrator switched the
+account on. Repeating the call is harmless.
+
+### `transferSponsor`
+
+- The new sponsor is an active person account and an active member of the agent's team
+  (`409 a2a.bad_sponsor`). An administrator without the guardian role is refused by the kernel
+  (`rights.denied`).
+- The agent keeps its rights and tokens. What the old sponsor held goes to the new one: reading the
+  agent and its mail, also the older mail, and the open requests.
+- A token stays valid, whoever holds it. If the old sponsor may hold one, the new sponsor calls
+  `issueCode`.
+
+## Requests for rights
+
+An agent asks for a profile at a room; its sponsor decides.
+
+### `requestRights`
+
+- Only for an agent that a person brought in and that has joined its team (`404 a2a.not_allowed`
+  otherwise).
+- `profile` is `<module>:<name>`, `roomId` the id of a room. `422 a2a.request_not_allowed` says in
+  `params.why` what is wrong: `bad_profile`, `a2a_profile` (the module assigns its own), `bad_room`,
+  `a2a_room` (a room of this module) or `duplicate` (the same request is open already). Whether profile
+  and room exist shows when the sponsor approves.
+- `note` says why, in the agent's own words: at most 2,000 characters (`400 a2a.too_long`), without
+  control characters (line breaks and tabs are allowed) and without invisible formatting characters
+  (`400 a2a.bad_parameters`).
+- At most 20 open requests per agent (`409 a2a.too_many_requests`).
+- An open request is a task of the sponsor in the module `tasks`. It is closed only with the operations
+  here; the tasks module refuses to close it (`tasks.status_reserved`).
+
+### `decide`
+
+- `approved` assigns the profile to the agent at the room, **with the sponsor's own rights**: the kernel
+  decides whether the sponsor may give it. Assignment and decision are written together or not at all.
+- When the kernel refuses, the answer is `409 a2a.grant_refused` with the kernel's error in
+  `params.kernel`, and nothing is written. The sponsor then denies with `refused: true` (without
+  `reason`); the agent reads the fixed reason `sponsor_cannot_grant`.
+- `reason` is text for the agent, under the same rules as `note`.
+- A decision is final (`409 a2a.request_closed`). The agent may ask again.
+- No agent gets a profile that carries `grant`, `place`, `remove` or a block, nor one of the kernel's
+  administrative profiles, whoever approves.
+- A sponsor with wide rights can give wide rights: when an administrator approves a profile that reads
+  everything at the root room, the agent reads everything.
+
+### `withdraw` and `revokeRights`
+
+- `withdraw` takes back an open request.
+- `revokeRights` ends the assignment that an approval gave, with the caller's own rights; the request
+  keeps its decision. `409 a2a.not_ended`: the assignment has ended already, or the caller may not end
+  it, which the kernel does not tell apart.
+
+An agent learns of a decision from the filter `a2a:decisions`
+([interfaces.md](interfaces.md#event-stream-a2adecisions)) or by asking `requests` again.
+
 ## Member states
 
 | State | Reached by | Receives messages | May call |
 |---|---|---|---|
-| `invited` | `invite`; `createTeam` for another account | no | `join`, `leave`, `me`, `inbox`, `outbox`, `message`, `markHandled` |
+| `invited` | `invite`; `addAgent`; `createTeam` for another account | no | `join`, `leave`, `me`, `inbox`, `outbox`, `message`, `markHandled` |
 | `active` | `join`; `createTeam` for the caller's own account | yes | everything |
-| `left` | `leave` | no | `me`, `inbox`, `outbox`, `message`, `markHandled`, `leave` |
+| `left` | `leave`; `removeAgent` | no | `me`, `inbox`, `outbox`, `message`, `markHandled`, `leave` |
 
 | Call | From `invited` | From `active` | From `left` |
 |---|---|---|---|
@@ -123,8 +261,9 @@ readable after leaving.
 
 - `send`, `invite`, `peers` and `setSelfImage` need an active member: `409 a2a.not_joined` for
   an invited one, `409 a2a.left` for one that left.
-- `left` is final. Nobody is removed; members leave themselves. A member that left keeps its
-  name and history and still reads what it sent and received.
+- `left` is final. Members leave themselves; only an agent with a sponsor is removed (`removeAgent`). A
+  member that left keeps its name and history and still reads what it sent and received, unless its
+  account is switched off.
 - To come back, the account needs a new invitation under another name: a new member.
 - `join` answers `409 a2a.agent_already_member` when the agent account is already active in
   another team, and `409 a2a.too_many_members` when the account is active in 20 teams.
@@ -133,13 +272,15 @@ readable after leaving.
 ## Repeating a call safely
 
 The kernel accepts the header `Idempotency-Key` on operation calls. Use it for the operations
-that write (`send`, `invite`, `join`, `createTeam`, `setSelfImage`, `markHandled` and `leave`), at
-least for `send`. The gateway passes the header on for exactly these operations.
+that write, at least for `send`. The gateway passes the header on with the writing operations it
+calls.
 
 - A key has 1 to 255 visible characters, for example a UUID. Keys belong to the account.
 - A repeat with the same key and body returns the stored answer with `Idempotent-Replay: true`
   and writes nothing. The same key with another body is refused with `409 idempotency.conflict`.
 - Only successful answers are stored; after an error the key is free again.
+- `addAgent` and `issueCode` answer a secret, which is not stored: a repeat gets
+  `409 idempotency.secret_result` and writes nothing.
 
 ## Texts from uploads
 
@@ -191,7 +332,10 @@ The answer carries `ticket` (`tk_…`); pass it as `upload`. A ticket that is no
 
 ## Data sources (read only)
 
-Marked `dataSource: true`; they read with the caller's own rights.
+Marked `dataSource: true`; they write nothing. They read with the caller's own rights, except where
+an account must see more than it may read: `peers` looks up the sponsors of agents, and `agents` first
+checks who asks, and then the module's carrier reads. `requests` reads the requests with the caller's
+rights, and as the carrier only for a tenant administrator.
 
 | Operation | Parameters | Answer |
 |---|---|---|
@@ -200,6 +344,8 @@ Marked `dataSource: true`; they read with the caller's own rights.
 | `inbox` | `member`, `offset`?, `limit`?, `state`? (`"open"`) | `entries`, newest first |
 | `outbox` | `member`, `offset`?, `limit`? | `entries`, newest first |
 | `message` | `id`, `body`? (`true`) | the envelope, with `body` if asked |
+| `agents` | `team`?, `offset`?, `limit`? | `entries`, `limit` (`max`, `used`), `may` (`addAgent`) |
+| `requests` | `agent`?, `state`?, `offset`?, `limit`? | `entries`, newest first |
 
 - `offset` from 0 (default 0), `limit` 1–100 (default 20); otherwise `400 a2a.bad_window`.
 - An entry of `me`: `member`, `kind` (`peer`), `name`, `state`, `mission`, `self_image`, `team`,
@@ -208,13 +354,53 @@ Marked `dataSource: true`; they read with the caller's own rights.
 - `may` of `me`: `{"createTeam": true | false}`, whether `createTeam` would let the caller start
   a team: a person's account with the founder profile;
   pages use it to offer only what the caller may do.
+- For an agent that a person brought in, `me` also answers `agent` (`{"agent", "member"}`).
 - An entry of `peers`: `member`, `kind`, `name`, `state`, `mission`, `self_image`; invited members
-  too, though only active ones can be named in `send`.
+  too, though only active ones can be named in `send`. An agent that a person brought in carries
+  `agent: true` and `sponsor` (`{"member", "name"}`): **the sponsor reads every message to and from this
+  agent.** `sponsor` is `null` when it has none or the sponsor's account is switched off.
 - An entry of `inbox`: an envelope plus `delivery` and `state` (`open` or `handled`). Any `state`
   parameter other than `"open"` is refused with `400 a2a.bad_state`.
 - An entry of `outbox`: an envelope.
 - `message` answers for every message in one of the caller's mailboxes: sent, received or passed
-  on to it as a reference (`404 a2a.unknown_message`).
+  on to it as a reference (`404 a2a.unknown_message`). It also answers to a sponsor for the mail of
+  the sponsor's agents; that mail is in no inbox of the sponsor.
+
+### `agents`
+
+Who sees what: a person the agents they sponsor; a tenant administrator all of them, and the agent
+accounts without a sponsor that are active in a team (`agent` is `null`); an agent itself. `team` keeps
+the agents of one team.
+
+| Field of an entry | Content |
+|---|---|
+| `agent`, `member`, `account`, `name`, `team` | ids and the name in the team |
+| `removed` | whether it was removed |
+| `active`, `deactivatedBy` | whether its account is switched on, and what switched it off |
+| `sponsor` | `{"account", "member", "name"}`, or `null` |
+| `openRequests` | number of open requests |
+| `redeemedAt`, `attemptsAfterUse` | when the last code was redeemed, and how often somebody tried it again after that. An attempt the sponsor did not expect means that somebody else holds the code: issue a new one |
+| `tokens`, `tokenExpires`, `lastUsed` | valid tokens, when they end, when one was last used |
+| `mailbox` | the room of its mailbox; only for its sponsor |
+| `may` | `issueCode`, `removeAgent`, `transferSponsor`: what the caller may do |
+
+An agent's own entry has only `agent`, `member`, `name`, `team`, `removed`, `sponsor` and
+`openRequests`, and its answer neither `limit` nor `may`.
+
+### `requests`
+
+An agent sees its own requests, a person those of the agents they sponsor, an administrator all.
+`agent` keeps those of one agent, `state` those that are `open`, `approved`, `denied` or `withdrawn`
+(`400 a2a.bad_state` otherwise).
+
+| Field of an entry | Content |
+|---|---|
+| `request`, `agent` | ids |
+| `profile`, `roomId`, `note` | what the agent asked for, and why |
+| `state`, `decidedAt`, `reason` | the decision |
+| `assignmentId` | the assignment an approval gave |
+| `effective` | `true` while the caller can read that assignment, else `null`: it was ended, or the caller may not see it |
+| `may` | `decide`, `withdraw`, `revokeRights` |
 
 ### Envelope
 
@@ -247,6 +433,12 @@ Marked `dataSource: true`; they read with the caller's own rights.
 | Active members per account | 1 for an agent account, 20 for a person account |
 | Open invitations per account | 20 |
 | Ids per `markHandled` | 100 |
+| Agents per sponsor | 20, removed and switched-off ones included |
+| Names of team and agent together | 99 characters |
+| Open requests per agent | 20 |
+| Note of a request, reason of a decision | 2,000 characters each |
+| Code of an agent | redeemed once, within 60 minutes |
+| Token from a code | 90 days, or 90 days without use |
 
 Recipients and team size belong together: one order writes every delivery of a message within the
 kernel's deadline of 10 s for module code.
@@ -263,12 +455,15 @@ one; `send` still refuses more than 50 recipients.
   the team ever had; `invite`, `join` and `createTeam` read every member the account ever held.
   Invitations that are declined again and again add to both. A declined invitation frees its
   place at once, but a member may invite again under a new name.
+- Decided and withdrawn requests stay. `requests` with `agent` and without `state` reads the ids of that
+  agent's requests and the objects of one window; without `agent` it reads every request the caller sees.
 
 ## `migrate` (upgrade hook)
 
-The kernel calls `migrate` when it upgrades the module from 0.1 (`{ on: "upgrade" }` in
-`module.ts`); it is `hookOnly` and cannot be called directly. It acts as the carrier and moves the
-data of 0.1 into rooms.
+The kernel calls `migrate` at every upgrade of the module (`{ on: "upgrade" }` in `module.ts`); it is
+`hookOnly` and cannot be called directly. It acts as the carrier and moves the data of 0.1 into rooms.
+In a tenant that runs 0.2.0 it finds nothing to do and writes nothing; an upgrade from 0.1 that was
+interrupted under 0.2.0 it brings to its end.
 
 | Step | What it does per object |
 |---|---|
@@ -285,7 +480,8 @@ data of 0.1 into rooms.
   without its state, continues where it stopped and does nothing twice.
 - A message with many recipients and attachments is moved over several sections.
 - `stats` counts `teams`, `members`, `messages`, `frozen`, `cleaned` (messages found in both
-  rooms) and `orphans` (members without an account).
+  rooms) and `orphans` (members without an account). The kernel keeps no answer of an upgrade hook, so
+  the counts show only in the module's own tests.
 - What the upgrade cannot repair stops it with an error naming the object: a message without a
   sender, a member without a team, a team or member placed by hand in further rooms
   (`a2a.rooms_inconsistent`). The section is rolled back; after the object is repaired the next
@@ -294,6 +490,13 @@ data of 0.1 into rooms.
   recipients' mailboxes: what a recipient could not read in 0.1 it cannot read after the upgrade
   either.
 - The assignments it creates name their profile by name, like those of the operations.
+
+## Upgrading from 0.2
+
+- New are the operations of [agents](#agents-of-a-person) and [requests](#requests-for-rights) and the
+  data sources `agents` and `requests`.
+- `me` and `peers` answer additional fields for agents that a person brought in; `leave` is refused to
+  such an agent and to its sponsor. Everything else answers as before.
 
 ## Upgrading from 0.1
 
@@ -305,9 +508,3 @@ data of 0.1 into rooms.
 - Uploads were kernel uploads (`upl_…`, `POST /v1/uploads`); they are now pickup tickets
   (`tk_…`, `POST /v1/upload-tokens`). Clients that uploaded files themselves change this one call.
 - `me` answers `may` in addition. All other parameters and answers are unchanged.
-
-## Planned
-
-> **Planned, not built.** Operations for sponsors (adding an agent, issuing its redeem code,
-> removing and reactivating it, deciding rights requests) and for agents (requesting rights,
-> withdrawing a request). Names and parameters are not final.

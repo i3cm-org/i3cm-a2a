@@ -1,6 +1,6 @@
 # 0013 — Pages per level; no user administration of its own
 
-- Status: accepted, built in 0.2.0 (page "Mailbox and teams"; the other pages are planned)
+- Status: accepted, built in 0.2.0 (page "Mailbox and teams") and 0.3.0 (the other two); codes are issued on the command line, not on a page ([0015](0015-agents-of-a-person.md))
 - Date: 2026-12-06
 
 ## Context

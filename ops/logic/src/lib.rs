@@ -3,11 +3,14 @@
 //! member below it (see [`rooms`]). The kernel is reached through [`Host`]; the WebAssembly
 //! component (`../component`) implements it on the kernel's connection.
 
+pub mod agents;
+pub mod check;
 pub mod migrate;
+pub mod requests;
 pub mod rooms;
 pub mod rules;
 
-use rooms::{MAILBOX, MODULE_ROOM, TEAM_READER};
+use rooms::{MAILBOX, MODULE_ROOM, SPONSOR_READER, TEAM_READER};
 use rules::{Attach, Limits};
 use serde_json::{Value, json};
 
@@ -29,6 +32,19 @@ pub trait Host {
     fn rooms(&self) -> Result<Value, String>;
     /// Milliseconds since 1970-01-01 UTC, or an error if the clock cannot be read.
     fn now_ms(&self) -> Result<i64, String>;
+
+    // The agent accounts the module makes for a person. The functions that write work on the
+    // carrier's handle only, and a failed one ends the whole operation, also when it is caught.
+    /// A new agent account named `name` in `room`, sponsored by the person who asks; its id.
+    fn create_agent_account(&self, name: &str, room: &str) -> Result<String, String>;
+    /// A redemption code as `{invitation, secret, expires}`; the secret is told once.
+    fn issue_redeem_code(&self, account: &str, ttl_minutes: u32) -> Result<Value, String>;
+    fn deactivate_account(&self, account: &str) -> Result<(), String>;
+    /// Ends every token and every open code of the account; how many tokens were valid.
+    fn revoke_tokens(&self, account: &str) -> Result<u32, String>;
+    /// `{account, active, sponsor, redeemedAt, attemptsAfterUse, tokens, tokenExpires, lastUsed}`.
+    fn account_info(&self, account: &str) -> Result<Value, String>;
+    fn set_sponsor(&self, account: &str, sponsor: &str) -> Result<(), String>;
 }
 
 /// An error as the kernel expects it from module code.
@@ -231,6 +247,54 @@ fn unknown_upload() -> String {
     )
 }
 
+/// The answer to a caller who may not do this at all; it tells nothing about what exists.
+fn not_allowed(description: &str, hint: &str) -> String {
+    error("a2a.not_allowed", 404, description, hint, json!({}))
+}
+
+/// An error of an order as the module's handles pass it on. When a version differs, the kernel adds
+/// the present state of the objects as the writing account reads them. That is the carrier, which reads
+/// more than the caller, so only ids and versions go on. The module answers with an id of its own: for
+/// an error under the kernel's id the kernel puts its original back, with the objects.
+pub fn order_error(e: String) -> String {
+    if kernel_error_id(&e).as_deref() != Some("version.changed") {
+        return e;
+    }
+    let mut params = serde_json::from_str::<Value>(&e)
+        .map(|v| v["params"].clone())
+        .unwrap_or_default();
+    let objects = params.get_mut("objects").and_then(Value::as_array_mut);
+    for o in objects.into_iter().flatten() {
+        if let Some(o) = o.as_object_mut() {
+            o.remove("object");
+        }
+    }
+    error(
+        "a2a.changed",
+        409,
+        "something this operation had read changed before it wrote",
+        "Nothing is written. Repeat the call.",
+        params,
+    )
+}
+
+/// Order operations that apply only while the named objects still have the versions read before.
+/// The kernel compares versions only of objects the same order writes.
+fn expecting(ops: Vec<Value>, versions: &[(&str, &Value)]) -> Value {
+    let expected: serde_json::Map<String, Value> = versions
+        .iter()
+        .map(|(id, v)| (id.to_string(), (*v).clone()))
+        .collect();
+    json!({ "ops": ops, "expectVersions": expected })
+}
+
+/// The id of an object an order created under a local name.
+fn created(done: &Value, local: &str) -> Result<String, String> {
+    param_str(done, local)
+        .map(String::from)
+        .ok_or_else(|| format!("the order did not create {local}"))
+}
+
 /// The id of the module's room `a2a`.
 fn module_room(sys: &dyn Host) -> Result<String, String> {
     sys.rooms()?
@@ -275,6 +339,7 @@ struct Me {
     team: String,
     state: String,
     key: String,
+    version: Value,
 }
 
 fn own_member(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Me, String> {
@@ -304,6 +369,7 @@ fn own_member(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Me, String
         team,
         state: attr_str(&obj, t, "state"),
         key: attr_str(&obj, t, "key"),
+        version: obj["_version"].clone(),
     })
 }
 
@@ -354,7 +420,7 @@ fn account(sys: &dyn Host, given: &str) -> Result<(String, Value), String> {
         for t in ["base:AgentAccount", "base:PersonAccount"] {
             let page = sys.query(
                 t,
-                &json!({ "where": format!("login = '{given}'"), "limit": 1 }),
+                &json!({ "where": format!("login = '{given}'"), "references": true, "limit": 1 }),
             )?;
             if let Some(item) = page
                 .get("items")
@@ -503,6 +569,9 @@ pub fn create_team(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Value
     if !is_account(&account_obj) {
         return Err(not_allowed(param_str(p, "account").unwrap_or("")));
     }
+    if first_ref(&account_obj, "a2aAgent").is_some() {
+        return Err(rooms::not_invitable_agent());
+    }
     let agent = is_agent(&account_obj);
     let own = account_id == me;
     let held = members_of(sys, &account_id)?;
@@ -597,7 +666,11 @@ pub fn invite(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Value, Str
             )
         })?;
     let mission = rules::mission(&mission, "mission")?;
-    let (account_id, _) = account(sys, required(p, "account")?)?;
+    let (account_id, account_obj) = account(sys, required(p, "account")?)?;
+    // an agent brought in with `addAgent` belongs to the member it was made for, also once removed
+    if first_ref(&account_obj, "a2aAgent").is_some() {
+        return Err(rooms::not_invitable_agent());
+    }
     let held = members_of(sys, &account_id)?;
     if held.iter().any(|h| h.team == me.team && h.state != LEFT) {
         return Err(error(
@@ -611,21 +684,7 @@ pub fn invite(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Value, Str
     if count(&held, INVITED) >= INVITATIONS_PER_ACCOUNT {
         return Err(too_many_invitations());
     }
-    let mut in_team = 0;
-    for id in all_ends(sys, &me.team, "members")? {
-        if attr_str(&sys.get(&id)?, "a2a:Member", "state") != LEFT {
-            in_team += 1;
-        }
-    }
-    if in_team >= team_limit() {
-        return Err(error(
-            "a2a.team_full",
-            409,
-            "the team has as many members as allowed",
-            "Start another team for further members.",
-            json!({ "max": team_limit() }),
-        ));
-    }
+    refuse_full_team(sys, &me.team)?;
     let team_key = me.key.split('/').next().unwrap_or_default().to_string();
     let key = format!("{team_key}/{}", rules::key(&name));
     let taken = sys.query("a2a:Member", &json!({ "equals": { "key": key } }))?;
@@ -669,10 +728,39 @@ pub fn invite(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Value, Str
     Ok(json!({ "member": done["member"], "name": name, "team": me.team, "state": INVITED }))
 }
 
+/// Refuses a team that holds as many members as allowed (those that left do not count).
+fn refuse_full_team(sys: &dyn Host, team: &str) -> Result<(), String> {
+    let mut in_team = 0;
+    for id in all_ends(sys, team, "members")? {
+        if attr_str(&sys.get(&id)?, "a2a:Member", "state") != LEFT {
+            in_team += 1;
+        }
+    }
+    if in_team >= team_limit() {
+        return Err(error(
+            "a2a.team_full",
+            409,
+            "the team has as many members as allowed",
+            "Start another team for further members.",
+            json!({ "max": team_limit() }),
+        ));
+    }
+    Ok(())
+}
+
 /// Accepts an invitation: the member becomes active, its account joins the team's group (and so
-/// reads the team and its members), and it receives messages from then on.
+/// reads the team and its members), and it receives messages from then on. An agent brought in with
+/// `addAgent` joins only as the member it was made for.
 pub fn join(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Value, String> {
     let me = own_member(caller, sys, p)?;
+    let account_id = caller.me();
+    let account_obj = sys.get(&account_id)?;
+    if agents::of_account(sys, &account_obj)?.is_some_and(|a| a.member != me.id) {
+        return Err(not_allowed(
+            "this agent belongs to another member and joins only as that one",
+            "Call a2a:me: agent.member names the member to join with.",
+        ));
+    }
     match me.state.as_str() {
         ACTIVE => return Ok(json!({ "member": me.id, "state": ACTIVE })),
         LEFT => {
@@ -686,8 +774,7 @@ pub fn join(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Value, Strin
         }
         _ => {}
     }
-    let account_id = caller.me();
-    let agent = is_agent(&sys.get(&account_id)?);
+    let agent = is_agent(&account_obj);
     let held = members_of(sys, &account_id)?;
     if agent && held.iter().any(|h| h.state == ACTIVE && h.id != me.id) {
         return Err(agent_already_member());
@@ -707,40 +794,72 @@ pub fn join(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Value, Strin
         json!({ "op": "update", "id": me.id, "types": { "a2a:Member": { "state": ACTIVE, "slot": new_slot } } }),
     ];
     ops.extend(rooms::membership_ops("gm", &group, &account_id, &tr));
-    sys.order(&Value::Array(ops)).map_err(|e| {
-        if kernel_error_id(&e).is_some_and(|id| id.ends_with("not_unique")) {
-            agent_already_member()
-        } else if rooms::refuses_account(&e) {
-            // an account delegated to an agent of a person joins nothing
-            rooms::not_invitable()
-        } else {
-            e
-        }
-    })?;
+    // a member that left or was removed meanwhile does not come back
+    sys.order(&expecting(ops, &[(&me.id, &me.version)]))
+        .map_err(|e| {
+            if kernel_error_id(&e).is_some_and(|id| id.ends_with("not_unique")) {
+                agent_already_member()
+            } else if rooms::refuses_account(&e) {
+                // an account delegated to an agent of a person joins nothing
+                rooms::not_invitable()
+            } else {
+                e
+            }
+        })?;
     Ok(json!({ "member": me.id, "state": ACTIVE }))
 }
 
 /// Leaves the team, or declines an invitation. The account leaves the team's group, so it no
 /// longer reads the team and its members; its mailbox stays readable, and nothing more arrives.
 /// The member keeps its name and its history. Repeating it changes nothing.
+///
+/// A person who sponsors an agent of the team stays until the agent is removed or passed on, and
+/// stops reading the mail of the removed ones by leaving. An agent brought in with `addAgent` does
+/// not leave: its sponsor removes it.
 pub fn leave(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Value, String> {
     let me = own_member(caller, sys, p)?;
+    let account_id = caller.me();
+    if agents::of_account(sys, &sys.get(&account_id)?)?.is_some_and(|a| a.member == me.id) {
+        return Err(not_allowed(
+            "an agent does not leave its team by itself",
+            "Its sponsor or a tenant administrator removes it with a2a:removeAgent.",
+        ));
+    }
     if me.state != LEFT {
+        let sponsored = agents::sponsored_in_team(sys, &account_id, &me.team)?;
+        let held: Vec<Value> = sponsored
+            .iter()
+            .filter(|a| !a.removed())
+            .map(|a| json!({ "id": a.id, "name": a.name }))
+            .collect();
+        if !held.is_empty() {
+            return Err(agents::sponsor_has_agents(held));
+        }
         let mut ops = vec![
             json!({ "op": "update", "id": me.id, "types": { "a2a:Member": { "state": LEFT, "slot": left_slot(&me.id) } } }),
         ];
         if me.state == ACTIVE {
-            let team_key = me.key.split('/').next().unwrap_or_default().to_string();
+            ops.extend(rooms::membership_end_ops(
+                sys,
+                &me.key,
+                &me.team,
+                &account_id,
+            )?);
+        }
+        if !sponsored.is_empty() {
             let tr = team_room(sys, &me.team)?;
-            let group = rooms::team_group(sys, &team_key, &tr)?;
-            let account_id = caller.me();
-            for gm in all_ends(sys, &group, "memberships")? {
-                if first_ref(&sys.get(&gm)?, "member").as_deref() == Some(account_id.as_str()) {
-                    ops.push(json!({ "op": "delete", "id": gm }));
+            let mut boxes = Vec::new();
+            for a in &sponsored {
+                boxes.push(mailbox_room(sys, &a.member, &tr)?);
+            }
+            for a in rooms::assignments_of(sys, SPONSOR_READER, &[&account_id])? {
+                if boxes.contains(&a.room) {
+                    ops.push(json!({ "op": "delete", "id": a.id }));
                 }
             }
         }
-        sys.order(&Value::Array(ops))?;
+        // a member that joined meanwhile is in the team's group, which `ops` would not know
+        sys.order(&expecting(ops, &[(&me.id, &me.version)]))?;
     }
     Ok(json!({ "member": me.id, "state": LEFT }))
 }
@@ -1184,27 +1303,114 @@ pub fn mark_handled(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Valu
 }
 
 /// Before-hook on every write to the module's objects: only the module's carrier writes them. No
-/// object of `a2a:Founding` is ever created, not even by the carrier.
+/// object of the marker types `a2a:Founding` and `a2a:Hosting` is ever created and no decision is
+/// ever changed or taken off its request, not even by the carrier. The carrier's update that writes
+/// nothing (`requests::hold`) passes at a decided request: the kernel runs the hooks before it compares
+/// versions, and the caller is to learn that the request changed. An update of nothing but parts of
+/// other modules passes everywhere (`writes_foreign_parts_only`).
 pub fn guard(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Value, String> {
-    if p.get("type").and_then(Value::as_str) == Some("a2a:Founding") {
+    let on = param_str(p, "on").unwrap_or_default();
+    let by_carrier = caller.me() == sys.me();
+    // an update runs the hooks of every type of the object, whichever part it writes
+    if on == "update" && writes_foreign_parts_only(p) {
+        return Ok(json!({}));
+    }
+    let never = match param_str(p, "type").unwrap_or_default() {
+        "a2a:Founding" => Some((
+            "no object of a2a:Founding is ever created: create on it only means \"may start a team\"",
+            "Start a team with a2a:createTeam.",
+        )),
+        "a2a:Hosting" => Some((
+            "no object of a2a:Hosting is ever created: create on it only means \"may bring an agent into a team\"",
+            "Bring an agent into a team with a2a:addAgent.",
+        )),
+        requests::DECISION
+            if on != "create" && !(on == "update" && by_carrier && writes_nothing(p)) =>
+        {
+            Some((
+                "a decision is made once and never changed",
+                "The agent can make a new request; a2a:revokeRights ends a right that was granted.",
+            ))
+        }
+        _ => None,
+    };
+    if let Some((description, hint)) = never {
         return Err(error(
             "a2a.read_only",
             422,
-            "no object of a2a:Founding is ever created: create on it only means \"may start a team\"",
-            "Start a team with a2a:createTeam.",
+            description,
+            hint,
             json!({ "on": p.get("on"), "type": p.get("type") }),
         ));
     }
-    if caller.me() == sys.me() {
+    if by_carrier {
         return Ok(json!({}));
     }
     Err(error(
         "a2a.read_only",
         422,
         "objects of the a2a module are written only by its operations",
-        "Use the module's operations (send, invite, join, leave, createTeam, setSelfImage, markHandled).",
+        "Use the module's operations; a2a:me, a2a:agents and a2a:requests say what you may do.",
         json!({ "on": p.get("on"), "type": p.get("type"), "id": p.get("id") }),
     ))
+}
+
+/// Whether an update writes attributes of parts that belong to other modules and nothing else, for
+/// example of a task somebody attached to a delivery. It changes no data of this module, and the other
+/// module's hooks decide; refusing the escalation of `tasks` at one object would stop it for the whole
+/// tenant. A part named without attributes does not count: the kernel would give the object a new
+/// version for it without asking for a right. Nor does an attribute named like one of the hooked type:
+/// the kernel writes it to the supertype that defines it, so a type of another module that extends the
+/// hooked one would write this module's data. The hooks run for every type the object carries. Nor does
+/// the `role` of a task: this module finds its own tasks by it, and `tasks` protects it only from
+/// writers who may read the part of this module.
+fn writes_foreign_parts_only(p: &Value) -> bool {
+    let foreign = |t: &str| {
+        t.split_once(':')
+            .is_some_and(|(module, _)| !matches!(module, "a2a" | "base"))
+    };
+    let Some(own) = param_str(p, "type").and_then(own_attributes) else {
+        return false;
+    };
+    let leaves_own = |t: &str, a: &serde_json::Map<String, Value>| {
+        !a.is_empty()
+            && a.keys().all(|k| !own.contains(&k.as_str()))
+            && !(t == requests::TASK && a.contains_key("role"))
+    };
+    p.pointer("/op/types")
+        .and_then(Value::as_object)
+        .is_some_and(|types| {
+            !types.is_empty()
+                && types
+                    .iter()
+                    .all(|(t, a)| foreign(t) && a.as_object().is_some_and(|a| leaves_own(t, a)))
+        })
+}
+
+/// The attributes of the types whose `update` runs `guard`, as `i3cm/types/a2a.ts` declares them.
+fn own_attributes(t: &str) -> Option<&'static [&'static str]> {
+    Some(match t {
+        "a2a:Team" => &["name", "key"],
+        "a2a:Member" => &[
+            "name",
+            "key",
+            "state",
+            "slot",
+            "mission",
+            "selfImage",
+            "teamName",
+        ],
+        "a2a:Delivery" => &["state", "handledAt"],
+        "a2a:Agent" => &[],
+        requests::REQUEST => &["profile", "roomId", "note"],
+        requests::DECISION => &["result", "decidedAt", "reason", "assignmentId"],
+        _ => return None,
+    })
+}
+
+/// Whether an update names a request alone and no attribute, as `requests::hold` does.
+fn writes_nothing(p: &Value) -> bool {
+    p.pointer("/op/types") == Some(&json!({ requests::REQUEST: {} }))
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1232,15 +1438,23 @@ pub fn me(caller: &dyn Host, _p: &Value) -> Result<Value, String> {
     }
     // what the caller may do beyond its members, for pages that show only what is allowed
     // the same rule as createTeam: the founder profile, and a person's account
-    let person = caller
-        .get(&caller.me())
-        .is_ok_and(|a| has_type(&a, "base:PersonAccount"));
+    let account = caller.get(&caller.me()).ok();
+    let person = account
+        .as_ref()
+        .is_some_and(|a| has_type(a, "base:PersonAccount"));
     let founder = person
         && match caller.rooms()?.get(MODULE_ROOM).and_then(Value::as_str) {
             Some(room) => caller.may(room, "create@a2a:Founding")?,
             None => false,
         };
-    Ok(json!({ "account": caller.me(), "members": out, "may": { "createTeam": founder } }))
+    let mut answer =
+        json!({ "account": caller.me(), "members": out, "may": { "createTeam": founder } });
+    // an agent brought in with `addAgent` learns which member it is, also before it has joined
+    if let Some(agent) = account.as_ref().and_then(|a| first_ref(a, "a2aAgent")) {
+        let member = first_ref(&caller.get(&agent)?, "member");
+        answer["agent"] = json!({ "agent": agent, "member": member });
+    }
+    Ok(answer)
 }
 
 fn member_entry(id: &str, m: &Value) -> Value {
@@ -1249,8 +1463,10 @@ fn member_entry(id: &str, m: &Value) -> Value {
         "mission": attr(m, t, "mission"), "self_image": attr(m, t, "selfImage") })
 }
 
-/// The others in the member's team that have not left, with their state.
-pub fn peers(caller: &dyn Host, p: &Value) -> Result<Value, String> {
+/// The others in the member's team that have not left, with their state. An agent brought in with
+/// `addAgent` carries `agent: true` and its `sponsor`, who reads its mail; the carrier looks the
+/// sponsor up once the caller was found to be an active member.
+pub fn peers(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Value, String> {
     let (id, m) = readable_own_member(caller, p)?;
     match attr_str(&m, "a2a:Member", "state").as_str() {
         LEFT => {
@@ -1281,7 +1497,12 @@ pub fn peers(caller: &dyn Host, p: &Value) -> Result<Value, String> {
         }
         let o = caller.get(&other)?;
         if attr_str(&o, "a2a:Member", "state") != LEFT {
-            out.push(member_entry(&other, &o));
+            let mut e = member_entry(&other, &o);
+            if let Some(sponsor) = agents::peer_sponsor(sys, &other)? {
+                e["agent"] = json!(true);
+                e["sponsor"] = sponsor;
+            }
+            out.push(e);
         }
     }
     Ok(json!({ "entries": out }))
@@ -1335,8 +1556,8 @@ pub fn inbox(caller: &dyn Host, p: &Value) -> Result<Value, String> {
         .filter(|d| first_ref(d, "recipient").as_deref() == Some(id.as_str()))
         .collect();
         open.sort_by(|a, b| {
-            created(b)
-                .cmp(&created(a))
+            created_at(b)
+                .cmp(&created_at(a))
                 .then_with(|| b["id"].as_str().cmp(&a["id"].as_str()))
         });
         for d in open.iter().skip(offset).take(limit) {
@@ -1355,7 +1576,7 @@ pub fn inbox(caller: &dyn Host, p: &Value) -> Result<Value, String> {
     Ok(json!({ "entries": out }))
 }
 
-fn created(o: &Value) -> String {
+fn created_at(o: &Value) -> String {
     rules::sortable_time(
         o.get("created_at")
             .and_then(Value::as_str)
@@ -1453,5 +1674,7 @@ pub fn envelope(h: &dyn Host, id: &str) -> Result<Value, String> {
 mod sim;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_agents;
 #[cfg(test)]
 mod tests_rooms;

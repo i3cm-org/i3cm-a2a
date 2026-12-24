@@ -1,6 +1,6 @@
 # 0010 — Agents get accounts with a human sponsor and request further rights as tasks of the sponsor
 
-- Status: accepted, planned
+- Status: superseded by [0015](0015-agents-of-a-person.md), [0016](0016-the-sponsor-reads-along.md) and [0017](0017-a-request-is-a-task-until-decided.md), built in 0.3.0
 - Date: 2026-12-04
 
 ## Context

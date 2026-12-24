@@ -36,13 +36,15 @@ impl Host for Kernel<'_> {
             .unwrap_or_default())
     }
     fn order(&self, ops: &Value) -> Result<Value, String> {
-        parse(self.0.order(&ops.to_string()))
+        parse(self.0.order(&ops.to_string())).map_err(a2a_logic::order_error)
     }
     fn text(&self, id: &str, text_type: &str) -> Result<String, String> {
         self.0.text(id, text_type)
     }
     fn may(&self, id: &str, art: &str) -> Result<bool, String> {
-        self.0.may(id, art)
+        // the fallback room only counts for `create@…` asked on an object that is no room; the
+        // module asks it on rooms
+        self.0.may(id, art, None)
     }
     fn upload(&self, ticket: &str) -> Result<Vec<u8>, String> {
         self.0.upload(ticket)
@@ -58,6 +60,24 @@ impl Host for Kernel<'_> {
             .duration_since(std::time::UNIX_EPOCH)
             .map_err(|e| e.to_string())?;
         Ok(since.as_millis() as i64)
+    }
+    fn create_agent_account(&self, name: &str, room: &str) -> Result<String, String> {
+        self.0.create_agent_account(name, room)
+    }
+    fn issue_redeem_code(&self, account: &str, ttl_minutes: u32) -> Result<Value, String> {
+        parse(self.0.issue_redeem_code(account, ttl_minutes))
+    }
+    fn deactivate_account(&self, account: &str) -> Result<(), String> {
+        self.0.deactivate_account(account)
+    }
+    fn revoke_tokens(&self, account: &str) -> Result<u32, String> {
+        self.0.revoke_tokens(account)
+    }
+    fn account_info(&self, account: &str) -> Result<Value, String> {
+        parse(self.0.account_info(account))
+    }
+    fn set_sponsor(&self, account: &str, sponsor: &str) -> Result<(), String> {
+        self.0.set_sponsor(account, sponsor)
     }
 }
 
@@ -77,8 +97,8 @@ impl Guest for A2a {
             }
         };
         let caller = Kernel(conn);
-        // operations that write act as the module's carrier; the list matches `module.ts`
-        let writes = [
+        // operations that also act or read as the module's carrier; the list matches `module.ts`
+        let as_carrier = [
             "createTeam",
             "invite",
             "join",
@@ -86,10 +106,22 @@ impl Guest for A2a {
             "send",
             "setSelfImage",
             "markHandled",
+            "addAgent",
+            "issueCode",
+            "removeAgent",
+            "transferSponsor",
+            "requestRights",
+            "decide",
+            "withdraw",
+            "revokeRights",
+            "peers",
+            "agents",
+            "requests",
             "guard",
+            "check",
             "migrate",
         ];
-        let out = if writes.contains(&op.as_str()) {
+        let out = if as_carrier.contains(&op.as_str()) {
             let carrier = conn.impersonate("system")?;
             let sys = Kernel(&carrier);
             match op.as_str() {
@@ -100,15 +132,26 @@ impl Guest for A2a {
                 "send" => a2a_logic::send(&caller, &sys, &p),
                 "setSelfImage" => a2a_logic::set_self_image(&caller, &sys, &p),
                 "markHandled" => a2a_logic::mark_handled(&caller, &sys, &p),
-                // the upgrade hook runs as the carrier
+                "addAgent" => a2a_logic::agents::add_agent(&caller, &sys, &p),
+                "issueCode" => a2a_logic::agents::issue_code(&caller, &sys, &p),
+                "removeAgent" => a2a_logic::agents::remove_agent(&caller, &sys, &p),
+                "transferSponsor" => a2a_logic::agents::transfer_sponsor(&caller, &sys, &p),
+                "requestRights" => a2a_logic::requests::request_rights(&caller, &sys, &p),
+                "decide" => a2a_logic::requests::decide(&caller, &sys, &p),
+                "withdraw" => a2a_logic::requests::withdraw(&caller, &sys, &p),
+                "revokeRights" => a2a_logic::requests::revoke_rights(&caller, &sys, &p),
+                "peers" => a2a_logic::peers(&caller, &sys, &p),
+                "agents" => a2a_logic::agents::agents(&caller, &sys, &p),
+                "requests" => a2a_logic::requests::requests(&caller, &sys, &p),
+                // the hooks at the end of an order and at an upgrade run as the carrier
+                "check" => a2a_logic::check::check(&sys, &p),
                 "migrate" => a2a_logic::migrate::migrate(&sys, &p),
-                // only `guard` is left of `writes`
+                // only `guard` is left of `as_carrier`
                 _ => a2a_logic::guard(&caller, &sys, &p),
             }
         } else {
             match op.as_str() {
                 "me" => a2a_logic::me(&caller, &p),
-                "peers" => a2a_logic::peers(&caller, &p),
                 "inbox" => a2a_logic::inbox(&caller, &p),
                 "outbox" => a2a_logic::outbox(&caller, &p),
                 "message" => a2a_logic::message(&caller, &p),

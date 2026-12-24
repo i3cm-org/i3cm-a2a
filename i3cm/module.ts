@@ -1,16 +1,17 @@
 import type { ProfileDef, OperationDef, HookDef, CarrierDef, FilterDef, PageDef } from "@i3cm/lib";
 
-export const module = { name: "a2a", requires: ["base"], version: "0.2.0", minKernel: "0.12.6" };
+export const module = { name: "a2a", requires: ["base", "tasks"], version: "0.3.0", minKernel: "0.13.0" };
 
-/** The module's own room. Below it the module's carrier creates, at run time, one room per team
- * and below each team room one room per member (its mailbox). Rights act at these rooms: nothing
- * of the module carries a condition. */
-export const rooms: string[] = ["a2a"];
+/** The module's own rooms. Below `a2a` the module's carrier creates, at run time, one room per team
+ * and below each team room one room per member (its mailbox); below `a2a/agents` one room per agent,
+ * with its account and its requests. Rights act at these rooms: nothing of the module carries a
+ * condition. */
+export const rooms: string[] = ["a2a", "a2a/agents"];
 
 /** Profiles. `assign` says who a profile is meant for: `person` is assigned to people by hand,
  * `account` to carriers, `data` arises from data (the module's code assigns it). The data profiles
- * name the room `a2a`; the module assigns them by name at a team room or a mailbox room, where
- * every right of the profile acts at that room. No user profile carries
+ * name the room `a2a`; the module assigns them by name at a team room, a mailbox room or an agent's
+ * room, where every right of the profile acts at that room. No user profile carries
  * `grant`, `place`, `remove`, `write`, `delete`, `freeze` or a block: users change nothing
  * directly, everything goes through the module's operations. */
 export const profiles: ProfileDef[] = [
@@ -29,15 +30,40 @@ export const profiles: ProfileDef[] = [
   { name: "founder", assign: "person", rights: [
     { sign: "+", art: ["create"], types: ["a2a:Founding"], room: "a2a" },
   ] },
-  /** The module's own account: builds team and mailbox rooms, groups and assignments, writes and
-   * freezes the module's objects, reads accounts to bind members. `grant` on memberships is what
-   * the kernel asks for to create and to delete one. */
+  /** Assigned to people (or a group of people) by a tenant administrator: may bring agents into
+   * their teams. No object of `a2a:Hosting` ever exists; `create` on it is only asked. */
+  { name: "agentHost", assign: "person", rights: [
+    { sign: "+", art: ["create"], types: ["a2a:Hosting"], room: "a2a" },
+  ] },
+  /** Assigned at an agent's room to its sponsor, and the role of the task an open request carries:
+   * the sponsor sees the agent, its account, its requests and their tasks. Only `read`: a request
+   * is decided with `decide`. */
+  { name: "sponsor", assign: "data", rights: [
+    { sign: "+", art: ["read"], types: ["a2a:Agent", "a2a:RightsRequest", "a2a:Decision", "tasks:Task", "base:AgentAccount"], room: "a2a" },
+  ] },
+  /** Assigned at an agent's room to the agent's account: the agent reads its requests and how they
+   * were decided. */
+  { name: "agentSelf", assign: "data", rights: [
+    { sign: "+", art: ["read"], types: ["a2a:Agent", "a2a:RightsRequest", "a2a:Decision"], room: "a2a" },
+  ] },
+  /** Assigned at an agent's mailbox to its sponsor, who reads along. Deliveries are not named, so
+   * the agent's mail is not in the sponsor's inbox. */
+  { name: "sponsorReader", assign: "data", rights: [
+    { sign: "+", art: ["read"], types: ["a2a:Message", "a2a:Attachment"], room: "a2a" },
+  ] },
+  /** The module's own account: builds the rooms of teams, mailboxes and agents, groups and
+   * assignments, writes and freezes the module's objects, puts the task on a request and takes it
+   * off, reads accounts to bind members. `grant` on memberships is what the kernel asks for to
+   * create and to delete one. It assigns only profiles whose rights it holds itself; that is why it
+   * reads tasks and agent accounts in the room `a2a`. */
   { name: "system", assign: "account", selfService: "Only the module's own account holds it: it binds members to accounts and messages to mailboxes inside the module's operations, which check who asks.", rights: [
-    { sign: "+", art: ["read", "write", "create", "place", "remove", "freeze"], types: ["a2a:Team", "a2a:Member", "a2a:Message", "a2a:Delivery", "a2a:Attachment", "a2a:Founding"], room: "a2a" },
+    { sign: "+", art: ["read", "write", "create", "place", "remove", "freeze"], types: ["a2a:Team", "a2a:Member", "a2a:Message", "a2a:Delivery", "a2a:Attachment", "a2a:Founding", "a2a:Agent", "a2a:RightsRequest", "a2a:Decision", "a2a:Hosting"], room: "a2a" },
     { sign: "+", art: ["read", "create", "place", "remove"], types: ["base:Room"], room: "a2a" },
     { sign: "+", art: ["read", "create", "grant"], types: ["base:Group"], room: "a2a" },
     { sign: "+", art: ["read", "grant"], types: ["base:GroupMembership"], room: "a2a" },
-    { sign: "+", art: ["grant"], types: ["base:Assignment"], room: "a2a" },
+    { sign: "+", art: ["read", "grant"], types: ["base:Assignment"], room: "a2a" },
+    { sign: "+", art: ["read", "create", "write", "delete"], types: ["tasks:Task"], room: "a2a" },
+    { sign: "+", art: ["read"], types: ["base:AgentAccount"], room: "a2a" },
     { sign: "+", art: ["read"], types: ["base:Account", "base:AgentAccount", "base:PersonAccount", "base:DroneAccount", "base:Room"], room: "root" },
   ] },
 ];
@@ -52,33 +78,62 @@ export const operations: OperationDef[] = [
   { name: "send", impersonates: ["system"] },
   { name: "setSelfImage", impersonates: ["system"] },
   { name: "markHandled", impersonates: ["system"] },
+  /** Agents of a person. Those with `humanOnly` run only when a person calls them; those with
+   * `secretResult` answer a code that is kept nowhere. */
+  { name: "addAgent", impersonates: ["system"], humanOnly: true, secretResult: true },
+  { name: "issueCode", impersonates: ["system"], humanOnly: true, secretResult: true },
+  { name: "removeAgent", impersonates: ["system"], humanOnly: true },
+  { name: "transferSponsor", impersonates: ["system"], humanOnly: true },
+  /** Requests of an agent for rights, and their decision by its sponsor. */
+  { name: "requestRights", impersonates: ["system"] },
+  { name: "withdraw", impersonates: ["system"] },
+  { name: "decide", impersonates: ["system"], humanOnly: true },
+  { name: "revokeRights", impersonates: ["system"], humanOnly: true },
+  /** Data sources. Those with the carrier check first what the caller may see. */
   { name: "me", dataSource: true },
-  { name: "peers", dataSource: true },
+  { name: "peers", impersonates: ["system"], dataSource: true },
   { name: "inbox", dataSource: true },
   { name: "outbox", dataSource: true },
   { name: "message", dataSource: true },
+  { name: "agents", impersonates: ["system"], dataSource: true },
+  { name: "requests", impersonates: ["system"], dataSource: true },
   /** Hook handler: refuses every write to the module's objects not made by its carrier. */
   { name: "guard", impersonates: ["system"], hookOnly: true },
+  /** Transaction hook: checks at the end of an order that members, agents, requests and messages
+   * fit together. */
+  { name: "check", impersonates: ["system"], hookOnly: true },
   /** Upgrade hook: moves the data of version 0.1 into team and mailbox rooms, in sections. */
   { name: "migrate", impersonates: ["system"], hookOnly: true },
 ];
 
-/** Deliveries not yet handled. Subscribers get events only for deliveries they may read, that is
- * those in their own mailboxes: `GET /v1/filters/a2a:inbox/events`. */
+/** `inbox`: deliveries not yet handled. Subscribers get events only for deliveries they may read,
+ * that is those in their own mailboxes: `GET /v1/filters/a2a:inbox/events`. `decisions`: requests
+ * the sponsor decided, for the agent that waits. */
 export const filters: Record<string, FilterDef> = {
   inbox: { type: "a2a:Delivery", where: "state = 'open'" },
+  decisions: { type: "a2a:Decision", where: "result in ('approved', 'denied')" },
 };
 
 /** Pages of the module, per level; within a level they appear in the order declared here. */
 export const pages: PageDef[] = [
   { name: "main", level: "work", title: "Mailbox and teams", titleKey: "a2a-page-main",
     requires: { profiles: ["a2a:mailbox", "a2a:teamReader", "a2a:founder"] } },
+  { name: "agents", level: "work", title: "My agents", titleKey: "a2a-page-agents",
+    requires: { profiles: ["a2a:sponsor", "a2a:agentHost"] } },
+  { name: "accounts", level: "moduleadmin", title: "Agent accounts", titleKey: "a2a-page-accounts",
+    requires: { tenantAdmin: true } },
 ];
 
 /** Every write to the module's objects that its carrier does not make is refused (`guard`), also one
  * by a tenant administrator through the REST API. A sent message is frozen (`@autoFreeze`), so its
- * updates, texts and deletion are refused by the kernel itself. Placing, removing and moving run
- * no hook (see the documentation). */
+ * updates, texts and deletion are refused by the kernel itself. Nobody else attaches a type to an
+ * agent or a request or takes one off, whichever module it belongs to; a decision stands, also for
+ * the carrier. The task of a request stays open to others at its own attributes and ends: the
+ * escalation of the tasks module writes there. Placing, removing and moving run no hook (see the
+ * documentation).
+ *
+ * `check` runs at the end of every order that changed such an object, whoever wrote it, and
+ * refuses the whole order when the objects do not fit together. */
 export const hooks: HookDef[] = [
   { type: "a2a:Team", on: "create", phase: "before", op: "guard" },
   { type: "a2a:Team", on: "update", phase: "before", op: "guard" },
@@ -115,5 +170,29 @@ export const hooks: HookDef[] = [
   { type: "a2a:Attachment", on: "unlink", end: "message", phase: "before", op: "guard" },
   { type: "a2a:Attachment", on: "link", end: "ref", phase: "before", op: "guard" },
   { type: "a2a:Attachment", on: "unlink", end: "ref", phase: "before", op: "guard" },
+  { type: "a2a:Hosting", on: "create", phase: "before", op: "guard" },
+  { type: "a2a:Agent", on: "create", phase: "before", op: "guard" },
+  { type: "a2a:Agent", on: "update", phase: "before", op: "guard" },
+  { type: "a2a:Agent", on: "delete", phase: "before", op: "guard" },
+  { type: "a2a:Agent", on: "attach", phase: "before", op: "guard" },
+  { type: "a2a:Agent", on: "detach", phase: "before", op: "guard" },
+  { type: "a2a:Agent", on: "link", end: "member", phase: "before", op: "guard" },
+  { type: "a2a:Agent", on: "unlink", end: "member", phase: "before", op: "guard" },
+  { type: "a2a:Agent", on: "link", end: "account", phase: "before", op: "guard" },
+  { type: "a2a:Agent", on: "unlink", end: "account", phase: "before", op: "guard" },
+  { type: "a2a:RightsRequest", on: "create", phase: "before", op: "guard" },
+  { type: "a2a:RightsRequest", on: "update", phase: "before", op: "guard" },
+  { type: "a2a:RightsRequest", on: "delete", phase: "before", op: "guard" },
+  { type: "a2a:RightsRequest", on: "attach", phase: "before", op: "guard" },
+  { type: "a2a:RightsRequest", on: "detach", phase: "before", op: "guard" },
+  { type: "a2a:RightsRequest", on: "link", end: "agent", phase: "before", op: "guard" },
+  { type: "a2a:RightsRequest", on: "unlink", end: "agent", phase: "before", op: "guard" },
+  { type: "a2a:Decision", on: "create", phase: "before", op: "guard" },
+  { type: "a2a:Decision", on: "update", phase: "before", op: "guard" },
+  { type: "a2a:Decision", on: "delete", phase: "before", op: "guard" },
+  { type: "a2a:Member", on: ["update"], phase: "transaction", op: "check" },
+  { type: "a2a:Agent", on: ["create", "link", "unlink"], phase: "transaction", op: "check" },
+  { type: "a2a:RightsRequest", on: ["create", "attach", "detach", "link", "unlink"], phase: "transaction", op: "check" },
+  { type: "a2a:Message", on: ["create"], phase: "transaction", op: "check" },
   { on: "upgrade", op: "migrate" },
 ];

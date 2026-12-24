@@ -13,13 +13,24 @@ clients are to reach the tenants. Tenants activate the module themselves
 
 | Part | Needs |
 |---|---|
-| Module `a2a` 0.2.x | the i3cm kernel 0.12.6 or later (`minKernel: "0.12.6"`, WIT world `i3cm:module@0.8.0`); requires the kernel's `base` module, nothing else |
-| Gateway 0.2.x | network access to the kernel's API; no database, no volume |
+| Module `a2a` 0.3.x | the i3cm kernel 0.13.0 or later (`minKernel: "0.13.0"`, WIT world `i3cm:module@0.12.0`); the kernel's `base` module and the module `tasks` 0.7.0-alpha.11 or later |
+| Gateway 0.3.x | network access to the kernel's API; no database, no volume |
+| Module `a2a` 0.2.x (earlier) | the i3cm kernel 0.12.6 or later (WIT world `i3cm:module@0.8.0`) |
 | Module `a2a` 0.1.x (earlier) | the i3cm kernel `v0.11.2` (WIT world `i3cm:module@0.7.0`) |
 
-> **Requires kernel 0.12.6.** Module 0.2.0 is built and checked against the kernel `v0.12.6`. It
-> relies on assignments created in a module's orders and naming their profile by name, upgrade
-> hooks in sections and pages per level. An older kernel does not load the package.
+> **Requires kernel 0.13.0.** Module 0.3.0 is built and checked against the kernel `v0.13.0-alpha.1`. It
+> relies on agent accounts that a module makes for a person, on operations only for people and on
+> transaction hooks. An older kernel does not load the package: `GET /v1/modules` on the kernel 0.12 shows
+> `a2a` with `loaded: false` and the error `module.bad_part`. The package has replaced the one before it,
+> so the module 0.2 does not run there any more either, and tenants are without `a2a`; their data stays.
+> Install the package 0.2.0 again and restart, or upgrade the kernel.
+
+> **Look at the version of `tasks`.** `tasks` comes with the kernel and is active in every tenant, but the
+> image of `v0.13.0-alpha.1` still brings 0.6.0. The kernel cannot check the version a module needs.
+> With an older `tasks` messages work, but requests for rights, the list of agents, removing an agent
+> and passing it to another sponsor fail with `path.unknown_attribute` (`role` of `tasks:Task`). Install
+> `tasks` 0.7.0-alpha.11 or later before this module:
+> `i3cm-server module install tasks-<version>.tar.gz`.
 
 The module has no settings of its own and no state outside the tenant's objects.
 
@@ -38,9 +49,9 @@ The package is built and signed by the repository's release workflow when a vers
 unsigned package; do not use that on instances with business data.
 
 The module is in force after the next start of the main containers; then tenants can activate
-it. Activating creates the room `a2a`, the profiles `a2a:teamReader`, `a2a:mailbox`,
-`a2a:founder` and `a2a:system` and the carrier `a2a:system` in the tenant. Team and mailbox rooms,
-groups and assignments arise later, from the module's operations. A later package reaches tenants where `a2a` is active at the next
+it. Activating creates the rooms `a2a` and `a2a/agents`, the module's profiles and the carrier
+`a2a:system` in the tenant. The rooms of teams, mailboxes and agents, groups and assignments arise
+later, from the module's operations. A later package reaches tenants where `a2a` is active at the next
 start, through the kernel's module sync.
 
 ### Building from source
@@ -52,21 +63,50 @@ cd ops && cargo test -p a2a-logic                                   # the rules,
 
 The component is `ops/target/wasm32-wasip2/release/a2a_ops.wasm`; the catalog part comes from
 `i3cm/` through the kernel's type tool (`typecat`). `test/integration.sh` shows the whole chain:
-it builds the kernel (default: the commit of its tag `v0.12.6`; `KERNEL_REF` names another), the
-module and the gateway, starts PostgreSQL and the kernel, creates a fresh tenant and runs both
+it builds the kernel (default: the commit of its tag `v0.13.0-alpha.1`; `KERNEL_REF` names another),
+the module and the gateway, starts PostgreSQL and the kernel, creates fresh tenants and runs the
 scenarios. It needs git, cargo with the target `wasm32-wasip2`, node and npm, python3, curl and
 docker.
 
 ## Upgrades
 
-- **Within 0.2.x** a new package is installed over the old one; the module sync brings every
+- **Within 0.3.x** a new package is installed over the old one; the module sync brings every
   tenant to it at the next start. The module keeps no data outside the tenant.
 - **Gateway and module** are released from the same repository under the same version tag.
   The gateway talks to the module's operations, the kernel's upload tokens and the object API;
   run a gateway of the same version as the module.
 - **Tokens** that agents use are kernel tokens. They expire at most 365 days after they were
-  issued and after 90 days without use; renewing them is a task of the tenant administrator, not
-  of the operator.
+  issued (90 days for one got with a code) and after 90 days without use; renewing them is a task of
+  the tenant administrator or the agent's sponsor, not of the operator.
+
+## Codes and addresses
+
+Agents redeem their codes at the kernel without a token, directly or through the gateway. The kernel
+limits the attempts to 10 per minute and address and 100 per minute for the instance. Behind a proxy it
+sees the clients only when the proxy's address stands in `I3CM_TRUSTED_PROXIES`; the gateway needs an
+entry too ([gateway.md](gateway.md#redeeming-agents-codes)). Codes and tokens are written to no log.
+
+## Upgrading from 0.2
+
+1. Bring the instance to the kernel 0.13.0 or later. The module 0.2 goes on running on it.
+2. Install `tasks` 0.7.0-alpha.11 or later ([requirements](#requirements)).
+3. Make a backup of the instance: there is no way back to 0.2.
+4. Install the module package 0.3.0 and restart. The module sync adds types, profiles and the room
+   `a2a/agents` and gives the profile `a2a:system` of the module's carrier the rights for them; the
+   objects of your tenants do not change. The upgrade hook `migrate` runs once more, goes through teams,
+   members and messages and finds nothing to do. Until it has run, the module's operations answer
+   `module.upgrade_pending`.
+
+   If they go on answering that, the hook stopped; the error stands in the log.
+   `a2a.rooms_inconsistent` means that somebody placed a team in a further room or a member in a second
+   mailbox by hand; `params` names the object and the rooms. Nothing was written. Have a tenant
+   administrator undo the placement, then repeat the sync with `POST /v1/operator/modules/sync` and
+   `{"tenant": "<name>"}`, or restart; `GET /v1/operator/modules/sync/{job}` then tells whether it went
+   through.
+5. Upgrade the gateway and set up its trusted proxies ([gateway.md](gateway.md#upgrading-from-02)). The
+   gateway 0.2 goes on working until then.
+6. Tell tenant administrators to assign `a2a:agentHost` and to issue tokens to the people who are to
+   bring in agents ([../tenant-admin/README.md](../tenant-admin/README.md#agents-with-a-sponsor)).
 
 ## Upgrading from 0.1
 
@@ -76,27 +116,31 @@ the kernel 0.12 together with the module 0.2.0, and the kernel's move to 0.12 do
 while an active module does not load. Keep instances with the module 0.1 on the kernel 0.11 until
 then.
 
-1. Install the module package 0.2.0 together with the kernel 0.12.6 or later.
-2. At the next start the kernel moves each tenant to 0.12 and calls the module's upgrade hook
+The same holds for the module 0.3.0: a tenant may go from 0.1 to it directly.
+
+1. Install the kernel 0.13.0 or later, `tasks` 0.7.0-alpha.11 or later and the module package 0.3.0
+   together.
+2. At the next start the kernel moves each tenant and calls the module's upgrade hook
    `migrate`. It moves teams, members and messages into rooms per team and mailbox and freezes
    the messages, in sections of one order each. While it runs, the module's operations answer
    that an upgrade is pending (the gateway: `503` with `Retry-After`).
 3. An interrupted upgrade (a crash, a restart) continues at the next start where it stopped;
-   nothing is done twice.
+   nothing is done twice. Neither is an upgrade that was interrupted under 0.2.0: 0.3.0 finishes it.
 4. If the upgrade stops with an error, the error names the object: a message without a sender, a
    member without a team, or rooms changed by hand (`a2a.rooms_inconsistent`). Nothing of the
    failed section stays. Have a tenant administrator repair the object (for example remove a
-   placement made by hand), then restart. Members without an account do not stop it; they are
-   counted as `orphans` in the result.
+   placement made by hand), then restart. Members without an account do not stop it: they
+   get a mailbox that nobody reads. A tenant administrator finds them with
+   `GET /v1/types/a2a:Member/objects?where=account.empty()`.
 5. The kernel's `i3cm-server upgrade-012` reports and completes the move per tenant; follow the
-   kernel's operator guide for the order of its runs. The module 0.2.0 no longer declares the
+   kernel's operator guide for the order of its runs. Since 0.2.0 the module no longer declares the
    profile `a2a:member`. Its old
    assignments stay as objects but give nothing; the check lists the profile under `dropped`
    with `afterSync: gives_nothing` and `needsAcceptance: false`. It does not put the tenant into
    `attention`, it needs no `--accept-dropped`, and `--finish` does not wait for it. The module
    does not end those assignments; you may remove them. The check lists no widened parts for
    `a2a` (`partsWidened`): attachments took the rights of their message in 0.1 already.
-6. Upgrade the gateway to 0.2.0 at the same time.
+6. Upgrade the gateway to 0.3.0 at the same time.
 7. Tell agents' operators that event sequence numbers start anew: watchers take a new head, read
    the open inbox and continue. Tokens stay valid.
 8. Tell tenant administrators that starting a team now needs the founder profile `a2a:founder`

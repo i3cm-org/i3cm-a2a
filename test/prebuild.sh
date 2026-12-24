@@ -3,39 +3,61 @@
 #
 #   sh test/prebuild.sh [OUT]          OUT defaults to test/.work/prebuilt
 #
-# Run it on a build host with git, cargo (target wasm32-wasip2), node and npm. It writes:
+# Run it on a build host with git, curl, cargo (target wasm32-wasip2), node and npm. It writes:
 #
-#   OUT/new/i3cm-server     the kernel at $KERNEL_REF (default: the commit of its tag v0.12.6)
-#   OUT/new/catalog.json    the catalog of that kernel's types with this module
-#   OUT/new/typecat.json    `typecat check` of that kernel's types with this module
+#   OUT/new/i3cm-server     the kernel at $KERNEL_REF (default: the commit of its tag
+#                           v0.13.0-alpha.1)
+#   OUT/new/i3cm            the program i3cm of that kernel
+#   OUT/new/catalog.json    the catalog of that kernel's types with the module tasks and this module
+#   OUT/new/typecat.json    "typecat check" of the same
+#   OUT/new/a2a.json        this module's part of the catalog, as its package holds it
+#   OUT/new/catalog-tasks-0.6.json
+#                           the same catalog with tasks 0.6.0, which that kernel's image bundles
 #   OUT/a2a.wasm            this module's component
+#   OUT/tasks.wasm          the component of tasks 0.7.0-alpha.11, the oldest this module works with
+#   OUT/tasks-0.6.wasm      the component of tasks 0.6.0
 #   OUT/a2a-gateway         the gateway
+#   OUT/simple-a2a/         simple-a2a at $SA2A_REF, for the gateway test (read only)
+#   OUT/mid/i3cm-server     the kernel at $MID_KERNEL_REF (default: the commit of its tag v0.12.6)
+#   OUT/mid/catalog.json    that kernel's catalog with the module 0.2.0
+#   OUT/mid/base.json       that kernel's catalog without any module
+#   OUT/mid/a2a.wasm        the component of the module 0.2.0
 #   OUT/old/i3cm-server     the kernel at $OLD_KERNEL_REF (default: the commit of its tag v0.11.3, the
 #                           last kernel that loads the module 0.1 with its conditions)
 #   OUT/old/catalog.json    that kernel's catalog with the module 0.1.0
 #   OUT/old/a2a.wasm        the component of the module 0.1.0
-#   OUT/simple-a2a/         simple-a2a at $SA2A_REF, for the gateway test (read only)
 #   OUT/versions.txt        what was built from which commit
 #
+# PARTS=new leaves out OUT/mid and OUT/old, which only test/transition.sh needs.
+#
 # The module 0.1.0 comes from its package: $OLD_PACKAGE, default dist/a2a-0.1.0.tar.gz, or
-# test/a2a-0.1.0.tar.gz when the repository was copied without dist/. The binaries need a C
-# library at least as new as the build host's.
+# test/a2a-0.1.0.tar.gz when the repository was copied without dist/. The packages of the module
+# 0.2.0 and of tasks come from their releases. Each is checked against the SHA-256 given here. The
+# binaries need a C library at least as new as the build host's.
 set -eu
 
 here=$(cd "$(dirname "$0")/.." && pwd)
 out=${1:-$here/test/.work/prebuilt}
-ref=${KERNEL_REF:-114a680486b83d58c07979291dc8bb4e724f5611}
+ref=${KERNEL_REF:-8276f943036c3db706296c1d771c0ed01db08d52}
+mid_ref=${MID_KERNEL_REF:-114a680486b83d58c07979291dc8bb4e724f5611}
 old_ref=${OLD_KERNEL_REF:-18c3dc5dc4cad75951bb1e0b09d6408f28e33335}
 sa2a_ref=${SA2A_REF:-v0.1.1}
+parts=${PARTS:-all}
+releases=https://github.com/i3cm-org
 pkg=${OLD_PACKAGE:-}
-if [ -z "$pkg" ]; then
-  for p in "$here/dist/a2a-0.1.0.tar.gz" "$here/test/a2a-0.1.0.tar.gz"; do
-    [ -f "$p" ] && { pkg=$p; break; }
-  done
+if [ "$parts" = all ]; then
+  if [ -z "$pkg" ]; then
+    for p in "$here/dist/a2a-0.1.0.tar.gz" "$here/test/a2a-0.1.0.tar.gz"; do
+      [ -f "$p" ] && { pkg=$p; break; }
+    done
+  fi
+  [ -n "$pkg" ] && [ -f "$pkg" ] || { echo "no package of the module 0.1.0 (OLD_PACKAGE)" >&2; exit 1; }
+  echo "5b722e32fbfc73a503d2455614881b66c76c4eb9da8c5b1c7af241971ae1b58d  $pkg" | sha256sum --check --quiet ||
+    { echo "$pkg is not the package of the module 0.1.0" >&2; exit 1; }
 fi
-[ -n "$pkg" ] && [ -f "$pkg" ] || { echo "no package of the module 0.1.0 (OLD_PACKAGE)" >&2; exit 1; }
 work=$here/test/.work/build
-mkdir -p "$work" "$out/new" "$out/old"
+mkdir -p "$work/packages" "$out/new"
+out=$(cd "$out" && pwd)
 
 checkout() { # repo dir ref
   if [ ! -d "$2/.git" ]; then git clone --quiet "$1" "$2"; fi
@@ -43,41 +65,89 @@ checkout() { # repo dir ref
   git -C "$2" -c advice.detachedHead=false checkout --quiet "$3"
 }
 
-checkout https://github.com/i3cm-org/i3cm-base.git "$work/kernel" "$ref"
-checkout https://github.com/i3cm-org/i3cm-base.git "$work/kernel-old" "$old_ref"
-checkout https://github.com/schlingensiepen/simple-a2a.git "$work/simple-a2a" "$sa2a_ref"
+package() { # path below the releases, sha256; sets package to the checked file
+  package=$work/packages/$(basename "$1")
+  echo "$2  $package" | sha256sum --check --quiet --status 2>/dev/null || curl -sSfL -o "$package" "$releases/$1"
+  echo "$2  $package" | sha256sum --check --quiet
+}
 
-# the new kernel, this module, the gateway
-(cd "$work/kernel" && cargo build --quiet --release -p i3cm-server)
-(cd "$work/kernel/tools/typecat" && npm ci --silent --no-audit --no-fund >/dev/null)
+unpacked() { # package, dir: replaces dir by the contents of the package
+  rm -rf "$2" && mkdir -p "$2"
+  tar xzf "$1" -C "$2"
+}
+
+typecat_of() { # kernel checkout: installs what its type tool needs
+  (cd "$1/tools/typecat" && npm ci --silent --no-audit --no-fund >/dev/null)
+}
+
+checkout https://github.com/i3cm-org/i3cm-base.git "$work/kernel" "$ref"
+checkout https://github.com/schlingensiepen/simple-a2a.git "$work/simple-a2a" "$sa2a_ref"
+package i3cm-tasks/releases/download/v0.7.0-alpha.11/tasks-0.7.0-alpha.11.tar.gz \
+  1dbbc0d0c70160b684bdf82280664aa1dcfd272a7f1182db43db2c8b2c94126a
+tasks=$package
+package i3cm-tasks/releases/download/v0.6.0/tasks-0.6.0.tar.gz \
+  9393101a23df2b95eb90a51e6f1a50397e0e4abe7f3994b88d5f6eeeaf24a44d
+tasks6=$package
+
+# the new kernel, this module with tasks, the gateway
+(cd "$work/kernel" && cargo build --quiet --release -p i3cm-server -p i3cm-cli)
+typecat_of "$work/kernel"
 (cd "$here/ops" && cargo build --quiet --release --locked --target wasm32-wasip2 -p a2a-ops)
 (cd "$here/gateway" && cargo build --quiet --release --locked)
-(cd "$work/kernel" && node tools/typecat/typecat.mjs types --module "$here" --out "$out/new/catalog.json")
+wasm=$here/ops/target/wasm32-wasip2/release/a2a_ops.wasm
+cd "$work/kernel"
+node tools/typecat/typecat.mjs types --module "$tasks" --module "$here" --out "$out/new/catalog.json"
+node tools/typecat/typecat.mjs types --module "$tasks6" --module "$here" --out "$out/new/catalog-tasks-0.6.json"
 rc=0
-(cd "$work/kernel" && node tools/typecat/typecat.mjs check types --module "$here" --server none > "$out/new/typecat.json") || rc=$?
+node tools/typecat/typecat.mjs check types --module "$tasks" --module "$here" --server none > "$out/new/typecat.json" || rc=$?
 [ $rc -le 1 ] || { echo "typecat check failed to run ($rc)" >&2; exit 1; }
-cp "$work/kernel/target/release/i3cm-server" "$out/new/i3cm-server"
-cp "$here/ops/target/wasm32-wasip2/release/a2a_ops.wasm" "$out/a2a.wasm"
+# the package as the kernel loads it: its minKernel, its pages, its code against the kernel's interfaces
+version=$(sed -n 's/.*name: "a2a".*version: "\([^"]*\)".*/\1/p' "$here/i3cm/module.ts")
+rm -rf "$work/pack"
+node tools/typecat/typecat.mjs types --out "$work/base-new.json"
+node tools/typecat/pack.mjs types "$here" --wasm "$wasm" --version "$version" --out "$work/pack" --module "$tasks" > /dev/null
+target/release/i3cm-server module check --catalog "$work/base-new.json" --no-bundled \
+  "$tasks" "$work/pack/a2a-$version.tar.gz" > "$out/new/module-check.json" || { cat "$out/new/module-check.json" >&2; exit 1; }
+unpacked "$work/pack/a2a-$version.tar.gz" "$work/a2a-new"
+cp "$work/a2a-new/module.json" "$out/new/a2a.json"
+cp target/release/i3cm-server target/release/i3cm "$out/new/"
+cp "$wasm" "$out/a2a.wasm"
 cp "$here/gateway/target/release/a2a-gateway" "$out/a2a-gateway"
-
-# the old kernel with the module 0.1.0 from its package (module.wasm and its sources)
-rm -rf "$work/a2a-0.1.0" && mkdir -p "$work/a2a-0.1.0"
-tar xzf "$pkg" -C "$work/a2a-0.1.0"
-(cd "$work/kernel-old" && cargo build --quiet --release -p i3cm-server)
-(cd "$work/kernel-old/tools/typecat" && npm ci --silent --no-audit --no-fund >/dev/null)
-(cd "$work/kernel-old" && node tools/typecat/typecat.mjs types --module "$work/a2a-0.1.0/src" --out "$out/old/catalog.json")
-cp "$work/kernel-old/target/release/i3cm-server" "$out/old/i3cm-server"
-cp "$work/a2a-0.1.0/module.wasm" "$out/old/a2a.wasm"
+unpacked "$tasks" "$work/tasks" && cp "$work/tasks/module.wasm" "$out/tasks.wasm"
+unpacked "$tasks6" "$work/tasks-0.6" && cp "$work/tasks-0.6/module.wasm" "$out/tasks-0.6.wasm"
 
 rm -rf "$out/simple-a2a"
 mkdir -p "$out/simple-a2a"
 git -C "$work/simple-a2a" archive HEAD | tar x -C "$out/simple-a2a"
 
+# an earlier kernel with the module of its time, from the module's package
+earlier() { # stage, ref, package
+  mkdir -p "$out/$1"
+  checkout https://github.com/i3cm-org/i3cm-base.git "$work/kernel-$1" "$2"
+  unpacked "$3" "$work/a2a-$1"
+  cd "$work/kernel-$1"
+  cargo build --quiet --release -p i3cm-server
+  typecat_of .
+  node tools/typecat/typecat.mjs types --module "$work/a2a-$1/src" --out "$out/$1/catalog.json"
+  cp target/release/i3cm-server "$out/$1/i3cm-server"
+  cp "$work/a2a-$1/module.wasm" "$out/$1/a2a.wasm"
+}
+if [ "$parts" = all ]; then
+  package i3cm-a2a/releases/download/v0.2.0/a2a-0.2.0.tar.gz \
+    29c8b92071cfdb9e80062fed378e469e5fa6eb3a85dd1ed982ac61941395c6ee
+  earlier mid "$mid_ref" "$package"
+  node tools/typecat/typecat.mjs types --out "$out/mid/base.json"
+  earlier old "$old_ref" "$pkg"
+fi
+
 {
-  echo "kernel $(git -C "$work/kernel" rev-parse HEAD) $(git -C "$work/kernel" describe --tags --always)"
-  echo "kernel-old $(git -C "$work/kernel-old" rev-parse HEAD) $(git -C "$work/kernel-old" describe --tags --always)"
+  for k in kernel kernel-mid kernel-old; do
+    [ "$parts" = all ] || [ $k = kernel ] || continue
+    echo "$k $(git -C "$work/$k" rev-parse HEAD) $(git -C "$work/$k" describe --tags --always)"
+  done
   echo "simple-a2a $(git -C "$work/simple-a2a" rev-parse HEAD) $sa2a_ref"
-  echo "module-old $(sha256sum "$pkg" | cut -d' ' -f1) $(basename "$pkg")"
+  echo "module $version, tasks $(basename "$tasks") and $(basename "$tasks6")"
+  [ "$parts" != all ] || echo "module-old $(sha256sum "$pkg" | cut -d' ' -f1) $(basename "$pkg")"
   echo "built $(date -u +%FT%TZ) on $(uname -m), $(ldd --version 2>/dev/null | head -1)"
 } > "$out/versions.txt"
 echo "prebuilt into $out"

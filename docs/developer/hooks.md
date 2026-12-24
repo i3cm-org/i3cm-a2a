@@ -1,7 +1,8 @@
 # Hooks
 
-The module protects its objects in two ways: messages and their attachments are frozen once sent,
-and before-hooks guard everything else.
+The module protects its objects in three ways: messages and their attachments are frozen once sent,
+before-hooks guard everything else, and a transaction hook checks at the end of an order that the
+objects fit together.
 
 ## Frozen messages
 
@@ -16,8 +17,16 @@ involved. Deliveries are not frozen.
 Every before-hook runs the handler `guard`, an operation that acts as the carrier `a2a:system`
 and is marked `hookOnly` (it cannot be called directly). `guard` lets a write pass when it is made
 by the carrier itself (inside one of the module's operations) and refuses every other one with
-`422 a2a.read_only`; `params` names `on`, `type` and `id`. This also refuses a tenant
-administrator who writes through the REST API with the administrator's own account.
+`422 a2a.read_only`; `params` names `on` and `type`, and `id` too except for what is always refused
+(`a2a:Founding`, `a2a:Hosting`, `a2a:Decision`). This also refuses a tenant
+administrator who writes through the REST API with the administrator's own account. One write passes,
+whoever makes it: an update that writes attributes of parts of other modules and nothing else, for example
+of the `tasks:Task` of a request, or of one somebody attached to a delivery, a member or a team. An update
+runs the hooks of every type of the object; this one changes no data of this module, and the other
+module's own hooks decide. An update that names a type of `a2a` or `base`, or a part without any
+attribute, is refused. So is one that names an attribute called like one of the hooked type: a type of
+another module that extends a type of `a2a` would write this module's data that way. And so is one that
+names the `role` of a `tasks:Task`: the module finds the tasks of its requests by it.
 
 | Type | Hooks |
 |---|---|
@@ -26,18 +35,45 @@ administrator who writes through the REST API with the administrator's own accou
 | `a2a:Message` | `create`; `link`, `unlink` at `team`, `sender`, `senderAccount`, `inReplyTo` |
 | `a2a:Delivery` | `create`, `update`, `delete`; `link`, `unlink` at `message`, `recipient`, `account` |
 | `a2a:Attachment` | `create`, `content`; `link`, `unlink` at `message`, `ref` |
-| `a2a:Founding` | `create`: always refused, also for the carrier; the type exists only to carry the founder profile's right |
+| `a2a:Founding`, `a2a:Hosting` | `create`: always refused, also for the carrier; the types exist only to carry the right of the profiles `a2a:founder` and `a2a:agentHost` |
+| `a2a:Agent` | `create`, `update`, `delete`, `attach`, `detach`; `link`, `unlink` at `member`, `account` |
+| `a2a:RightsRequest` | `create`, `update`, `delete`, `attach`, `detach`; `link`, `unlink` at `agent` |
+| `a2a:Decision` | `create`; `update` and `delete` are always refused, also for the carrier: a decision stands. The carrier's update of the request without any attribute passes: it changes nothing, and an operation overtaken by the decision is then refused with `a2a.changed` |
 
-All hooks are declared in `i3cm/module.ts` with `phase: "before"` and `op: "guard"`.
+`attach` and `detach` run for every type, whichever module it belongs to: nobody but the carrier takes
+the task off an open request or puts anything on it. All hooks are declared in `i3cm/module.ts` with
+`phase: "before"` and `op: "guard"`.
+
+## Transaction hook
+
+`check` runs once at the end of every order that changed one of these objects, whoever wrote it. It
+reads the end state as the carrier, writes nothing, and refuses the whole order when something does
+not fit.
+
+| Type | Runs on | What must hold | Refused with |
+|---|---|---|---|
+| `a2a:Member` | `update`, when the carrier wrote | a person who has left sponsors no agent in that team that is not removed | `a2a.sponsor_has_agents` |
+| `a2a:Member` | the same | an agent that has left has a switched-off account and no open request | `a2a.inconsistent` |
+| `a2a:Agent` | `create`, `link`, `unlink` | member and account are set, belong together, and the account is one the module made; a new agent's sponsor is an active member of its team | `a2a.inconsistent` |
+| `a2a:RightsRequest` | `create`, `attach`, `detach`, `link`, `unlink` | it carries either its task or its decision; an approval names its assignment, and no other result does; the decision was written by the carrier | `a2a.inconsistent` |
+| `a2a:RightsRequest` | the same, when the carrier wrote | an open request's task has the role `a2a:sponsor`, the sponsor is among its assignees, the agent is not removed | `a2a.inconsistent` |
+| `a2a:Message` | `create` | one delivery for each recipient it names, all of them members of its team | `a2a.inconsistent` |
+
+The operations check the same before they write and give more exact errors; the hook is the net behind
+them. A hook sees the account that wrote, which is the carrier, not the person who called. That only
+the sponsor decides is therefore checked by `decide`, not here.
 
 ## Upgrade hook
 
-`{ on: "upgrade", op: "migrate" }` runs when the kernel upgrades the module from 0.1. `migrate`
-is `hookOnly` and acts as the carrier; it moves the data of 0.1 into team and mailbox rooms in
+`{ on: "upgrade", op: "migrate" }` runs whenever the kernel upgrades the module. `migrate`
+is `hookOnly` and acts as the carrier; for a tenant on 0.2.0 it has nothing to do. It moves the data of 0.1 into team and mailbox rooms in
 sections ([operations.md](operations.md#migrate-upgrade-hook)).
 
 ## What the hooks do not stop
 
+- **Parts of other modules at teams, members and deliveries.** Whoever holds a right to attach a type of
+  another module there, such as `tasks:worker` at the root room for `tasks:Task`, may attach, write and
+  detach it. The module's own data stays as it is.
 - **Placing and removing run no hook.** A tenant administrator holding `place` and `remove` in a
   mailbox room can place an object into another mailbox, or remove one; the members' rights
   follow the rooms. Nothing is changed or forged, and the kernel's change log records it.
@@ -45,6 +81,19 @@ sections ([operations.md](operations.md#migrate-upgrade-hook)).
   may issue a token for it, or assign the profile `a2a:system` to another account, and write as
   that. Such writes show in the audit trail but are not refused. Frozen messages stay frozen even
   then.
+- **The task of an open request stays open to others at its own attributes.** The escalation of the
+  module `tasks` writes there, and a refusal would stop it for the whole tenant. So whoever holds
+  `tasks:worker` at the root room can take the sponsor off the assignees. That changes only where the
+  request is shown: nobody closes the task there (`tasks.status_reserved`) or changes its role
+  (`a2a.read_only`), and the sponsor still finds the request on the page "My agents" and decides it.
+- **Rights are not the module's.** An assignment that an approval gave is an ordinary assignment: a
+  tenant administrator can end it at any time.
+
+## Upgrading from 0.2
+
+New are the hooks on `a2a:Hosting`, `a2a:Agent`, `a2a:RightsRequest` and `a2a:Decision` and the
+transaction hook. `check` looks at orders from the upgrade on; what is already there is not checked
+again.
 
 ## Upgrading from 0.1
 
@@ -52,8 +101,3 @@ Version 0.1 had no frozen objects; it guarded updates, deletion and the body of 
 update and deletion of attachments with hooks. Those hooks are gone, because the kernel refuses
 such writes to frozen objects itself. `guard` was reachable as an operation on the kernel 0.11.2;
 it is `hookOnly` now.
-
-## Planned
-
-> **Planned, not built.** A hook on tasks that carry an open rights request, so that such a task
-> cannot be closed without a decision in the module.
