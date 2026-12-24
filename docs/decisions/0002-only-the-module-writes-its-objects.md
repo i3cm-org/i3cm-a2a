@@ -1,6 +1,6 @@
 # 0002 — Only the module writes its objects; the kernel sets the sender
 
-- Status: accepted
+- Status: accepted; point 1 changed by [0009](0009-rooms-per-team-and-mailbox.md) in 0.2.0: reading comes from profiles the module assigns at rooms, `a2a:member` is gone, sent messages are frozen
 - Date: 2026-12-03
 
 ## Context

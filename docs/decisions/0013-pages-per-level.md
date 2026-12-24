@@ -1,6 +1,6 @@
 # 0013 — Pages per level; no user administration of its own
 
-- Status: accepted, planned
+- Status: accepted, built in 0.2.0 (page "Mailbox and teams"; the other pages are planned)
 - Date: 2026-12-06
 
 ## Context

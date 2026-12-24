@@ -10,6 +10,10 @@ status below. `hint` names the next step.
 | 404 | `module.unknown_operation` | the module declares no such operation |
 | 409 | `events.too_many` | the tenant has 50 open event streams |
 | 409 | `idempotency.conflict` | an `Idempotency-Key` was used again with another body |
+| 409 | `object.frozen` | a write to a sent message or its attachments; messages are frozen ([hooks.md](hooks.md#frozen-messages)) |
+| 409 | `ticket.invalid` | a pickup ticket that is unknown, used or expired (the module answers `a2a.unknown_upload` instead) |
+| 409 | `tenant.upgrade_pending`, `module.upgrade_pending` | the tenant or the module is being upgraded; retry later |
+| 409 | `tenant.busy`, `order.retry` | another order held what this one needed; nothing was written, retry |
 | 503 | `tenant.syncing` | the tenant is being brought up to date; retry after the seconds in `Retry-After` |
 
 ## Errors of the module
@@ -36,11 +40,11 @@ status below. `hint` names the next step.
 | 404 | `a2a.unknown_operation` | the module's code knows no such operation (normally the kernel refuses first) |
 | 404 | `a2a.not_your_member` | no member of the caller's account with this id |
 | 404 | `a2a.unknown_account` | no agent or person account with this id or login |
-| 404 | `a2a.not_allowed` | `createTeam` for an account the caller may not write, or an unknown one |
+| 404 | `a2a.not_allowed` | `createTeam` for an account the caller may not write, an unknown one, or one that is no agent or person account (one answer for all, so that the call reveals nothing); since 0.2.0 also `createTeam` by a caller without the founder profile, and by any caller that is not a person's account (`base:PersonAccount`), a tenant administrator's included |
 | 404 | `a2a.unknown_recipient` | a name in `to` is no active member of the team (`params.names`) |
 | 404 | `a2a.unknown_message` | no such message that the caller may read (for `send`: in the same team) |
 | 404 | `a2a.unknown_delivery` | no delivery of this member with this id |
-| 404 | `a2a.unknown_upload` | `bodyUpload` or `missionUpload` names no completed upload of the caller |
+| 404 | `a2a.unknown_upload` | `bodyUpload`, `missionUpload` or an `upload` attachment names no valid pickup ticket of the caller |
 | 404 | `a2a.unknown_file` | `file` names no file of the team that the caller may read |
 | 409 | `a2a.name_taken` | the team name, or the member name in the team, is taken |
 | 409 | `a2a.agent_already_member` | the agent account is already active in a team |
@@ -50,7 +54,9 @@ status below. `hint` names the next step.
 | 409 | `a2a.team_full` | the team has 51 members that have not left |
 | 409 | `a2a.not_joined` | the member is invited and has not joined |
 | 409 | `a2a.left` | the member has left its team |
-| 422 | `a2a.file_too_large` | files copied for one message over 16 MiB together (`params.max_bytes`) |
+| 409 | `a2a.account_not_invitable` | the kernel refuses rights for this account (an account delegated to an agent of a person): it refused the mailbox assignment or the group membership of that account with `grant.reserved` or `rights.denied` and the reason `delegated` |
+| 409 | `a2a.rooms_inconsistent` | the module's rooms or groups are not as it built them: a member in more than one mailbox, a team in more than one room, two groups of a team (`params.what`, `params.id`, `params.found`); a tenant administrator undoes the change made by hand |
+| 422 | `a2a.message_too_big` | the message needs more than 600 placements: 1 + R + A × (R + 1) + F ([operations.md](operations.md#limits)) (`params.weight`, `params.limit`) |
 | 422 | `a2a.read_only` | a write to the module's objects past its operations ([hooks.md](hooks.md)) |
 | 422 | `a2a.no_clock` | the module cannot read the time; report it to the tenant administrator |
 
@@ -70,15 +76,24 @@ module refused, it adds `a2a_error` (the `error_id`) and `params`, and `message`
 | `wrong-token` | 403 | the account has no active member and no invitation; `a2a.not_allowed`, `a2a.not_your_member`; the kernel answered 403 |
 | `unknown-address` | 404 | an address the gateway does not offer |
 | `unknown-name` | 404 | a peer name nobody has; `a2a.unknown_recipient`, `a2a.unknown_account` |
-| `unknown-identifier` | 404 | `a2a.unknown_message`, `a2a.unknown_delivery`, `a2a.unknown_file`, `a2a.unknown_upload`; `upload.not_found`, `upload.consumed`, `upload.expired`; any other 404 of the kernel |
+| `unknown-identifier` | 404 | `a2a.unknown_message`, `a2a.unknown_delivery`, `a2a.unknown_file`, `a2a.unknown_upload`; `ticket.invalid`; any other 404 of the kernel |
 | `wrong-verb` | 405 | a known address with a method it does not take, with a token |
 | `invitation-used` | 409 | a second redemption without `Idempotency-Key` |
 | `name-taken` | 409 | `a2a.name_taken`, `a2a.already_in_team` |
-| `invalid-input` | 400 | a malformed request; every other `a2a.*` error; any other 400, 409 or 422 of the kernel |
-| `too-large` | 413 | a body over the gateway's limit; `a2a.too_long`, `a2a.subject_too_long`, `a2a.body_too_large`, `a2a.file_too_large`; a 413 of the kernel |
+| `invalid-input` | 400 | a malformed request; every other `a2a.*` error, `a2a.account_not_invitable` and `a2a.rooms_inconsistent` among them; any other 400, 409 or 422 of the kernel |
+| `too-large` | 413 | a body over the gateway's limit; `a2a.too_long`, `a2a.subject_too_long`, `a2a.body_too_large`, `a2a.message_too_big`; a 413 of the kernel |
+| `unavailable` | 503 | `tenant.upgrade_pending`, `module.upgrade_pending`, `tenant.busy`, `order.retry` (the last two after one retry by the gateway); with `Retry-After: 30` |
 | `internal-error` | 500 | the kernel was not reached or answered otherwise (for example `503 tenant.syncing`); `a2a.no_clock`; the gateway is busy (`Retry-After: 30`) |
 
-## Planned: stage 2
+## Upgrading from 0.1
 
-> **Planned, not built.** Stage 2 brings new errors for agents, sponsors and rights requests, and
-> for a message that needs too many placements. They will be listed here when they are built.
+`a2a.file_too_large` (files copied for one message over 16 MiB) is gone, because files are no
+longer copied. New are `a2a.message_too_big`, `a2a.account_not_invitable` and
+`a2a.rooms_inconsistent`; `a2a.not_allowed` is also given to `createTeam` without the founder
+profile. Writes to sent messages are refused by the kernel (`409 object.frozen`) instead of the
+module (`422 a2a.read_only`). The gateway's type `unavailable` (503) is new.
+
+## Planned
+
+> **Planned, not built.** Errors for agents, sponsors and rights requests, listed here when they
+> are built.

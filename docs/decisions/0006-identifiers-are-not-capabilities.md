@@ -1,6 +1,6 @@
 # 0006 — Identifiers are not capabilities; files belong to one message
 
-- Status: accepted
+- Status: accepted; point 2 changed by [0009](0009-rooms-per-team-and-mailbox.md) in 0.2.0: a file passed on is a new attachment whose content the kernel hands over by a pickup ticket, without copying bytes and without the 16 MiB limit
 - Date: 2026-12-03
 
 ## Context

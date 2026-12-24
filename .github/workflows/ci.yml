@@ -1,7 +1,9 @@
 # CI of the a2a module (i3cm/ declarative part, ops/ WASM component); the gateway has its own
 # workflow (gateway.yml), so that the two runs do not share a concurrency group. Checks every push on GitHub-hosted runners;
 # on a tag v<x.y.z> packs the module (unsigned) in the build, then signs it on a GitHub-hosted
-# runner and publishes it. Built against kernel v0.11.2 (stage 1).
+# runner and publishes it. Built against kernel 0.12.6, pinned to the commit of the tag v0.12.6 of
+# i3cm-org/i3cm-base (rooms, freezing, pickup tickets, WIT i3cm:module@0.8.0); move the pin on
+# purpose, never to a moving branch.
 name: ci
 
 on:
@@ -15,23 +17,21 @@ permissions:
 
 jobs:
   ci:
-    # Before the first tag: pin to a commit SHA of i3cm-org/.github instead of @main.
-    uses: i3cm-org/.github/.github/workflows/push.yml@main
+    uses: i3cm-org/.github/.github/workflows/push.yml@b0868fb7cfd1a143b971e751e7f50104a619c8ca
     with:
       kind: module
       public: true  # public repository: never the self-hosted runners
       tag-runner: github
       rust-toolchain: stable
       typecat: true
-      kernel-ref: v0.11.2
+      kernel-ref: 114a680486b83d58c07979291dc8bb4e724f5611        # v0.12.6
       test-command: cargo test --locked -p a2a-logic
       clippy-args: -p a2a-logic --all-targets -- -D warnings
 
   release:
     needs: ci
     if: github.ref_type == 'tag' && github.event_name == 'push'
-    # Before the first tag: pin to a commit SHA of i3cm-org/.github instead of @main.
-    uses: i3cm-org/.github/.github/workflows/release.yml@main
+    uses: i3cm-org/.github/.github/workflows/release.yml@b0868fb7cfd1a143b971e751e7f50104a619c8ca
     permissions:
       contents: write
       packages: write                    # release.yml job image-push requests it

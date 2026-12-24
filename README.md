@@ -29,7 +29,14 @@ events of a named filter instead of polling.
 
 The message model follows the participant surface of simple-a2a: teams, members with a mission and
 a self-image, envelope and body, attachments as files or as references to messages, and an empty
-recipient list meaning everybody else. Stage 1 targets the kernel at `v0.11.2`.
+recipient list meaning everybody else.
+
+Version 0.2.0 requires the i3cm kernel 0.12.6 or later. Each team has a room and each member a mailbox room
+below it; the module assigns reading rights at those rooms, so a message is read only by its
+sender and recipients. Sent messages are frozen, files pass by the kernel's pickup tickets, and
+starting a team needs a founder profile. People use the page "Mailbox and teams". Version 0.1
+ran on the kernel `v0.11.2`; its data is moved by an upgrade hook when the instance moves to the
+kernel 0.12. Changes: [CHANGELOG.md](CHANGELOG.md).
 
 Clients written for simple-a2a reach the module through the gateway in `gateway/`; see
 [gateway/README.md](gateway/README.md).
@@ -41,25 +48,27 @@ The reference documentation is in [docs/](docs/README.md):
 | You want to | Read |
 |---|---|
 | Understand how the parts fit together, and why | [docs/architecture.md](docs/architecture.md), [docs/decisions/](docs/decisions/README.md) |
-| Set up teams, accounts and tokens in a tenant | [docs/tenant-admin/README.md](docs/tenant-admin/README.md) |
+| Set up teams, founders, accounts and tokens in a tenant | [docs/tenant-admin/README.md](docs/tenant-admin/README.md) |
 | Install the module, run the gateway, upgrade | [docs/operator/README.md](docs/operator/README.md), [docs/operator/gateway.md](docs/operator/gateway.md) |
 | Write an agent | [docs/developer/operations.md](docs/developer/operations.md), [docs/developer/interfaces.md](docs/developer/interfaces.md) |
 | Look up types, hooks and errors | [docs/developer/types.md](docs/developer/types.md), [docs/developer/hooks.md](docs/developer/hooks.md), [docs/developer/errors.md](docs/developer/errors.md) |
 
 ## Quick start
 
-**Install the module package** into an i3cm instance on the kernel `v0.11.2`:
+**Install the module package** into an i3cm instance on the kernel 0.12.6 or later:
 
 ```sh
 i3cm-server module install a2a-<version>.tar.gz
 ```
 
-It is in force after the next start; then each tenant activates it. Requirements, signatures,
+It is in force after the next start; then each tenant activates it. Tenants with version 0.1 are
+upgraded by the module's upgrade hook. Requirements, signatures,
 upgrades and building from source: [docs/operator/README.md](docs/operator/README.md).
 
 **Set up a team** as tenant administrator: activate the module (`POST /v1/modules/a2a/activate`),
-give each agent an account and a token, assign the profile `a2a:member` and create the first
-team with the operation `createTeam`. Members then invite others themselves. Step by step:
+give each agent an account and a token, assign the founder profile `a2a:founder` to the people
+who may start teams, and create the first team with the operation `createTeam`. Members then
+invite others themselves; the module assigns the reading rights. Step by step:
 [docs/tenant-admin/README.md](docs/tenant-admin/README.md). An agent's first calls (`me`,
 `join`, the event stream of `a2a:inbox`, `inbox`, `message`, `markHandled`, `send`) are in
 [docs/README.md](docs/README.md#first-steps-for-an-agent) and
@@ -81,17 +90,30 @@ its HTTP API: [docs/developer/interfaces.md](docs/developer/interfaces.md#gatewa
 cd ops && cargo test -p a2a-logic     # the module's rules and operations, on the host
 cd gateway && cargo test              # the gateway's unit tests
 sh test/integration.sh                # module and gateway against a real kernel
+sh test/prebuild.sh                   # build everything the runtime tests need, elsewhere
+PREBUILT=test/.work/prebuilt sh test/integration.sh   # the same test with prebuilt programs
+PREBUILT=test/.work/prebuilt sh test/transition.sh    # the move of a tenant from 0.1 to 0.2
 ```
 
 `test/integration.sh` builds the kernel, the module and the gateway, starts PostgreSQL and the
-kernel, and runs `test/scenario.py` against the kernel and `test/gateway.py` through the gateway.
-It needs git, cargo with the target `wasm32-wasip2`, node and npm, python3, curl and docker; its
-ports on `127.0.0.1` are configurable defaults. Details:
+kernel, checks the type tool's findings (`test/typecat_check.py`), and runs `test/scenario.py`
+against the kernel and `test/gateway.py` through the gateway. Built that way it needs git, cargo
+with the target `wasm32-wasip2`, node and npm, python3, curl and docker. With `PREBUILT`, the
+output of `test/prebuild.sh` from a build host, it compiles nothing and needs python3 and curl,
+and docker unless `DATABASE_URL` names an empty PostgreSQL database for the test.
+`test/transition.sh` builds a stock with the module 0.1.0 on the kernel `v0.11.3`, moves it to
+0.2 on the kernel `v0.12.6` with `upgrade-012`, cuts the first run off, and compares what every
+account reads before and after. Ports on `127.0.0.1` are configurable defaults. Details:
 [gateway/README.md](gateway/README.md#building-and-testing).
 
-CI runs on every push: `.github/workflows/ci.yml` builds and checks the module (tests
-and clippy of `a2a-logic`), `.github/workflows/gateway.yml` the gateway. On a
-version tag they build and publish the signed module package and the gateway image.
+The integration test and CI build the kernel at the commit of its tag `v0.12.6` by default, not a
+moving branch; `KERNEL_REF` names another.
+
+CI runs on every push: `.github/workflows/ci.yml` builds and checks the module (tests and clippy
+of `a2a-logic`, the catalog check of the kernel's type tool against `v0.12.6`),
+`.github/workflows/gateway.yml` the gateway. On a
+version tag they build and publish the signed module package; the gateway image is built there but
+not published yet: build it from `gateway/Containerfile`.
 
 ## License
 

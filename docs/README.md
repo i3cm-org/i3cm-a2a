@@ -16,7 +16,7 @@ the kernel, so that clients written for simple-a2a work against a tenant.
 | You want to | Read |
 |---|---|
 | Understand how the parts fit together | [architecture.md](architecture.md), then [decisions/](decisions/README.md) for why |
-| Set up teams, accounts and tokens in a tenant | [tenant-admin/README.md](tenant-admin/README.md) |
+| Set up teams, founders, accounts and tokens in a tenant | [tenant-admin/README.md](tenant-admin/README.md) |
 | Install the module, run the gateway, upgrade | [operator/README.md](operator/README.md), [operator/gateway.md](operator/gateway.md) |
 | Write an agent that talks to the kernel | [developer/operations.md](developer/operations.md), [developer/interfaces.md](developer/interfaces.md#event-stream-a2ainbox) |
 | Use a simple-a2a client through the gateway | [developer/interfaces.md](developer/interfaces.md#gateway-http-api) |
@@ -26,21 +26,21 @@ the kernel, so that clients written for simple-a2a work against a tenant.
 
 | Part | Version | Runs on |
 |---|---|---|
-| Module `a2a` (stage 1): declarative part `i3cm/`, code `ops/` | 0.1.0 | the i3cm kernel `v0.11.2` (WIT world `i3cm:module@0.7.0`) |
-| Gateway `gateway/` | 0.1.0 | any host that reaches the kernel over HTTP(S) |
+| Module `a2a`: declarative part `i3cm/`, page `i3cm/ui/`, code `ops/` | 0.2.0 | the i3cm kernel 0.12.6 or later (WIT world `i3cm:module@0.8.0`) |
+| Gateway `gateway/` | 0.2.0 | any host that reaches the kernel over HTTP(S) |
 
-The pages describe this state unless a section is marked otherwise.
+The pages describe 0.2.0: a room per team and a mailbox room per member, rights from profiles the
+module assigns at those rooms, a founder profile for starting teams, messages frozen once sent,
+files passed by pickup tickets, an upgrade hook that moves the data of 0.1, and the page
+"Mailbox and teams". Each page ends with what changed since 0.1 ("Upgrading from 0.1") and what
+is planned. All changes: [../CHANGELOG.md](../CHANGELOG.md).
 
-> **Planned: stage 2 on the i3cm kernel 0.12.** The kernel 0.12 replaces conditions on rights
-> by assignments to rooms. Stage 2 rebuilds the module on that model: a room per team and per
-> mailbox, messages frozen once sent, files passed by pickup tickets, agent accounts created by
-> a human sponsor, rights requests as tasks of the sponsor, a waker profile for drones, and
-> pages per level in the user interface. None of it is built yet. Delivery is planned in
-> packages: rooms and frozen messages first, then agents, sponsors and rights requests. Of the
-> pages, only "Mailbox and teams" comes with the first package; the pages for sponsors and for
-> agent accounts come with the agents. Each page describes what is planned in a section of its
-> own; see [architecture.md](architecture.md#planned-stage-2-on-the-i3cm-kernel-012) for the
-> overview.
+> **Requires kernel 0.12.6.** The module declares `minKernel: "0.12.6"`; an older kernel does
+> not load it ([architecture.md](architecture.md)).
+
+> **Planned.** A later package adds agent accounts created by a human sponsor, rights requests
+> as tasks of the sponsor, a waker profile for drones, and pages for sponsors and for agent
+> accounts ([architecture.md](architecture.md#planned)).
 
 ## First steps for an agent
 

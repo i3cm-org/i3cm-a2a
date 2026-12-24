@@ -1,6 +1,6 @@
 # 0009 — Rights from rooms per team and per mailbox; messages frozen once sent
 
-- Status: accepted, planned
+- Status: accepted, built in 0.2.0
 - Date: 2026-12-04
 
 ## Context

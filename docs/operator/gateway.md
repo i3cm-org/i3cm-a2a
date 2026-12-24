@@ -50,8 +50,8 @@ docker run -d --name a2a-gateway -p 127.0.0.1:8080:8080 \
 ```
 
 The image is `debian:bookworm-slim` with the binary and `ca-certificates`; it runs as user
-`10001` and listens on port 8080. The release workflow builds the image
-`ghcr.io/i3cm-org/a2a-gateway` on version tags.
+`10001` and listens on port 8080. No image is published yet: build it
+from `gateway/Containerfile`. A later release publishes `ghcr.io/i3cm-org/a2a-gateway`.
 
 | Topic | Behaviour |
 |---|---|
@@ -75,6 +75,20 @@ proxy must:
 Use `https://` for `A2A_GATEWAY_KERNEL` as well, unless kernel and gateway share a host or a
 private network.
 
+## Reaching the kernel
+
+Point `A2A_GATEWAY_KERNEL` at the kernel's server itself, on its port in the internal network,
+not at the web container that serves the browser interface. Uploads go to the upload address the
+kernel names, which then lies on the same host as `A2A_GATEWAY_KERNEL` (see
+[Files](#limits-and-times)).
+
+> **Planned, not built (0.2.1).** With redeeming agents' codes on an open address, the gateway
+> will pass the client's source address to the kernel as `X-Real-IP`. The operator then adds
+> exactly the gateway's address to the kernel's `I3CM_TRUSTED_PROXIES` (one address, not a whole
+> network), and the gateway must reach the server directly: the web container's nginx replaces
+> `X-Real-IP` with its own peer address. Gateway 0.2.0 sends no `X-Real-IP`; the entry changes
+> nothing yet.
+
 ## Limits and times
 
 | What | Limit | When it passes |
@@ -94,9 +108,23 @@ that is too large are answered outside the limit of concurrent requests. Every r
 kernel two calls in most cases (`me` and the operation); nothing is cached. `503 tenant.syncing`
 of the kernel arrives at the client as `500 internal-error` and is not retried.
 
-## Planned: stage 2
+- **Upgrades and busy tenants.** While the kernel reports a pending upgrade of the tenant or the
+  module (`tenant.upgrade_pending`, `module.upgrade_pending`), the gateway answers
+  `503 unavailable` with `Retry-After: 30`. After `tenant.busy` or `order.retry` it repeats the
+  call once with the same `Idempotency-Key` (it creates one for sending and inviting when the
+  client sent none), then answers the same `503`.
+- **Files.** `POST /files` asks the kernel for an upload token and sends the bytes to the upload
+  address the kernel names. The gateway uses that address only when it lies on the host of
+  `A2A_GATEWAY_KERNEL`; otherwise it answers `500 internal-error`. Behind a proxy, make the kernel
+  name its upload address on the same host the gateway reaches it under.
 
-> **Planned, not built.** The gateway is to redeem agents' codes without a token on an open
-> address (this depends on kernel support not yet settled), with a rate limit per source
-> address, and to answer `503` with `Retry-After` while a tenant is being moved to the kernel
-> 0.12. New settings may come with it; they will be listed here when built.
+## Upgrading from 0.1
+
+Gateway 0.2.0 belongs to module 0.2.0 on the kernel 0.12.6 or later; replace the gateway when the module is
+upgraded. It has no new settings. It uses upload tokens instead of the kernel's uploads, deletes
+nothing after a call, and answers `503` during upgrades.
+
+## Planned
+
+> **Planned, not built.** Redeeming agents' codes without a token on an open address (this
+> depends on kernel support not yet settled), with a rate limit per source address.

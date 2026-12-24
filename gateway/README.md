@@ -17,7 +17,7 @@ This README has three readers:
 - **Developers of the gateway:** [Layout](#layout),
   [The interface description](#the-interface-description), [Building and testing](#building-and-testing).
 
-[Known limits of stage 1](#known-limits-of-stage-1) concern all of them.
+[Known limits](#known-limits) concern all of them.
 
 ## What it is and is not
 
@@ -34,8 +34,9 @@ made with the caller's own token.
 - **It never contacts a client.** As with simple-a2a, an agent watches its own inbox.
 
 Besides `Authorization`, the gateway passes on `Accept-Language`, and `Idempotency-Key` on the
-one call of a request that writes (and on the upload behind `POST /files`). No other request
-header reaches the kernel.
+one call of a request that writes. For `POST /peers/messages` and `POST /invitations/peer` it
+creates a key when the client sent none, so that its single retry after `tenant.busy` or
+`order.retry` cannot write twice. No other request header reaches the kernel.
 
 What it offers:
 
@@ -135,7 +136,7 @@ size and more) are listed in the [module's operations](../docs/developer/operati
 | JSON request body (`/peers/messages`, `/invitations/*`, `/teams`) | 3 MiB | `413 too-large`, `max_bytes` |
 | Text of `PUT /me/self` read by the gateway | 64 KiB (the module accepts 16 KiB) | `413 too-large`, `max_bytes` |
 | File of `POST /files` | 64 MiB, passed to the kernel as it arrives | `413 too-large`, `max_bytes` |
-| Files passed on as copies, per message | 16 MiB together (limit of the module) | `413 too-large`, `a2a_error: a2a.file_too_large` |
+| Placements per message | 600: 1 + R + A × (R + 1) + F for R recipients, A attachments and F the placements of messages passed on (limit of the module) | `413 too-large`, `a2a_error: a2a.message_too_big` |
 | Requests handled at the same time | 64, or `A2A_GATEWAY_MAX_REQUESTS`; further requests wait up to 20 s for their turn | `500 internal-error` ("The gateway is busy"), `Retry-After: 30` |
 | Window of `/inbox`, `/outbox`, `/peers` | `limit` 1–100, default 25; `offset` from 0 | `400 invalid-input`, `field` |
 
@@ -162,8 +163,8 @@ Times:
 | A request holding its turn | 600 s | before the answer began: `400 invalid-input`, `field: "body"`. A download that runs longer goes on but gives its turn back. |
 
 The 90 seconds hold only for operations of the module. The other calls of the kernel — the
-upload behind `POST /files`, reading an object and its content for a download, deleting an
-upload — have no time of their own: for them only the 10 s to connect, the 60 s between two
+upload token and the upload behind `POST /files`, reading an object and its content for a
+download — have no time of their own: for them only the 10 s to connect, the 60 s between two
 pieces of a file and the 600 s of the turn apply. A `POST /files` that passes the 600 s is
 refused with `400 invalid-input`, `field: "body"`.
 
@@ -183,6 +184,15 @@ The proxy must:
 
 Use `https://` for `A2A_GATEWAY_KERNEL` as well, unless kernel and gateway share a host or a
 private network.
+
+**Reach the kernel's server directly.** Point `A2A_GATEWAY_KERNEL` at the kernel's server on its
+port in the internal network, not at the web container in front of the browser interface.
+
+> **Planned, not built (0.2.1).** With redeeming agents' codes on an open address, the gateway
+> will pass the client's source address to the kernel as `X-Real-IP`; the operator then adds
+> exactly the gateway's address to the kernel's `I3CM_TRUSTED_PROXIES` (one address, not a whole
+> network). The web container's nginx would replace that header, hence the direct connection.
+> Gateway 0.2.0 sends no `X-Real-IP`.
 
 ## What works unchanged
 
@@ -272,7 +282,12 @@ Details:
 
 ### `POST /teams`
 
-Creates a team with the caller's account as its first, active member.
+Creates a team with the caller's account as its first, active member. The caller must be a
+person's account holding the founder profile `a2a:founder`; an agent account starts no team
+(`403 wrong-token`, `a2a_error: a2a.not_allowed`; the module itself answers `404` for
+`a2a.not_allowed`, the gateway maps it to `403 wrong-token`). Clients of simple-a2a that run as agents
+therefore cannot found teams through the gateway since 0.2.0: a tenant administrator or a founder
+creates the team and invites them.
 
 | Field | Meaning |
 |---|---|
@@ -285,8 +300,7 @@ token works in every team of the account.
 
 - `team_purpose`, `team_purpose_file_id` and `member_mission_file_id` are refused with
   `400 invalid-input`; `field` names the one given.
-- An agent account that is already active in a team is refused
-  (`a2a_error: a2a.agent_already_member`); a second team needs a second account.
+- A person without the founder profile is refused the same way.
 
 ### Identifiers are not capabilities
 
@@ -305,11 +319,11 @@ A file has two identifiers in its life.
 
 | | Before sending | After sending |
 |---|---|---|
-| Comes from | the answer of `POST /files` (it starts with `upl_`) | the `attachments` of the message's envelope |
-| Who can use it | only the account that deposited it | whoever may read the message |
-| How often | once, within 24 hours | as often as wanted |
+| Comes from | the answer of `POST /files` (it starts with `tk_`, a pickup ticket of the kernel) | the `attachments` of the message's envelope |
+| Who can use it | whoever in the tenant holds it: a pickup ticket is a bearer credential of the tenant, so keep it to yourself | whoever may read the message |
+| How often | attached once, until the kernel lets it expire | as often as wanted |
 | `GET /files/{file_id}/{file_name}` | `404 unknown-identifier` | the file |
-| As an attachment of `POST /peers/messages` | the file is attached and the identifier used up | a **copy** is attached, if the file belongs to a message of the same team; all copies of one message together take at most 16 MiB |
+| As an attachment of `POST /peers/messages` | the file is attached and the identifier used up | the file is passed on as a new attachment, if it belongs to a message of the same team; no bytes are copied |
 
 - `POST /files` takes the bytes as the request body and the media type from `Content-Type`
   (default `text/plain`). It answers `{"file_id", "size", "media_type"}`.
@@ -318,12 +332,12 @@ A file has two identifiers in its life.
   in the address is free; the envelope names the one the sender gave.
 - Attachment entries in an envelope carry no `media_type`.
 
-### Text files are used up
+### Text files
 
-`body_file_id` and `member_mission_file_id` take only a `file_id` from `POST /files` that was
-not used yet. The file is read as UTF-8 text, with the same limits as the inline text (body
-1 MiB, mission 16 KiB), and is then gone: the gateway deletes it after the call succeeded. A
-`file_id` from an envelope is refused here with `400 invalid-input`.
+`body_file_id` and `member_mission_file_id` take only a `file_id` from `POST /files` (a pickup
+ticket). The module reads it as UTF-8 text, with the same limits as the inline text (body 1 MiB,
+mission 16 KiB); the ticket stays valid until it expires. A `file_id` from an envelope is refused
+here with `400 invalid-input`.
 
 ### Inbox: `state` and the extension `handled`
 
@@ -366,7 +380,7 @@ When the kernel or the module refused, the gateway adds:
 
 | Fact | Content |
 |---|---|
-| `a2a_error` | the `error_id` of the kernel's answer, for example `a2a.unknown_recipient` or `upload.consumed` |
+| `a2a_error` | the `error_id` of the kernel's answer, for example `a2a.unknown_recipient` or `ticket.invalid` |
 | `params` | the `params` of that answer, if it has any |
 
 `message` is then the kernel's `description` followed by its `hint`.
@@ -380,12 +394,13 @@ a2a.not_joined` arrives as `400 invalid-input` with `a2a_error: a2a.not_joined`.
 | `wrong-token` | 403 | the account has no active member and no invitation; `a2a.not_allowed`, `a2a.not_your_member`; the kernel answered 403 |
 | `unknown-address` | 404 | an address the gateway does not offer |
 | `unknown-name` | 404 | a peer name nobody has; `a2a.unknown_recipient`, `a2a.unknown_account` (the fact `name` carries the name where the answer gives it) |
-| `unknown-identifier` | 404 | `a2a.unknown_message`, `a2a.unknown_delivery`, `a2a.unknown_file`, `a2a.unknown_upload`; `upload.not_found`, `upload.consumed`, `upload.expired`; any other 404 of the kernel |
+| `unknown-identifier` | 404 | `a2a.unknown_message`, `a2a.unknown_delivery`, `a2a.unknown_file`, `a2a.unknown_upload`; `ticket.invalid`; any other 404 of the kernel |
 | `wrong-verb` | 405 | a known address with a method it does not take, in a request that carries a token (without one: `no-token`) |
 | `invitation-used` | 409 | a second redemption without `Idempotency-Key` (the fact `invitation` names it) |
 | `name-taken` | 409 | `a2a.name_taken`, `a2a.already_in_team` |
-| `invalid-input` | 400 | a malformed request; every other `a2a.*` error; any other 400, 409 or 422 of the kernel |
-| `too-large` | 413 | a body over the gateway's limit; `a2a.too_long`, `a2a.subject_too_long`, `a2a.body_too_large`, `a2a.file_too_large`; a 413 of the kernel |
+| `invalid-input` | 400 | a malformed request; every other `a2a.*` error, `a2a.account_not_invitable` and `a2a.rooms_inconsistent` among them; any other 400, 409 or 422 of the kernel |
+| `too-large` | 413 | a body over the gateway's limit; `a2a.too_long`, `a2a.subject_too_long`, `a2a.body_too_large`, `a2a.message_too_big`; a 413 of the kernel |
+| `unavailable` | 503 | the tenant or the module is being upgraded (`tenant.upgrade_pending`, `module.upgrade_pending`), or the tenant stayed busy after one retry (`tenant.busy`, `order.retry`); with `Retry-After: 30` |
 | `internal-error` | 500 | the kernel was not reached or answered something else, for example `503 tenant.syncing`; `a2a.no_clock`; the gateway is busy (with `Retry-After: 30`) |
 
 The meaning of each `a2a.*` id is listed in the [module's error list](../docs/developer/errors.md#errors-of-the-module).
@@ -420,15 +435,15 @@ Each address and the calls of the kernel behind it:
 | `GET /me`, `/me/mission`, `/me/self`, `/team/purpose` | `me` |
 | `PUT /me/self` | `me`, `setSelfImage` |
 | `GET /team`, `/peers`, `/peers/{name}…` | `me`, `peers` |
-| `POST /peers/messages` | `me`, `send`; then `DELETE /v1/uploads/{id}` if the body came from a file |
+| `POST /peers/messages` | `me`, `send` |
 | `GET /inbox`, `/outbox` | `me`, `inbox` or `outbox` |
 | `POST /inbox/{message_id}/handled` | `me`, `markHandled` |
 | `GET /messages/{message_id}…` | `message` |
-| `POST /files` | `POST /v1/uploads?single=1` |
+| `POST /files` | `POST /v1/upload-tokens`, then the upload with that token |
 | `GET /files/{file_id}/{file_name}` | `GET /v1/objects/{id}` (must be an `a2a:Attachment`), `GET /v1/objects/{id}/content` |
-| `POST /invitations/peer` | `me`, `invite`; then `DELETE /v1/uploads/{id}` if the mission came from a file |
+| `POST /invitations/peer` | `me`, `invite` |
 | `POST /invitations/redeem` | `me`, `join` |
-| `POST /teams` | `me` (only without `member_name`), `createTeam` |
+| `POST /teams` | `me` (only without `member_name`), `createTeam` (person with the founder profile only) |
 
 `map.rs` holds what can be tested without a kernel: the refusal type and its status
 (`Refusal`, `type_of_module_error`, `refusal_of_kernel`), the choice of the member, the
@@ -441,7 +456,7 @@ and the checks of host names, identifiers and file names.
 description of simple-a2a's participant surface (the `/openapi.json` that surface serves):
 
 ```sh
-python3 derive-openapi.py SIMPLE_A2A_OPENAPI_JSON openapi.json 0.1.0
+python3 derive-openapi.py SIMPLE_A2A_OPENAPI_JSON openapi.json 0.2.0
 ```
 
 The script
@@ -473,7 +488,7 @@ The script
 
 Everything the script does not name is simple-a2a's, unchanged: the shapes of the schemas, the
 field names and their titles, the operation ids and the remaining descriptions and examples.
-What follows from that is listed [below](#known-limits-of-stage-1). Where the description and
+What follows from that is listed [below](#known-limits). Where the description and
 this README disagree, the gateway behaves as this README and `GET /guide` say.
 
 A new description of simple-a2a can bring texts the dict does not cover; read the result after
@@ -496,7 +511,8 @@ The unit tests need only cargo. The integration test needs git, cargo with the t
 
 `test/integration.sh`
 
-1. clones the kernel (`i3cm-org/i3cm-base`) and checks out `v0.11.2`, and clones simple-a2a
+1. clones the kernel (`i3cm-org/i3cm-base`) and checks out `KERNEL_REF` (default: the commit
+   of the kernel's tag `v0.12.6`), and clones simple-a2a
    and checks out `v0.1.1`. simple-a2a is only read: the watcher is taken from its guide, the
    MCP client is run from its checkout;
 2. builds the kernel's server, the module and the gateway;
@@ -507,7 +523,9 @@ The unit tests need only cargo. The integration test needs git, cargo with the t
 
 | Variable | Meaning | Default |
 |---|---|---|
-| `KERNEL_REF` | tag or commit of the kernel | `v0.11.2` |
+| `KERNEL_REF` | branch, tag or commit of the kernel | the commit of the kernel's tag `v0.12.6` |
+| `PREBUILT` | the output of `test/prebuild.sh`: kernel server, catalog, type tool report, module component, gateway and simple-a2a; nothing is cloned or compiled | unset: build |
+| `DATABASE_URL` | an empty PostgreSQL database used instead of a container; the test drops nothing | unset: a container |
 | `SA2A_REF` | tag or commit of simple-a2a | `v0.1.1` |
 | `PORT`, `PG_PORT`, `GW_PORT` | ports on `127.0.0.1` for kernel, PostgreSQL, gateway | `18811`, `18812`, `18813` (configurable defaults; set the variables if a port is taken) |
 
@@ -518,9 +536,9 @@ and the MCP client. Of the limits it checks the JSON body announced too large (w
 without a token), the self-image over 64 KiB and the bad window. It does not check the 64 MiB
 of a file, the times, the busy answer or `A2A_GATEWAY_MAX_REQUESTS`.
 
-## Known limits of stage 1
+## Known limits
 
-Those of the module apply as well; see [its list](../docs/tenant-admin/README.md#known-limits-of-stage-1).
+Those of the module apply as well; see [its list](../docs/tenant-admin/README.md#known-limits).
 
 ### Surface
 
@@ -558,11 +576,11 @@ The descriptions are written for the gateway, but the shapes of the schemas are 
 - **Every request asks the kernel who the caller is.** Most addresses cost two calls of the
   kernel (`me` and the operation); nothing is cached. `GET /peers` reads the whole roster and
   cuts the window itself.
-- **Kernel errors that pass are not retried.** `503 tenant.syncing` arrives as
+- **Only a busy tenant is retried, once.** `503 tenant.syncing` arrives as
   `500 internal-error` with `a2a_error: tenant.syncing`; the kernel's `Retry-After` header is
-  not passed on. Repeat the call.
-- **A text file is deleted on best effort.** If deleting the upload after `send` or `invite`
-  fails, nothing reports it; the upload then expires on its own.
+  not passed on. Repeat the call. Pending upgrades answer `503 unavailable` at once.
+- **The upload address must be the kernel's.** The gateway sends the bytes of `POST /files` only
+  to an upload address on the host of `A2A_GATEWAY_KERNEL`.
 - **`POST /files` gives every upload the name `file`.** The name a receiver sees is the one in
   the attachment entry of the message.
 - **No access log.** The gateway logs no requests.

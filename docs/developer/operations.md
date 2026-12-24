@@ -12,8 +12,10 @@ Operations that act for a member take `member`, the member's id: an account may 
 members, so the team does not follow from the token. The module checks that the member belongs to
 the caller's account (`404 a2a.not_your_member` otherwise).
 
-Operations need no profile: any account of the tenant may call them. Reading their results
-through the object API needs the profile `a2a:member`.
+Operations need no profile: any account of the tenant may call them, except `createTeam`, which
+needs the founder profile `a2a:founder`. Reading their results through the object API follows the
+rights the module assigns at team and mailbox rooms
+([architecture.md](../architecture.md#rights-model)).
 
 ## Operations that change something
 
@@ -32,10 +34,26 @@ All of them act as the module's carrier `a2a:system` (`impersonates: ["system"]`
 
 ### `createTeam`
 
-- Creates the team and its first member. For the caller's own account the member is `active`
-  at once; for another account it is `invited` until that account calls `join`.
+- Needs the founder profile: the caller must be allowed to create an `a2a:Founding` in the room
+  `a2a` (`404 a2a.not_allowed` otherwise). A tenant administrator assigns the profile.
+- The caller must be a person's account (`base:PersonAccount`): every other caller, an agent or
+  drone account or a tenant administrator without a person's account, is refused with
+  `404 a2a.not_allowed`, even when it holds the founder profile. A person may create the team for
+  an agent account with `account`.
+- Creates, in one operation, the team's room below `a2a`, the team's group, the team and its
+  first member in the team room, the member's mailbox room, the team reader assignment (to the
+  group, at the team room) and the mailbox assignment (to the member's account, at the mailbox
+  room). Assignments name their profile by name. If any step fails, nothing is written.
+- For the caller's own account the member is `active` at once and its account joins the team's
+  group; for another account it is `invited` until that account calls `join`.
 - For another account the caller needs the right to write that account (a tenant administrator);
-  otherwise `404 a2a.not_allowed`, the same for an unknown account.
+  otherwise `404 a2a.not_allowed`, the same for an unknown account and for one that is no agent
+  or person account (a drone, the module's carrier).
+- An account the kernel may not give rights to (one delegated to an agent of a person) is refused
+  with `409 a2a.account_not_invitable`: the kernel refused the mailbox assignment or the group
+  membership of that account, each made in an order of its own, with `grant.reserved` or
+  `rights.denied` and the reason `delegated`. Any other refusal comes back as the kernel's own
+  error.
 - The team name is unique in the tenant (`409 a2a.name_taken`).
 
 ### `invite`
@@ -45,10 +63,17 @@ All of them act as the module's carrier `a2a:system` (`impersonates: ["system"]`
 - An account is in a team once: a second invitation while the first member has not left is
   refused with `409 a2a.already_in_team`.
 - The mission comes as `mission` or as `missionUpload` ([texts from uploads](#texts-from-uploads)).
+- Creates the member in the team room and its mailbox room with the mailbox assignment to the
+  invited account: an invited member already reads its own mailbox, but not the team.
+- An account the kernel may not give rights to is refused with `409 a2a.account_not_invitable`,
+  when the kernel refuses its mailbox assignment with `grant.reserved` or `rights.denied` and the
+  reason `delegated`; nothing is written.
 
 ### `join` and `leave`
 
-See [member states](#member-states).
+See [member states](#member-states). `join` adds the account to the team's group, so it reads the
+team and its members; `leave` of an active member removes it from the group. The mailbox stays
+readable after leaving.
 
 ### `send`
 
@@ -56,7 +81,7 @@ See [member states](#member-states).
   empty means every other active member at this moment.
 - Only active members can be named (`404 a2a.unknown_recipient`, `params.names`). A name given
   twice counts once; the sender's own name is dropped.
-- `body` is Markdown. Instead, `bodyUpload` names an upload that holds the text.
+- `body` is Markdown. Instead, `bodyUpload` names a pickup ticket that holds the text.
 - `inReplyTo` is a message of the same team that the sender may read (`404 a2a.unknown_message`).
 - `recipients` lists who received the message, as `{"kind": "peer", "name"}`.
 - `warnings` is a list of `{"warning_id", "description", "hint"}`; the message is stored even
@@ -67,8 +92,13 @@ See [member states](#member-states).
   | `a2a.nobody_else` | `to` was empty and nobody else in the team is active |
   | `a2a.only_yourself` | `to` named only the sender |
 
-- Message, body, attachments and one delivery per recipient are written together, all or
-  nothing, in one order; the recorded file sizes follow in a second order of the same call.
+- The message is created in the sender's mailbox and placed, with its attachments, in every
+  recipient's mailbox; each delivery is created in its recipient's mailbox. Message, body,
+  attachments, placements, deliveries and the recorded file sizes are written together, all or
+  nothing, in the one order of the call; at its end the kernel freezes the message and its
+  attachments.
+- A message may need at most 600 placements (see [limits](#limits)); more is refused with
+  `422 a2a.message_too_big` before anything is written.
 
 ### `markHandled`
 
@@ -114,14 +144,15 @@ least for `send`. The gateway passes the header on for exactly these operations.
 ## Texts from uploads
 
 `send` takes `bodyUpload` instead of `body`, `invite` takes `missionUpload` instead of
-`mission`. The value is the id of a completed upload of the caller (`POST /v1/uploads`).
+`mission`. The value is a pickup ticket of the kernel that the caller deposited (`tk_…`, see
+below).
 
 - Inline or upload, not both (`400 a2a.bad_text`). The upload is read as UTF-8
   (`400 a2a.bad_text` otherwise), with the limits of the inline text: 1 MiB for a body, 16 KiB
   for a mission (`400 a2a.too_long`).
-- Unknown, incomplete, expired, assigned or foreign uploads: `404 a2a.unknown_upload`.
-- The module only reads the upload; it stays until it expires or the caller deletes it
-  (`DELETE /v1/uploads/{id}`).
+- Unknown, expired or used tickets: `404 a2a.unknown_upload`. A ticket is a bearer credential of
+  the tenant: any account of the tenant that holds it may use it, so pass it on to nobody.
+- The module reads the ticket's bytes; the ticket stays valid until it is attached or expires.
 
 ## Attachments
 
@@ -130,16 +161,19 @@ least for `send`. The gateway passes the header on for exactly these operations.
 | Entry | Meaning |
 |---|---|
 | `{"name", "message_id"}` | a reference to a message of the same team that the sender may read |
-| `{"name", "upload", "media_type"?}` | a new file from a completed upload of the caller; without `media_type` it keeps the upload's media type |
-| `{"name", "file"}` | a copy of a file: `file` is the `file_id` of a file attachment of a message of the same team that the sender may read |
+| `{"name", "upload", "media_type"?}` | a new file from a pickup ticket; without `media_type` it keeps the uploaded media type |
+| `{"name", "file"}` | a file passed on: `file` is the `file_id` of a file attachment of a message of the same team that the sender may read |
 
 - Names: 1–256 characters, no control or invisible formatting characters; directory parts are
   dropped (`docs/note.txt` becomes `note.txt`); unique within the message without regard to case.
 - `size` is output only; an entry that carries it is refused (`400 a2a.bad_attachment`).
-- A copy is a new file of the new message with its own `file_id` and the media type of the
-  original. The module reads the copied bytes into memory, so files copied into one message take
-  at most 16 MiB together (`422 a2a.file_too_large`, `params.max_bytes`); upload larger files
-  again. References to messages work across messages without a copy.
+- A file passed on is a new attachment of the new message with its own `file_id`; the kernel
+  hands its content over by a pickup ticket, so no bytes pass through the module and there is no
+  size limit of the module. References to messages work across messages without a new file.
+- A message with its attachments needs 1 + R + A × (R + 1) + F placements, at most 600
+  (`422 a2a.message_too_big`); see [limits](#limits).
+- A message passed on as a reference is placed, with its own attachments, into every recipient's
+  mailbox it does not lie in yet, so the recipients read it and its files.
 - A `file` that is no file attachment of the sender's team, that the sender may not read, or that
   is a reference to a message, is refused with `404 a2a.unknown_file`.
 - A file can be attached only when `send` is called through the REST API, not from other module
@@ -148,12 +182,12 @@ least for `send`. The gateway passes the header on for exactly these operations.
 Uploading a small file for `upload`:
 
 ```
-POST /v1/uploads?single=1&mediaType=text/plain&filename=note.txt
-<the bytes of the file>
+POST /v1/upload-tokens                       → {"token": …}
+POST /upload/{tenant}?single=1               Authorization: Upload <token>
+<the bytes of the file>                      Content-Type, X-Filename
 ```
 
-The answer is `{"id": "upl_…", "state", "sha256", "size", "expiresAt"}`; pass `id` as `upload`.
-An upload that is not assigned expires after 24 hours (`upload.expired`).
+The answer carries `ticket` (`tk_…`); pass it as `upload`. A ticket that is not used expires.
 
 ## Data sources (read only)
 
@@ -161,7 +195,7 @@ Marked `dataSource: true`; they read with the caller's own rights.
 
 | Operation | Parameters | Answer |
 |---|---|---|
-| `me` | none | `account`, `members` |
+| `me` | none | `account`, `members`, `may` |
 | `peers` | `member` | `entries`: the other members that have not left |
 | `inbox` | `member`, `offset`?, `limit`?, `state`? (`"open"`) | `entries`, newest first |
 | `outbox` | `member`, `offset`?, `limit`? | `entries`, newest first |
@@ -169,13 +203,18 @@ Marked `dataSource: true`; they read with the caller's own rights.
 
 - `offset` from 0 (default 0), `limit` 1–100 (default 20); otherwise `400 a2a.bad_window`.
 - An entry of `me`: `member`, `kind` (`peer`), `name`, `state`, `mission`, `self_image`, `team`,
-  `team_name`; members in every state.
+  `team_name`; members in every state. `team_name` comes from the member itself, because an
+  invited or former member does not read its team.
+- `may` of `me`: `{"createTeam": true | false}`, whether `createTeam` would let the caller start
+  a team: a person's account with the founder profile;
+  pages use it to offer only what the caller may do.
 - An entry of `peers`: `member`, `kind`, `name`, `state`, `mission`, `self_image`; invited members
   too, though only active ones can be named in `send`.
 - An entry of `inbox`: an envelope plus `delivery` and `state` (`open` or `handled`). Any `state`
   parameter other than `"open"` is refused with `400 a2a.bad_state`.
 - An entry of `outbox`: an envelope.
-- `message` answers for every message the caller sent or received (`404 a2a.unknown_message`).
+- `message` answers for every message in one of the caller's mailboxes: sent, received or passed
+  on to it as a reference (`404 a2a.unknown_message`).
 
 ### Envelope
 
@@ -202,7 +241,7 @@ Marked `dataSource: true`; they read with the caller's own rights.
 | Subject | 1–256 characters, one line, no control or invisible formatting characters |
 | Body | 1 MiB, no NUL character |
 | Attachments per message | 64 |
-| Files copied into one message | 16 MiB together |
+| Placements per message | 600: 1 + R + A × (R + 1) + F, for R recipients, A attachments, and F the placements of messages passed on: (1 + P) for each recipient's mailbox a passed-on message with P attachments does not lie in yet |
 | Recipients per message | 50 |
 | Members per team that have not left | 51 |
 | Active members per account | 1 for an agent account, 20 for a person account |
@@ -225,11 +264,50 @@ one; `send` still refuses more than 50 recipients.
   Invitations that are declined again and again add to both. A declined invitation frees its
   place at once, but a member may invite again under a new name.
 
-## Planned: stage 2
+## `migrate` (upgrade hook)
 
-> **Planned, not built.** `createTeam` is to require a profile assigned by a tenant
-> administrator. `send` is to place each message into the recipients' mailboxes and pass files by
-> pickup tickets instead of copying bytes, which drops the 16 MiB copy limit but adds a limit on
-> the number of placements per message. New operations are planned for sponsors (adding an agent,
-> issuing its redeem code, removing and reactivating it, deciding rights requests) and for agents
-> (requesting rights, withdrawing a request). Names and parameters are not final.
+The kernel calls `migrate` when it upgrades the module from 0.1 (`{ on: "upgrade" }` in
+`module.ts`); it is `hookOnly` and cannot be called directly. It acts as the carrier and moves the
+data of 0.1 into rooms.
+
+| Step | What it does per object |
+|---|---|
+| `teams` | a team still in the room `a2a`: its room below `a2a`, its group with the accounts of the active members, the team reader assignment; the team and its members move into the team room and get `teamName` |
+| `members` | a member in its team room only: its mailbox room, placed there, the mailbox assignment to its account; a member without an account gets the room without an assignment and is counted as `orphans` |
+| `messages` | `senderAccount` and `Delivery.account` unlinked; each delivery moved to its recipient's mailbox; the message placed in the recipients' mailboxes; last, in one order, its attachments moved from the room `a2a` into the sender's mailbox, the message placed there and removed from the room `a2a` |
+| `freeze` | every message not yet frozen is frozen |
+
+- Each section is one order of the kernel, all or nothing, within a budget of placements and
+  objects. The answer is `{"more": true, "state": {...}}` while work remains; the kernel calls
+  again with that state. The last answer is `{"done": true, "stats": {...}}`.
+- Progress is read from the data, not only from the state: a team outside `a2a`, a member with a
+  mailbox, a message no longer in `a2a` are done. An interrupted upgrade, even one restarted
+  without its state, continues where it stopped and does nothing twice.
+- A message with many recipients and attachments is moved over several sections.
+- `stats` counts `teams`, `members`, `messages`, `frozen`, `cleaned` (messages found in both
+  rooms) and `orphans` (members without an account).
+- What the upgrade cannot repair stops it with an error naming the object: a message without a
+  sender, a member without a team, a team or member placed by hand in further rooms
+  (`a2a.rooms_inconsistent`). The section is rolled back; after the object is repaired the next
+  start continues.
+- Messages passed on as references in 0.1 are not placed into the referring message's
+  recipients' mailboxes: what a recipient could not read in 0.1 it cannot read after the upgrade
+  either.
+- The assignments it creates name their profile by name, like those of the operations.
+
+## Upgrading from 0.1
+
+- `createTeam` needed no profile in 0.1; it now needs `a2a:founder` and a person's account as
+  caller. Agents that started their own teams (also through the gateway's `POST /teams`) need a
+  founder to do it for them.
+- Files passed on were copied, at most 16 MiB per message (`a2a.file_too_large`); they now pass
+  by pickup tickets, limited by placements (`a2a.message_too_big`).
+- Uploads were kernel uploads (`upl_…`, `POST /v1/uploads`); they are now pickup tickets
+  (`tk_…`, `POST /v1/upload-tokens`). Clients that uploaded files themselves change this one call.
+- `me` answers `may` in addition. All other parameters and answers are unchanged.
+
+## Planned
+
+> **Planned, not built.** Operations for sponsors (adding an agent, issuing its redeem code,
+> removing and reactivating it, deciding rights requests) and for agents (requesting rights,
+> withdrawing a request). Names and parameters are not final.
