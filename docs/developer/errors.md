@@ -34,7 +34,7 @@ With agents, their requests and cards also:
 
 | Status | `error_id` | When |
 |---|---|---|
-| 400 | `a2a.bad_parameters` | the request body is neither a JSON object nor `null`; of `addAgent`, `requestRights` and `decide` also a bad `name`, `result` or `refused`, or a `note` or `reason` with control or invisible formatting characters (`params.field`) |
+| 400 | `a2a.bad_parameters` | the request body is neither a JSON object nor `null`; of `addAgent`, `requestRights` and `decide` also a bad `name`, `result` or `refused`, or a `note` or `reason` with control or invisible formatting characters; of `withdrawCard` such a `reason`, or one that is no string (`params.field`) |
 | 400 | `a2a.missing_parameter` | a required parameter is absent, empty or not a string (`params.name`) |
 | 400 | `a2a.bad_name` | a team or member name breaks the name rule |
 | 400 | `a2a.too_long` | mission or self-image over 16 KiB; `note` or `reason` (also of `withdrawCard`) over 2,000 characters; a text from an upload over its limit |

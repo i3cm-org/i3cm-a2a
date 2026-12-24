@@ -226,7 +226,9 @@ A person who leaves the team answers no more. Their open cards lose their tasks 
 Of two calls that exclude each other, such as an answer and a withdrawal, one succeeds and the other gets
 `409 a2a.changed`: nothing is written, repeat the call. It then goes through, or says what happened
 (`a2a.card_replaced`, `a2a.card_answered`). The error names ids and versions, not the state of a delivery. A
-new card and its recipient's leaving are such calls, too.
+new card and its recipient's leaving are such calls, too. When two orders wait for each other, as when two
+people answer each other's cards at once, the kernel refuses one with `409 order.retry`; nothing is written
+then either, and the call is repeated the same way.
 
 ## Agents of a person
 

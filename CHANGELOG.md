@@ -27,7 +27,10 @@ On the same kernel and `tasks` as 0.3.0.
 
 - `leave` takes the tasks off the open cards of whoever leaves.
 - Nobody but the module puts parts of other modules on a delivery any more (`a2a.read_only`). Parts that are
-  there can be taken off.
+  there can be taken off. Nobody freezes a delivery or a member: a card could not be answered any more.
+- Operations about cards write the recipient's member. So `send` by a person who gets cards at the same
+  moment may be refused more often than before with `order.retry` or `a2a.changed`: nothing is written,
+  repeat the call.
 - Questions and answers count like attachments in the 600 placements of a message.
 - Tests: `test/cards.py` on a running kernel, and the way `from-0.3` of `test/transition.sh`.
 
