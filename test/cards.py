@@ -7,9 +7,12 @@ TENANT_JSON is the output of "i3cm-server init-tenant <name> --development" for 
 (the test runs the escalation of the tasks module on demand, which only a development tenant
 allows). The kernel must take the test host for a proxy (I3CM_TRUSTED_PROXIES), as for agents.py.
 
+ROUNDS sets how often each pair of calls at the same moment runs (default 100).
+
 Standard library only. Exits 1 at the first failed check; what it prints holds no code and no token.
 """
 import json
+import os
 import sys
 import threading
 import time
@@ -20,8 +23,11 @@ import uuid
 BASE = sys.argv[1]
 TENANT = json.load(open(sys.argv[2]))
 ADMIN = TENANT["token"]
+# how often each pair of calls at the same moment runs (case 93)
+ROUNDS = int(os.environ.get("ROUNDS", "100"))
 checks = 0
 addresses = 0
+quiet = False
 
 
 def shown(v):
@@ -39,7 +45,8 @@ def ok(cond, what, detail=None):
     if not cond:
         print(f"FAIL {what}: {json.dumps(shown(detail), default=str)[:1200] if detail is not None else ''}")
         sys.exit(1)
-    print(f"ok   {what}")
+    if not quiet:
+        print(f"ok   {what}")
 
 
 def send(method, path, token=None, body=None, headers=None):
@@ -390,10 +397,15 @@ for who, token in (("a worker", WES), ("an administrator", ADMIN)):
     refused(call("POST", "/v1/modules/tasks/ops/complete", token, {"id": delivery}), "tasks.status_reserved", f"case 90: {who} does not complete the task")
     refused(call("DELETE", f"/v1/objects/{delivery}/types/tasks:Task", token), "a2a.read_only", f"case 90: {who} does not take it off")
     refused(order(token, [{"op": "attach", "id": plain, "type": "tasks:Task", "values": late}]), "a2a.read_only", f"case 90: {who} puts none on a delivery")
-for what, oid in (("a delivery", delivery), ("a member", quinn)):
-    s, r = order(ADMIN, [{"op": "freeze", "id": oid}])
-    ok(s >= 400, f"case 90: nobody freezes {what}", r)
-    print(f"     freezing {what} as an administrator gets {r.get('error_id')}")
+    # with the role the module finds its tasks: without it the card would leave the open ones
+    for role in (None, "a2a:sponsor"):
+        refused(call("PATCH", f"/v1/objects/{delivery}", token, {"types": {"tasks:Task": {"role": role}}}), "a2a.read_only", f"case 90: {who} does not set its role to {role}")
+ok(types_of(delivery)["tasks:Task"]["role"] == "a2a:mailbox", "case 90: the role stands")
+# the tenant administrator holds every right below the root, also to freeze: a caller without that right
+# would be refused by the kernel, before it runs the module's hook
+for what, oid in (("the delivery of a card", delivery), ("another delivery", plain), ("a member", quinn)):
+    refused(order(ADMIN, [{"op": "freeze", "id": oid}]), "a2a.read_only", f"case 90: nobody freezes {what}")
+    ok(not read(oid)["frozen"], f"case 90: {what} stays as it is")
 refused(call("PATCH", f"/v1/objects/{delivery}", ADMIN, {"types": {"a2a:Delivery": {"state": "handled"}}}), "a2a.read_only", "case 90: nobody changes its state")
 for t, values in (("a2a:Card", {"key": "x", "kind": "info", "rank": 0, "topics": []}), ("a2a:CardQuestion", {**question(1), "key": "1", "position": 0}), ("a2a:Answer", {"text": "x"})):
     refused(order(ADMIN, [{"op": "create", "ref": "x", "room": a2a_room, "types": {t: values}}]), "a2a.read_only", f"case 90: nobody creates {t}")
@@ -446,32 +458,112 @@ def lost(answers):
     return out
 
 
-for i in range(5):
+def both(*calls):
+    """Two calls at the same moment: their answers, and how many of them lost."""
+    answers = together(*calls)
+    errors = lost(answers)
+    for r in errors:
+        seen[r["error_id"]] = seen.get(r["error_id"], 0) + 1
+    return answers, len(errors)
+
+
+def contest(what, rounds):
+    """Runs one round after the other without a line for each, and says how often calls lost."""
+    global quiet
+    seen.clear()
+    quiet = True
+    for i in range(ROUNDS):
+        rounds(i)
+    quiet = False
+    ok(True, f"case 93: {what}, {ROUNDS} times")
+    print(f"     refused: {seen or 'none'}")
+
+
+def two_answers(i):
     card = ask("quinn", 2)
     d = see(QUINN, card)["delivery"]["id"]
-    n = len(lost(together(lambda: op(QUINN, "answer", choose(card, "1")), lambda: op(QUINN, "answer", choose(card, "2")))))
+    _, n = both(lambda: op(QUINN, "answer", choose(card, "1")), lambda: op(QUINN, "answer", choose(card, "2")))
     keys = [q["key"] for q in see(QUINN, card)["questions"] if not q["answered"]]
     ok(len(keys) == n and has_task(d) == (n > 0), "case 93: of two answers at once none leaves a task behind", keys)
     for key in keys:
         done(QUINN, "answer", choose(card, key), "case 93: repeated")
     ok(not has_task(d), "case 93: then the task is off")
+
+
+def answer_and_withdrawal(i):
     card = ask("quinn")
     d = see(QUINN, card)["delivery"]["id"]
-    n = len(lost(together(lambda: op(QUINN, "answer", choose(card, "1")), lambda: op(BOT, "withdrawCard", {"card": card}))))
-    ok(n == 1 and see(QUINN, card)["state"] in ("answered", "withdrawn") and not has_task(d), "case 93: of an answer and the withdrawal one succeeds", n)
+    answers, n = both(lambda: op(QUINN, "answer", choose(card, "1")), lambda: op(BOT, "withdrawCard", {"card": card}))
+    state = "answered" if answers[0][0] == 200 else "withdrawn"
+    ok(n == 1 and see(QUINN, card)["state"] == state and not has_task(d), "case 93: of an answer and the withdrawal one succeeds", answers)
+
+
+def two_replacements(i):
     card = ask("quinn")
-    n = len(lost(together(*[lambda: op(BOT, "sendCard", asking("quinn", replaces=card))] * 2)))
-    ok(n == 1 and see(QUINN, card)["state"] == "replaced", "case 93: a card is replaced once", n)
-for i in range(3):
-    acc, tok = person(f"sue{i}")
-    m = bring(f"sue{i}", tok)
-    a, b = together(lambda: op(BOT, "sendCard", asking(f"sue{i}")), lambda: op(tok, "leave", {"member": m}))
-    lost([a, b])
+    answers, n = both(*[lambda: op(BOT, "sendCard", asking("quinn", replaces=card))] * 2)
+    ok(n == 1 and see(QUINN, card)["state"] == "replaced", "case 93: a card is replaced once", answers)
+
+
+def newcomer(login):
+    _acc, token = person(login)
+    return token, bring(login, token)
+
+
+def card_and_leaving(i):
+    token, m = newcomer(f"sue{i}")
+    (a, b), _ = both(lambda: op(BOT, "sendCard", asking(f"sue{i}")), lambda: op(token, "leave", {"member": m}))
     ok(a[0] == 200 or b[0] == 200, "case 93: of a card and the leaving of its recipient at least one succeeds", [a, b])
     if b[0] != 200:
-        done(tok, "leave", {"member": m}, "case 93: leaving again")
+        done(token, "leave", {"member": m}, "case 93: leaving again")
     if a[0] == 200:
-        ok(not has_task(see(tok, a[1]["message_id"])["delivery"]["id"]), "case 93: nobody leaves with a task")
+        ok(not has_task(see(token, a[1]["message_id"])["delivery"]["id"]), "case 93: nobody leaves with a task")
+    else:
+        refused(op(BOT, "sendCard", asking(f"sue{i}")), "a2a.card_recipient", "case 93: the card repeated finds nobody")
+
+
+def answer_and_leaving(i):
+    token, m = newcomer(f"tom{i}")
+    card = ask(f"tom{i}")
+    d = see(token, card)["delivery"]["id"]
+    (a, b), _ = both(lambda: op(token, "answer", choose(card, "1")), lambda: op(token, "leave", {"member": m}))
+    ok(a[0] == 200 or b[0] == 200, "case 93: of an answer and the leaving at least one succeeds", [a, b])
+    if b[0] != 200:
+        done(token, "leave", {"member": m}, "case 93: leaving again")
+    r = see(BOT, card)
+    ok(r["state"] == ("answered" if a[0] == 200 else "open") and r["recipient_left"] and not has_task(d), "case 93: what was answered stands, and no task stays", r)
+
+
+def crossed(i):
+    """Two people act on each other's cards. The orders lock the same members in turn, so the kernel may
+    refuse one with `order.retry`, which `call` repeats."""
+    def card(sender, to):
+        return {**asking(to), "member": sender}
+
+    def until_done(f):
+        for _ in range(20):
+            s, r = f()
+            if s == 200:
+                return r
+            seen[r.get("error_id")] = seen.get(r.get("error_id"), 0) + 1
+            if r.get("error_id") != "a2a.changed":
+                break
+        ok(False, "case 93: each of two calls over cross goes through when it is repeated", r)
+
+    a, b = together(lambda: until_done(lambda: op(PIA, "sendCard", card(pia, "quinn"))), lambda: until_done(lambda: op(QUINN, "sendCard", card(quinn, "pia"))))
+    to_quinn, to_pia = a["message_id"], b["message_id"]
+    deliveries = [see(QUINN, to_quinn)["delivery"]["id"], see(PIA, to_pia)["delivery"]["id"]]
+    ok(all(map(has_task, deliveries)), "case 93: both cards wait")
+    together(lambda: until_done(lambda: op(QUINN, "answer", choose(to_quinn, "1"))), lambda: until_done(lambda: op(PIA, "answer", choose(to_pia, "1"))))
+    ok(see(PIA, to_quinn)["state"] == see(QUINN, to_pia)["state"] == "answered" and not any(map(has_task, deliveries)), "case 93: both are answered")
+
+
+seen = {}
+contest("two answers to different questions", two_answers)
+contest("an answer and the withdrawal", answer_and_withdrawal)
+contest("two cards in the place of one", two_replacements)
+contest("a card and the leaving of its recipient", card_and_leaving)
+contest("an answer and the leaving of who answers", answer_and_leaving)
+contest("two people who ask and answer each other", crossed)
 
 # --- case 94: the largest card
 start = time.monotonic()

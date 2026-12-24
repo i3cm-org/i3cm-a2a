@@ -30,11 +30,15 @@
 #   OUT/prev/a2a.wasm       the component of the module 0.3.0
 #   OUT/versions.txt        what was built from which commit
 #
-# PARTS=new leaves out OUT/prev, OUT/mid and OUT/old, which only test/transition.sh needs.
+# PARTS=new leaves out OUT/mid and OUT/old, which only test/transition.sh needs.
 #
 # The module 0.3.0 comes from its package, a2a-0.3.0.tar.gz: PREV_PACKAGE names the file, and
 # PREV_SHA256 its SHA-256. With PREV_SHA256 alone the package comes from the release. Without either
-# OUT/prev is left out, and with it the way from-0.3 of test/transition.sh.
+# OUT/prev is left out, and with it the way from-0.3 of test/transition.sh, which needs OUT/new and
+# OUT/prev alone:
+#
+#   PARTS=new PREV_PACKAGE=test/a2a-0.3.0.tar.gz PREV_SHA256=<sha256> sh test/prebuild.sh
+#   PREBUILT=test/.work/prebuilt sh test/transition.sh from-0.3
 #
 # The module 0.1.0 comes from its package: $OLD_PACKAGE, default dist/a2a-0.1.0.tar.gz, or
 # test/a2a-0.1.0.tar.gz when the repository was copied without dist/. The packages of the module
@@ -63,7 +67,7 @@ if [ "$parts" = all ]; then
 fi
 prev=${PREV_PACKAGE:-}
 prev_sha=${PREV_SHA256:-}
-if [ "$parts" = all ] && [ -n "$prev" ]; then
+if [ -n "$prev" ]; then
   [ -f "$prev" ] && [ -n "$prev_sha" ] || { echo "PREV_PACKAGE needs the file and PREV_SHA256" >&2; exit 1; }
   prev=$(cd "$(dirname "$prev")" && pwd)/$(basename "$prev")
   echo "$prev_sha  $prev" | sha256sum --check --quiet || { echo "$prev is not that package" >&2; exit 1; }
@@ -145,11 +149,13 @@ earlier() { # stage, ref, package
   cp target/release/i3cm-server "$out/$1/i3cm-server"
   cp "$work/a2a-$1/module.wasm" "$out/$1/a2a.wasm"
 }
-if [ "$parts" = all ] && [ -n "$prev_sha" ]; then
+rm -rf "$out/prev"
+if [ -n "$prev_sha" ]; then
   # the same kernel and tasks as the new module
   [ -n "$prev" ] || { package i3cm-a2a/releases/download/v0.3.0/a2a-0.3.0.tar.gz "$prev_sha"; prev=$package; }
   mkdir -p "$out/prev"
   unpacked "$prev" "$work/a2a-prev"
+  grep -q 'name: "a2a".*version: "0\.3\.0"' "$work/a2a-prev/src/module.ts" || { echo "$prev is not the module 0.3.0" >&2; exit 1; }
   cd "$work/kernel"
   node tools/typecat/typecat.mjs types --module "$tasks" --module "$work/a2a-prev/src" --out "$out/prev/catalog.json"
   cp "$work/a2a-prev/module.wasm" "$out/prev/a2a.wasm"

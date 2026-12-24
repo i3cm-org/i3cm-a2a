@@ -81,10 +81,10 @@ Numbers that are missing are not used by these tests; much of the rest is checke
 | 87 | A card is replaced or withdrawn by its asker as long as nothing is answered, once, and for the same person; the old one takes no answer, and a withdrawal wakes nobody. |
 | 88 | Information is no task; whether it was handled only its recipient learns. |
 | 89 | Whoever had a card passed on sees that it is answered, not what. |
-| 90 | Nobody writes, freezes or completes the parts of a card past the module, administrators included; the escalation of the module `tasks` runs over a late card, which is answered all the same. |
+| 90 | Nobody writes, freezes or completes the parts of a card past the module, administrators included, who hold every right to; nor sets anybody else the role of its task; the escalation of the module `tasks` runs over a late card, which is answered all the same. |
 | 91 | The boxes show what waits by weight, what is done and what was sent, in windows, and only for the caller's own members. |
 | 92 | Whoever leaves keeps no task; the asker sees it, withdraws the card, and asks them nothing new. |
-| 93 | Of calls at the same moment that exclude each other one succeeds; the loser is told that something changed, and repeats; no task is left behind and none is missing. |
+| 93 | Of calls at the same moment that exclude each other one succeeds, a hundred times each (`ROUNDS`): two answers, an answer and a withdrawal, two replacements, a card or an answer and the leaving of the recipient; the loser is told that something changed, and repeats; no task is left behind and none is missing. Two people who ask and answer each other at once both go through. |
 | 94 | A card with 20 questions of full length is sent and answered at once, with the times printed; questions and answers count when it is passed on. |
 
 ## The gateway (`gateway.py`)
