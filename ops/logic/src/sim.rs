@@ -93,6 +93,10 @@ pub struct World {
     pub granters: BTreeSet<(String, String)>,
     /// Accounts that read assignments outside the module's rooms (administrators do as well).
     pub assignment_readers: BTreeSet<String>,
+    /// Objects of other modules an account may read.
+    pub readable: BTreeSet<(String, String)>,
+    /// The time operations read; it moves on with every reading.
+    pub clock: std::cell::Cell<i64>,
     /// Profiles the kernel refuses to assign, with its error (`grant.beyond_own` and the like).
     pub refused_profiles: BTreeMap<String, String>,
     /// The writing host function that fails, with its error.
@@ -124,6 +128,10 @@ fn reverse(reference: &str) -> &'static str {
         "a2a:Delivery.account" => "a2aDeliveries",
         "a2a:Attachment.message" => "attachments",
         "a2a:Attachment.ref" => "referencedBy",
+        "a2a:Message.replaces" => "replacedBy",
+        "a2a:Card.copyTo" => "cardCopies",
+        "a2a:CardQuestion.message" => "questions",
+        "a2a:Answer.message" | "a2a:Answer.question" => "answers",
         "base:GroupMembership.group" => "memberships",
         "base:GroupMembership.member" => "groupMemberships",
         "base:Assignment.holder" => "assignments",
@@ -145,10 +153,18 @@ fn knows_end(o: &Obj, end: &str) -> bool {
     let types: &[&str] = match end {
         "team" => &["a2a:Member", "a2a:Message"],
         "account" => &["a2a:Member", "a2a:Delivery", "a2a:Agent"],
-        "sender" | "senderAccount" | "inReplyTo" | "replies" | "attachments" | "referencedBy" => {
-            &["a2a:Message"]
-        }
-        "message" => &["a2a:Delivery", "a2a:Attachment"],
+        "sender" | "senderAccount" | "inReplyTo" | "replies" | "attachments" | "referencedBy"
+        | "replaces" | "replacedBy" | "questions" => &["a2a:Message"],
+        "message" => &[
+            "a2a:Delivery",
+            "a2a:Attachment",
+            "a2a:CardQuestion",
+            "a2a:Answer",
+        ],
+        "copyTo" => &["a2a:Card"],
+        "cardCopies" => &["a2a:Member"],
+        "answers" => &["a2a:Message", "a2a:CardQuestion"],
+        "question" => &["a2a:Answer"],
         "recipient" => &["a2a:Delivery"],
         "ref" => &["a2a:Attachment"],
         "members" | "messages" => &["a2a:Team"],
@@ -185,7 +201,12 @@ fn profile_reads(name: &str) -> &'static [&'static str] {
             "a2a:Message",
             "a2a:Delivery",
             "a2a:Attachment",
+            "a2a:Card",
+            "a2a:CardQuestion",
+            "a2a:Answer",
+            "tasks:Task",
         ],
+        "tasks:reader" | "tasks:worker" => &["tasks:Task"],
         "a2a:sponsor" => &[
             "a2a:Agent",
             "a2a:RightsRequest",
@@ -194,7 +215,13 @@ fn profile_reads(name: &str) -> &'static [&'static str] {
             "base:AgentAccount",
         ],
         "a2a:agentSelf" => &["a2a:Agent", "a2a:RightsRequest", "a2a:Decision"],
-        "a2a:sponsorReader" => &["a2a:Message", "a2a:Attachment"],
+        "a2a:sponsorReader" => &[
+            "a2a:Message",
+            "a2a:Attachment",
+            "a2a:Card",
+            "a2a:CardQuestion",
+            "a2a:Answer",
+        ],
         _ => &[],
     }
 }
@@ -213,6 +240,8 @@ fn attributes_of(t: &str) -> &'static [&'static str] {
     match t {
         "tasks:Task" => &["subject", "status", "role", "due", "escalatedAt"],
         "a2a:Decision" => &["result", "decidedAt", "reason", "assignmentId"],
+        "tasks:Deadline" => &["direction"],
+        "a2a:Card" => &["key", "kind", "topics", "rank"],
         other => panic!("type not attached in the simulation: {other}"),
     }
 }
@@ -328,6 +357,13 @@ impl World {
         out
     }
 
+    /// Whether an object is a part of a message.
+    fn is_part(&self, id: &str) -> bool {
+        ["a2a:Attachment", "a2a:CardQuestion", "a2a:Answer"]
+            .iter()
+            .any(|t| self.is(id, t))
+    }
+
     /// The rooms an object lies in, its whole's included.
     pub fn placements(&self, id: &str) -> Vec<String> {
         let mut out = self
@@ -335,7 +371,7 @@ impl World {
             .get(id)
             .map(|o| o.rooms.clone())
             .unwrap_or_default();
-        if self.is(id, "a2a:Attachment") {
+        if self.is_part(id) {
             for m in self.targets(id, "message") {
                 out.extend(self.placements(&m));
             }
@@ -470,7 +506,7 @@ impl World {
 
     fn frozen_check(&self, id: &str) -> Result<(), String> {
         let frozen = self.objs.get(id).is_some_and(|o| o.frozen)
-            || (self.is(id, "a2a:Attachment")
+            || (self.is_part(id)
                 && self
                     .targets(id, "message")
                     .iter()
@@ -594,9 +630,21 @@ impl World {
         let never = t == "a2a:Founding"
             || t == "a2a:Hosting"
             || (t == "a2a:Decision" && op != "create" && op != "attach");
+        // the before-hook itself decides at a delivery
+        if op == "detach" && self.is(id, "a2a:Delivery") && !t.starts_with("a2a:") {
+            let of_card = self
+                .targets(id, "message")
+                .iter()
+                .any(|m| self.is(m, "a2a:Card"));
+            return if of_card && by != self.carrier {
+                Err(err("a2a.read_only"))
+            } else {
+                Ok(())
+            };
+        }
+        let guarded = ["a2a:Agent", "a2a:RightsRequest", "a2a:Delivery"];
         let of_module = t.starts_with("a2a:")
-            || (matches!(op, "attach" | "detach")
-                && (self.is(id, "a2a:Agent") || self.is(id, "a2a:RightsRequest")));
+            || (matches!(op, "attach" | "detach") && guarded.iter().any(|g| self.is(id, g)));
         if never || (of_module && by != self.carrier) {
             return Err(err("a2a.read_only"));
         }
@@ -712,6 +760,7 @@ impl World {
                     let id = self.resolve(local, &s("id"));
                     let t = s("type");
                     self.refuse(by, "attach", &t, &id)?;
+                    self.frozen_check(&id)?;
                     let o = self
                         .objs
                         .get_mut(&id)
@@ -730,6 +779,7 @@ impl World {
                     let id = self.resolve(local, &s("id"));
                     let t = s("type");
                     self.refuse(by, "detach", &t, &id)?;
+                    self.frozen_check(&id)?;
                     // like the kernel: a type whose ends still hold links does not come off
                     let prefix = format!("{t}.");
                     if self
@@ -830,7 +880,14 @@ impl World {
                     if !self.objs.contains_key(&from) || !self.objs.contains_key(&to) {
                         return Err(err("object.not_found"));
                     }
-                    reverse(&reference);
+                    let end = reverse(&reference);
+                    // a part hangs at its whole as data of both, so a frozen whole takes no more
+                    if self.is_part(&from) && forward(&reference) == "message" {
+                        self.frozen_check(&to)?;
+                    }
+                    if end == "replacedBy" && !self.targets(&to, end).is_empty() {
+                        return Err(err("integrity.violated"));
+                    }
                     if (reference == "base:Assignment.holder"
                         || reference == "base:GroupMembership.member")
                         && let Some(e) = self.refused.get(&to)
@@ -899,6 +956,10 @@ impl World {
                 }
                 "freeze" => {
                     let id = self.resolve(local, &s("id"));
+                    let o = self.objs.get(&id).ok_or_else(|| err("object.not_found"))?;
+                    for t in &o.types {
+                        self.refuse(by, "freeze", t, &id)?;
+                    }
                     self.to_freeze.insert(id);
                 }
                 other => panic!("unknown operation {other}"),
@@ -1002,7 +1063,7 @@ pub fn finish(w: &RefCell<World>) -> Result<(), String> {
     if let Some(e) = &w.borrow().failed {
         return Err(e.clone());
     }
-    let hooks: [(&str, &[&str]); 4] = [
+    let hooks: [(&str, &[&str]); 6] = [
         ("a2a:Member", &["update"]),
         ("a2a:Agent", &["create", "link", "unlink"]),
         (
@@ -1010,6 +1071,8 @@ pub fn finish(w: &RefCell<World>) -> Result<(), String> {
             &["create", "attach", "detach", "link", "unlink"],
         ),
         ("a2a:Message", &["create"]),
+        ("a2a:Answer", &["create"]),
+        ("a2a:Delivery", &["attach", "detach"]),
     ];
     let changed = w.borrow().changed.clone();
     let sys = Handle {
@@ -1163,6 +1226,7 @@ impl Host for Handle<'_> {
             "create@a2a:Founding" => id == w.a2a && w.holds(&self.me, "a2a:founder"),
             "create@a2a:Hosting" => id == w.a2a && w.holds(&self.me, "a2a:agentHost"),
             "create@base:GroupMembership" => id == w.root && w.admins.contains(&self.me),
+            "read" => w.readable.contains(&(self.me.clone(), id.into())) || w.reads(&self.me, id),
             "write" => w.admins.contains(&self.me) && w.objs.contains_key(id),
             // like the kernel, which takes no question about the right `grant`
             _ => return Err(err("module.bad_art")),
@@ -1188,7 +1252,10 @@ impl Host for Handle<'_> {
         Ok(json!({ "a2a": w.a2a, "a2a/agents": w.agents }))
     }
     fn now_ms(&self) -> Result<i64, String> {
-        Ok(1_796_337_162_506)
+        // every message has a time of its own, one second after the last
+        let clock = &self.w.borrow().clock;
+        clock.set(clock.get() + 1000);
+        Ok(1_796_337_161_506 + clock.get())
     }
     fn create_agent_account(&self, name: &str, room: &str) -> Result<String, String> {
         let mut w = self.w.borrow_mut();

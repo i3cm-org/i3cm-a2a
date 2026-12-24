@@ -78,17 +78,21 @@ pub fn hold(request: &str) -> Value {
     json!({ "op": "update", "id": request, "types": { REQUEST: {} } })
 }
 
-/// The operations that decide an open request: its task comes off and the decision goes on. Every
-/// end of the task is emptied first, also those others filled, because the kernel takes no type
-/// off whose ends still hold links.
+/// The operations that take the task off an object. Every end of the task is emptied first, also
+/// those others filled, because the kernel takes no type off whose ends still hold links.
+pub fn task_off(id: &str) -> Vec<Value> {
+    let mut ops: Vec<Value> = ["assignees", "editor", "concerns", "escalateTo"]
+        .iter()
+        .map(|end| json!({ "op": "unlink", "id": id, "end": end }))
+        .collect();
+    ops.push(json!({ "op": "detach", "id": id, "type": TASK }));
+    ops
+}
+
+/// The operations that decide an open request: its task comes off and the decision goes on.
 pub fn close_ops(request: &str, decision: Value) -> Vec<Value> {
     let mut ops = vec![hold(request)];
-    ops.extend(
-        ["assignees", "editor", "concerns", "escalateTo"]
-            .iter()
-            .map(|end| json!({ "op": "unlink", "id": request, "end": end })),
-    );
-    ops.push(json!({ "op": "detach", "id": request, "type": TASK }));
+    ops.extend(task_off(request));
     ops.push(json!({ "op": "attach", "id": request, "type": DECISION, "values": decision }));
     ops
 }

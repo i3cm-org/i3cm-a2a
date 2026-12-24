@@ -14,26 +14,26 @@ use crate::*;
 
 /// The crew with Carol joined, a tenant administrator with the guardian role, and an agent
 /// "helper" that Alice brought in. Nobody has redeemed its code yet.
-struct Hosted {
-    c: Crew,
-    admin: String,
-    agent: String,
-    member: String,
-    account: String,
+pub struct Hosted {
+    pub c: Crew,
+    pub admin: String,
+    pub agent: String,
+    pub member: String,
+    pub account: String,
     code: String,
     /// A room outside the module where Alice may give rights, and one where she may not.
     files: String,
     vault: String,
 }
 
-fn text(v: &Value, name: &str) -> String {
+pub fn text(v: &Value, name: &str) -> String {
     v[name]
         .as_str()
         .unwrap_or_else(|| panic!("{name} in {v}"))
         .to_string()
 }
 
-fn hosted() -> Hosted {
+pub fn hosted() -> Hosted {
     let c = crew();
     run(&c.w, &c.carol, join, json!({ "member": c.m_carol })).unwrap();
     let (admin, files, vault) = {
@@ -70,18 +70,18 @@ fn hosted() -> Hosted {
 
 impl Hosted {
     /// The agent redeems its code and joins.
-    fn joined(self) -> Hosted {
+    pub fn joined(self) -> Hosted {
         self.c.w.borrow_mut().redeem(&self.account, &self.code);
         self.ok(&self.account, join, json!({ "member": self.member }));
         self
     }
 
-    fn ok(&self, who: &str, op: Op, p: Value) -> Value {
+    pub fn ok(&self, who: &str, op: Op, p: Value) -> Value {
         run(&self.c.w, who, op, p).unwrap()
     }
 
     /// The operation is refused with this error and writes nothing; answers its parameters.
-    fn no(&self, who: &str, op: Op, p: Value, id: &str) -> Value {
+    pub fn no(&self, who: &str, op: Op, p: Value, id: &str) -> Value {
         let before = snapshot(&self.c.w.borrow());
         let params = refusal(run(&self.c.w, who, op, p), id);
         assert_eq!(snapshot(&self.c.w.borrow()), before, "{id} wrote something");
@@ -99,11 +99,11 @@ impl Hosted {
         )
     }
 
-    fn has(&self, id: &str, t: &str) -> bool {
+    pub fn has(&self, id: &str, t: &str) -> bool {
         self.c.w.borrow().is(id, t)
     }
 
-    fn attr(&self, id: &str, name: &str) -> Value {
+    pub fn attr(&self, id: &str, name: &str) -> Value {
         self.c.w.borrow().objs[id]
             .attrs
             .get(name)
@@ -111,11 +111,11 @@ impl Hosted {
             .unwrap_or(Value::Null)
     }
 
-    fn targets(&self, id: &str, end: &str) -> Vec<String> {
+    pub fn targets(&self, id: &str, end: &str) -> Vec<String> {
         self.c.w.borrow().targets(id, end)
     }
 
-    fn remove(&self, who: &str) {
+    pub fn remove(&self, who: &str) {
         self.ok(who, remove_agent, json!({ "agent": self.agent }));
     }
 
@@ -141,11 +141,11 @@ impl Hosted {
 }
 
 /// Everything in the world an operation could write.
-fn snapshot(w: &World) -> String {
+pub fn snapshot(w: &World) -> String {
     format!("{:?}{:?}{:?}", w.objs, w.links, w.accounts)
 }
 
-fn refusal(r: Result<Value, String>, id: &str) -> Value {
+pub fn refusal(r: Result<Value, String>, id: &str) -> Value {
     let e = r.expect_err(id);
     let v: Value = serde_json::from_str(&e).unwrap_or_else(|_| panic!("{id}, not {e}"));
     assert_eq!(v["error_id"], id, "{e}");
@@ -1441,8 +1441,19 @@ fn a_task_somebody_attached_to_an_object_of_the_module_can_be_written() {
         (&h.c.team, "a2a:Team", json!({ "name": "x" })),
     ] {
         let by_worker = |ops: Value| w.borrow_mut().apply_as("tasks", &ops);
+        let late = json!({ "subject": "late", "status": "open", "due": "2020-01-01T00:00:00Z" });
+        let attach = json!([{ "op": "attach", "id": id, "type": TASK, "values": late }]);
+        if id == delivery {
+            // nobody puts anything on a delivery any more; before version 0.4 it was possible
+            refusal(by_worker(attach), "a2a.read_only");
+            let mut w = w.borrow_mut();
+            let o = w.objs.get_mut(id).unwrap();
+            o.types.push(TASK.into());
+            o.attrs.extend(late.as_object().unwrap().clone());
+        } else {
+            by_worker(attach).unwrap();
+        }
         by_worker(json!([
-            { "op": "attach", "id": id, "type": TASK, "values": { "subject": "late", "status": "open", "due": "2020-01-01T00:00:00Z" } },
             { "op": "link", "reference": "tasks:Task.assignees", "from": id, "to": h.c.bob },
         ]))
         .unwrap();
@@ -1463,6 +1474,16 @@ fn a_task_somebody_attached_to_an_object_of_the_module_can_be_written() {
     // the module works on as before
     let p = json!({ "member": h.member, "id": delivery });
     h.ok(&h.account, mark_handled, p);
+    // what was put on the delivery before comes off again
+    w.borrow_mut()
+        .apply_as(
+            "tasks",
+            &json!([{ "op": "unlink", "id": delivery, "end": "assignees" },
+                { "op": "detach", "id": delivery, "type": TASK }]),
+        )
+        .unwrap();
+    finish(w).unwrap();
+    assert!(!h.has(delivery, TASK));
     h.remove(&h.c.alice);
 }
 
@@ -1524,7 +1545,7 @@ fn the_guard_knows_the_attributes_of_the_hooked_types() {
             assert!(!own.contains(&name), "{t} {name}");
         }
     }
-    assert_eq!(hooked, 6);
+    assert_eq!(hooked, 9);
 }
 
 #[test]
@@ -1559,7 +1580,7 @@ fn a_task_at_a_removed_agent_whose_account_is_on_again_can_be_written() {
 }
 
 /// Applies operations as the carrier, past the operations' own checks, and ends the order.
-fn forced(w: &RefCell<World>, ops: Value) -> Value {
+pub fn forced(w: &RefCell<World>, ops: Value) -> Value {
     let before = w.borrow().clone();
     w.borrow_mut().apply(&ops).unwrap();
     let e = finish(w).expect_err("the hook took a broken end state");
@@ -2048,7 +2069,7 @@ impl Host for Overtaken<'_> {
 }
 
 /// Runs an operation that is overtaken between its checks and its first write.
-fn overtaken(
+pub fn overtaken(
     w: &RefCell<World>,
     account: &str,
     op: Op,
