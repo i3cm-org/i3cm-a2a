@@ -944,7 +944,7 @@ pub fn send(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Value, Strin
     let members = active_peers(sys, &me.team)?;
     let reply_to = param_str(p, "inReplyTo").filter(|s| !s.is_empty());
     // what a message of the recipient of a card means for the card
-    let reply = cards::reply(sys, p, &me, reply_to)?;
+    let reply = cards::reply(caller, sys, p, &me, reply_to)?;
     let mut warnings = Vec::new();
     let resolved = match &reply {
         None => rules::resolve(&to, &me.id, &members)?,
@@ -973,7 +973,8 @@ pub fn send(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Value, Strin
     rooms::check_weight(resolved.len(), attachments.len() + parts.len(), 0)?;
 
     // what the caller refers to must be a message of the same team the caller may read
-    if let Some(r) = reply_to {
+    // (a card received by this member is one)
+    if let (Some(r), None) = (reply_to, &reply) {
         team_message(caller, r, &me.team)?;
     }
     let sent_at = now(caller)?;

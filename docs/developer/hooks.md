@@ -26,7 +26,7 @@ runs the hooks of every type of the object; this one changes no data of this mod
 module's own hooks decide. An update that names a type of `a2a` or `base`, or a part without any
 attribute, is refused. So is one that names an attribute called like one of the hooked type: a type of
 another module that extends a type of `a2a` would write this module's data that way. And so is one that
-names the `role` of a `tasks:Task`: the module finds the tasks of its requests by it.
+names the `role` of a `tasks:Task`: the module finds the tasks of its requests and cards by it.
 
 | Type | Hooks |
 |---|---|

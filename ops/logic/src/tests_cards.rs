@@ -7,8 +7,10 @@ use crate::agents::remove_agent;
 use crate::cards::*;
 use crate::requests::TASK;
 use crate::rooms::MAILBOX;
-use crate::sim::{Handle, err, finish};
-use crate::tests_agents::{Hosted, forced, hosted, overtaken, refusal, snapshot, text};
+use crate::sim::{Handle, err, finish, hooks};
+use crate::tests_agents::{
+    Hosted, forced, hosted, overtaken, overtaken_anywhere, overtaken_at, refusal, snapshot, text,
+};
 use crate::tests_rooms::Op;
 use crate::*;
 
@@ -1276,6 +1278,84 @@ fn nobody_leaves_with_the_task_of_a_card() {
 }
 
 #[test]
+fn whenever_an_operation_is_overtaken_it_succeeds_or_says_that_something_changed() {
+    type Call<'a> = (
+        &'a str,
+        fn(&Hosted) -> String,
+        Op,
+        fn(&Hosted, &str) -> Value,
+    );
+    let person: fn(&Hosted) -> String = |h| h.c.carol.clone();
+    let agent: fn(&Hosted) -> String = |h| h.account.clone();
+    // each about the card `id` with two questions to Carol
+    let first: Call = (
+        "first answer",
+        person,
+        answer,
+        |_, id| json!({ "card": id, "answers": [{ "question": "1", "choice": "yes" }] }),
+    );
+    let all: Call = (
+        "all answers",
+        person,
+        answer,
+        |_, id| json!({ "card": id, "answers": [{ "question": "1", "text": "x" }, { "question": "2", "text": "y" }] }),
+    );
+    let message: Call = (
+        "reply",
+        person,
+        send,
+        |h, id| json!({ "member": h.c.m_carol, "inReplyTo": id, "subject": "Re", "body": "x", "to": [] }),
+    );
+    let back: Call = (
+        "withdrawal",
+        agent,
+        withdraw_card,
+        |_, id| json!({ "card": id }),
+    );
+    let instead: Call = ("replacement", agent, send_card, |h, id| {
+        with(asking(h, "carol", 1), json!({ "replaces": id }))
+    });
+    let another: Call = ("new card", agent, send_card, |h, _| asking(h, "carol", 1));
+    let gone: Call = (
+        "leaving",
+        person,
+        leave,
+        |h, _| json!({ "member": h.c.m_carol }),
+    );
+    let calls = [first, all, message, back, instead, another, gone];
+    for (name, who, op, p) in calls {
+        for (ahead, who2, op2, p2) in calls {
+            let what = |n: usize| format!("{name} overtaken by {ahead} after read {n}");
+            let reads = overtaken_anywhere(|n| {
+                let h = desk();
+                let id = h.card(asking(&h, "carol", 2));
+                let other = || {
+                    h.ok(&who2(&h), op2, p2(&h, &id));
+                };
+                let r = overtaken_at(&h.c.w, &who(&h), op, p(&h, &id), &other, Some(n))?;
+                if let Err(e) = &r {
+                    let e = kernel_error_id(e).unwrap_or_else(|| panic!("{}: {e}", what(n)));
+                    // what a call after the other would say, or that something changed
+                    let after = [
+                        "a2a.changed",
+                        "a2a.card_answered",
+                        "a2a.card_replaced",
+                        "a2a.card_recipient",
+                        "a2a.left",
+                    ];
+                    // the membership of the group of the team is gone when it is read
+                    let gone = name == "leaving" && ahead == name && e == "object.not_found";
+                    assert!(gone || after.contains(&e.as_str()), "{}: {e}", what(n));
+                }
+                h.sound();
+                Some(())
+            });
+            assert!(reads > 3, "{}", what(reads));
+        }
+    }
+}
+
+#[test]
 fn a_lock_conflict_of_the_kernel_goes_through_unchanged() {
     let h = desk();
     let orders = h.c.w.borrow().orders;
@@ -1352,6 +1432,69 @@ fn nobody_writes_past_the_operations() {
             "a2a.read_only",
         );
     }
+}
+
+#[test]
+fn the_role_of_the_task_is_the_modules() {
+    let h = desk();
+    let d = h.delivery(&h.card(asking(&h, "alice", 1)));
+    for values in [
+        json!({ "role": null }),
+        json!({ "role": "a2a:sponsor" }),
+        json!({ "role": null, "subject": "x" }),
+    ] {
+        let op = json!([{ "op": "update", "id": d, "types": { TASK: values } }]);
+        for who in ["tasks", &h.admin, &h.c.alice] {
+            refusal(h.c.w.borrow_mut().apply_as(who, &op), "a2a.read_only");
+        }
+    }
+    assert_eq!(h.attr(&d, "role"), MAILBOX);
+}
+
+/// The simulated tenant runs the hooks `module.ts` declares; here is what it has to declare, so that
+/// nothing about cards is written past the operations.
+#[test]
+fn the_module_declares_the_hooks_of_cards() {
+    let types = include_str!("../../../i3cm/types/a2a.ts");
+    let before = |t: &str, on: &str, end: Option<&str>| {
+        let n = hooks("before")
+            .filter(|h| h.op == "guard" && h.of == t && h.on == [on] && h.end.as_deref() == end)
+            .count();
+        assert_eq!(n, 1, "{t} {on} {end:?}");
+    };
+    for t in [CARD, QUESTION, ANSWER] {
+        for on in ["create", "update", "delete"] {
+            before(t, on, None);
+        }
+    }
+    for on in ["create", "update", "delete", "attach", "detach", "freeze"] {
+        before(DELIVERY, on, None);
+    }
+    before("a2a:Member", "freeze", None);
+    // every reference of these types
+    for t in [CARD, QUESTION, ANSWER, DELIVERY, "a2a:Message"] {
+        let class = format!("export class {} {{", t.strip_prefix("a2a:").unwrap());
+        let start = types.find(&class).unwrap();
+        let body = types[start..].split("\n}").next().unwrap();
+        let mut references = 0;
+        for line in body.lines().filter(|l| l.contains(": Ref<")) {
+            let name = line.split(": Ref<").next().unwrap();
+            let end = name.split(' ').next_back().unwrap();
+            let end = end.trim_end_matches(['?', '!']);
+            before(t, "link", Some(end));
+            before(t, "unlink", Some(end));
+            references += 1;
+        }
+        assert!(references > 0, "{t}");
+    }
+    let at_the_end = |t: &str| -> Vec<&str> {
+        let h = hooks("transaction").find(|h| h.of == t && h.op == "check");
+        h.unwrap().on.iter().map(String::as_str).collect()
+    };
+    assert_eq!(at_the_end("a2a:Message"), ["create"]);
+    assert_eq!(at_the_end(ANSWER), ["create"]);
+    assert_eq!(at_the_end(DELIVERY), ["attach", "detach"]);
+    assert_eq!(at_the_end("a2a:Member"), ["update"]);
 }
 
 #[test]

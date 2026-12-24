@@ -6,7 +6,9 @@
 //! is written at them: a question is answered once an answer points at it, a card is replaced once
 //! another card does. While a question is open, the recipient's delivery carries a task of the module
 //! `tasks`. Every operation that changes this writes the delivery, and first the recipient's member,
-//! with the versions it has read: of two at the same time one is refused.
+//! with the versions it has read: of two at the same time one is refused. What such an operation relies
+//! on it reads after those versions, the member first, then the delivery, then the rest: whatever
+//! changes later gives them other versions, and the order is refused with `a2a.changed`.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -228,11 +230,18 @@ fn strings(v: Option<&Value>) -> Vec<String> {
         .collect()
 }
 
-/// Reads a card as the carrier; `None` for anything that is no card.
+/// Reads a card as the carrier; `None` for anything that is no card. The deliveries come first, with
+/// their versions, and what may change beside them only then: whether another card took its place, and
+/// which questions are answered. The rest of a message is frozen.
 pub fn load(sys: &dyn Host, id: &str) -> Result<Option<Card>, String> {
     let Some(m) = sys.get(id).ok().filter(|o| has_type(o, CARD)) else {
         return Ok(None);
     };
+    let mut deliveries = Vec::new();
+    for d in refs(&m, "deliveries") {
+        deliveries.push(Delivered::of(&d, &sys.get(&d)?));
+    }
+    let replaced_by = sys.ends(id, "replacedBy", 0, 1)?.into_iter().next();
     let mut questions = Vec::new();
     for q in refs(&m, "questions") {
         let o = sys.get(&q)?;
@@ -251,10 +260,6 @@ pub fn load(sys: &dyn Host, id: &str) -> Result<Option<Card>, String> {
         });
     }
     questions.sort_by_key(|q| q.position);
-    let mut deliveries = Vec::new();
-    for d in refs(&m, "deliveries") {
-        deliveries.push(Delivered::of(&d, &sys.get(&d)?));
-    }
     Ok(Some(Card {
         id: id.to_string(),
         key: attr_str(&m, CARD, "key"),
@@ -264,7 +269,7 @@ pub fn load(sys: &dyn Host, id: &str) -> Result<Option<Card>, String> {
         sender: first_ref(&m, "sender").unwrap_or_default(),
         copy_to: refs(&m, "copyTo"),
         replaces: first_ref(&m, "replaces"),
-        replaced_by: first_ref(&m, "replacedBy"),
+        replaced_by,
         questions,
         deliveries,
         message: m,
@@ -642,10 +647,35 @@ impl Content {
 // Sending, replacing, withdrawing
 
 /// The recipient of a card, read as the carrier.
+#[derive(Clone)]
 struct Recipient {
     peer: Peer,
     version: Value,
     left: bool,
+}
+
+/// The recipient of a card and the card, for an operation that writes both: the member is read
+/// first. `None` for the recipient when the card reached nobody.
+fn received(sys: &dyn Host, id: &str) -> Result<Option<(Option<Recipient>, Card)>, String> {
+    let Some(m) = sys.get(id).ok().filter(|o| has_type(o, CARD)) else {
+        return Ok(None);
+    };
+    let to = match refs(&m, "deliveries").first() {
+        Some(d) => first_ref(&sys.get(d)?, "recipient"),
+        None => None,
+    };
+    let to = to.map(|r| versioned(sys, &r)).transpose()?;
+    Ok(load(sys, id)?.map(|c| (to, c)))
+}
+
+/// A member whose version the operation relies on, read twice: the kernel reads the version of an
+/// object after its attributes, so those of a single read may be older than the version beside them.
+fn versioned(sys: &dyn Host, member: &str) -> Result<Recipient, String> {
+    let version = sys.get(member)?["_version"].clone();
+    Ok(Recipient {
+        version,
+        ..recipient(sys, member)?
+    })
 }
 
 fn recipient(sys: &dyn Host, member: &str) -> Result<Recipient, String> {
@@ -689,7 +719,8 @@ pub fn withdraw_card(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Val
     // whoever does not hold the sender's member learns no more than of an unknown card
     own_member(caller, sys, &json!({ "member": sender })).map_err(|_| unknown_card(id))?;
     let me = active_member(caller, sys, &json!({ "member": sender }))?;
-    let old = replaceable(sys, &me, id)?;
+    let replaced = replaceable(sys, &me, id)?;
+    let old = &replaced.1;
     let reason = match p.get("reason") {
         None | Some(Value::Null) => String::new(),
         Some(Value::String(r)) => rules::free_text(r, "reason")?,
@@ -723,13 +754,13 @@ pub fn withdraw_card(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Val
         "subject": subject, "body": body, "kind": INFO, "key": old.key, "copyTo": copy_to,
         "topics": attr(&old.message, CARD, "topics"), "rank": attr(&old.message, CARD, "rank"),
     });
-    put(caller, sys, &me, &notice, Some(old), true)
+    put(caller, sys, &me, &notice, Some(replaced), true)
 }
 
 /// An earlier card of the member that another one may still take the place of.
-fn replaceable(sys: &dyn Host, me: &Me, id: &str) -> Result<Card, String> {
-    let card = load(sys, id)?
-        .filter(|c| c.sender == me.id && c.team == me.team)
+fn replaceable(sys: &dyn Host, me: &Me, id: &str) -> Result<(Option<Recipient>, Card), String> {
+    let (to, card) = received(sys, id)?
+        .filter(|(_, c)| c.sender == me.id && c.team == me.team)
         .ok_or_else(|| unknown_card(id))?;
     if let Some(by) = &card.replaced_by {
         return Err(card_replaced(id, by));
@@ -743,7 +774,7 @@ fn replaceable(sys: &dyn Host, me: &Me, id: &str) -> Result<Card, String> {
             json!({ "card": id }),
         ));
     }
-    Ok(card)
+    Ok((to, card))
 }
 
 /// Whom a card goes to: the member `to` names, or the recipient of the card it replaces.
@@ -751,7 +782,7 @@ fn addressed(
     sys: &dyn Host,
     me: &Me,
     p: &Value,
-    old: Option<&Card>,
+    old: Option<&(Option<Recipient>, Card)>,
     members: &[Peer],
 ) -> Result<Recipient, String> {
     let to = match p.get("to") {
@@ -759,9 +790,8 @@ fn addressed(
         Some(Value::String(s)) => Some(rules::key(s)),
         Some(_) => return Err(bad_card("to", None, "bad_format")),
     };
-    if let Some(old) = old {
-        let d = old.delivery().ok_or_else(|| wrong_recipient("left"))?;
-        let r = recipient(sys, &d.recipient)?;
+    if let Some((r, _)) = old {
+        let r = r.clone().ok_or_else(|| wrong_recipient("left"))?;
         if to.is_some_and(|t| t != rules::key(&r.peer.name)) {
             return Err(wrong_recipient("differs"));
         }
@@ -781,7 +811,7 @@ fn addressed(
     if !is_person(&sys.get(&named.account)?) {
         return Err(wrong_recipient("not_a_person"));
     }
-    let r = recipient(sys, &named.id)?;
+    let r = versioned(sys, &named.id)?;
     if r.left {
         return Err(wrong_recipient("unknown"));
     }
@@ -794,11 +824,12 @@ fn put(
     sys: &dyn Host,
     me: &Me,
     p: &Value,
-    old: Option<Card>,
+    old: Option<(Option<Recipient>, Card)>,
     notice: bool,
 ) -> Result<Value, String> {
     let members = active_peers(sys, &me.team)?;
     let target = addressed(sys, me, p, old.as_ref(), &members)?;
+    let old = old.map(|(_, card)| card);
     let c = content(caller, p, &me.id, &target.peer.id, &members)?;
     let attachments = rules::attachments(p.get("attachments"), &Limits::default())?;
     let text = c.text();
@@ -888,6 +919,7 @@ pub struct Reply {
 
 /// Whether `inReplyTo` names a card the member received; `query` says the message only asks back.
 pub(crate) fn reply(
+    caller: &dyn Host,
     sys: &dyn Host,
     p: &Value,
     me: &Me,
@@ -915,11 +947,14 @@ pub(crate) fn reply(
     match received {
         None if query => Err(wrong("there is no card you received to ask back about")),
         None => Ok(None),
-        Some(card) => Ok(Some(Reply {
-            answers: !query && card.is_open(),
-            card,
-            query,
-        })),
+        // the sender was read before with the version the order relies on; still active (`versioned`)?
+        Some(card) => active_member(caller, sys, &json!({ "member": me.id })).map(|_| {
+            Some(Reply {
+                answers: !query && card.is_open(),
+                card,
+                query,
+            })
+        }),
     }
 }
 
@@ -1032,10 +1067,13 @@ fn given(card: &Card, p: &Value) -> Result<BTreeMap<usize, Given>, String> {
 /// off and the card is handled.
 pub fn answer(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Value, String> {
     let id = required(p, "card")?;
-    let card = load(sys, id)?.ok_or_else(|| unknown_card(id))?;
-    let received = json!({ "member": card.delivery().map(|d| d.recipient.as_str()) });
-    own_member(caller, sys, &received).map_err(|_| unknown_card(id))?;
-    let me = active_member(caller, sys, &received)?;
+    // the member, whose version is the first of two reads (`versioned`), then the card
+    let (to, card) = received(sys, id)?.ok_or_else(|| unknown_card(id))?;
+    let to = to.ok_or_else(|| unknown_card(id))?;
+    let own = json!({ "member": to.peer.id });
+    own_member(caller, sys, &own).map_err(|_| unknown_card(id))?;
+    let mut me = active_member(caller, sys, &own)?;
+    me.version = to.version;
     if card.kind != ASKS {
         return Err(bad_answer(None, INFO));
     }
@@ -1109,8 +1147,9 @@ pub fn card(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Value, Strin
         let (latest, earlier) = answers_to(caller, sys, &q.id)?;
         let value = |name: &str| attr(&o, QUESTION, name);
         questions.push(json!({
-            "key": q.key, "question": q.question, "background": value("background"), "example": value("example"),
-            "options": q.options, "recommendation": q.recommendation, "answered": q.answered,
+            "key": value("key"), "question": value("question"), "background": value("background"),
+            "example": value("example"), "options": value("options"),
+            "recommendation": value("recommendation"), "answered": q.answered,
             "answer": latest, "earlier": earlier,
         }));
     }

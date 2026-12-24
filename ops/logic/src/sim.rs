@@ -627,6 +627,19 @@ impl World {
     /// What the module's before-hook and the kernel's rights refuse at the module's types and at
     /// assignments; the task part of a request is open to others.
     fn refuse(&self, by: &str, op: &str, t: &str, id: &str) -> Result<(), String> {
+        // a hook that `module.ts` does not declare refuses nothing
+        let at_object = |on: &str| {
+            let types = self.objs.get(id).map(|o| o.types.as_slice());
+            types.unwrap_or_default().iter().any(|x| hooked(x, on))
+        };
+        let runs = match op {
+            "attach" => hooked(t, "create") || at_object("attach"),
+            "detach" => hooked(t, "delete") || at_object("detach"),
+            _ => hooked(t, op),
+        };
+        if !runs {
+            return Ok(());
+        }
         let never = t == "a2a:Founding"
             || t == "a2a:Hosting"
             || (t == "a2a:Decision" && op != "create" && op != "attach");
@@ -1056,6 +1069,51 @@ impl World {
     }
 }
 
+/// A hook `module.ts` declares.
+pub struct Hook {
+    pub of: String,
+    pub on: Vec<String>,
+    pub end: Option<String>,
+    pub phase: String,
+    pub op: String,
+}
+
+/// The hooks at types, read from `module.ts` once.
+pub fn hooks(phase: &str) -> impl Iterator<Item = &'static Hook> {
+    static HOOKS: std::sync::OnceLock<Vec<Hook>> = std::sync::OnceLock::new();
+    let all = HOOKS.get_or_init(|| {
+        let field = |line: &str, name: &str| -> Vec<String> {
+            let Some((_, rest)) = line.split_once(&format!(" {name}: ")) else {
+                return Vec::new();
+            };
+            let list = match rest.strip_prefix('[') {
+                Some(l) => l.split(']').next().unwrap(),
+                None => rest.split(',').next().unwrap(),
+            };
+            let quoted = list.split('"').skip(1).step_by(2);
+            quoted.map(String::from).collect()
+        };
+        let lines = include_str!("../../../i3cm/module.ts").lines();
+        lines
+            .filter(|l| l.starts_with("  { type: \""))
+            .map(|l| Hook {
+                of: field(l, "type").remove(0),
+                on: field(l, "on"),
+                end: field(l, "end").pop(),
+                phase: field(l, "phase").remove(0),
+                op: field(l, "op").remove(0),
+            })
+            .collect()
+    });
+    let phase = phase.to_string();
+    all.iter().filter(move |h| h.phase == phase)
+}
+
+/// Whether the module's before-hook runs at a type.
+fn hooked(t: &str, on: &str) -> bool {
+    hooks("before").any(|h| h.of == t && h.on.iter().any(|o| o == on))
+}
+
 /// Ends an operation as the kernel does: an error of an order or host function the module caught
 /// still refuses it, then the transaction hook checks the end state, then it is committed. The
 /// types and kinds are those `module.ts` declares.
@@ -1063,26 +1121,18 @@ pub fn finish(w: &RefCell<World>) -> Result<(), String> {
     if let Some(e) = &w.borrow().failed {
         return Err(e.clone());
     }
-    let hooks: [(&str, &[&str]); 6] = [
-        ("a2a:Member", &["update"]),
-        ("a2a:Agent", &["create", "link", "unlink"]),
-        (
-            "a2a:RightsRequest",
-            &["create", "attach", "detach", "link", "unlink"],
-        ),
-        ("a2a:Message", &["create"]),
-        ("a2a:Answer", &["create"]),
-        ("a2a:Delivery", &["attach", "detach"]),
-    ];
     let changed = w.borrow().changed.clone();
     let sys = Handle {
         w,
         me: w.borrow().carrier.clone(),
     };
-    for (t, on) in hooks {
+    for Hook { of, on, .. } in hooks("transaction") {
+        let t = of.as_str();
         let list: Vec<Value> = changed
             .iter()
-            .filter(|(id, c)| w.borrow().is(id, t) && on.iter().any(|k| c.kinds.contains(k)))
+            .filter(|(id, c)| {
+                w.borrow().is(id, t) && on.iter().any(|k| c.kinds.contains(k.as_str()))
+            })
             .map(|(id, c)| {
                 let by: Vec<&String> = c.by.iter().collect();
                 let by = if by.len() == 1 {

@@ -1995,19 +1995,29 @@ fn an_upgrade_of_a_finished_tenant_writes_nothing() {
 // Calls that overtake each other
 
 /// A handle whose first write waits until another operation has been committed: the operation has
-/// checked by then, and writes on a state that changed meanwhile.
+/// checked by then, and writes on a state that changed meanwhile. With `after` the other operation is
+/// committed after that many reads instead, in the midst of the checks.
 struct Overtaken<'a> {
     handle: Handle<'a>,
     /// What gets ahead; shared by the handles of one operation.
     ahead: &'a dyn Fn(),
     done: &'a Cell<bool>,
+    after: Option<usize>,
+    reads: &'a Cell<usize>,
 }
 
 impl Overtaken<'_> {
     fn first_write(&self) {
-        if !self.done.replace(true) {
+        if !self.done.replace(true) && self.after.is_none() {
             (self.ahead)();
         }
+    }
+    fn read<T>(&self, value: T) -> T {
+        self.reads.set(self.reads.get() + 1);
+        if self.after == Some(self.reads.get()) && !self.done.replace(true) {
+            (self.ahead)();
+        }
+        value
     }
 }
 
@@ -2016,13 +2026,13 @@ impl Host for Overtaken<'_> {
         self.handle.me()
     }
     fn get(&self, id: &str) -> Result<Value, String> {
-        self.handle.get(id)
+        self.read(self.handle.get(id))
     }
     fn query(&self, t: &str, filter: &Value) -> Result<Value, String> {
-        self.handle.query(t, filter)
+        self.read(self.handle.query(t, filter))
     }
     fn ends(&self, id: &str, end: &str, offset: u32, limit: u32) -> Result<Vec<String>, String> {
-        self.handle.ends(id, end, offset, limit)
+        self.read(self.handle.ends(id, end, offset, limit))
     }
     fn order(&self, ops: &Value) -> Result<Value, String> {
         self.first_write();
@@ -2063,7 +2073,7 @@ impl Host for Overtaken<'_> {
         self.handle.revoke_tokens(account)
     }
     fn account_info(&self, account: &str) -> Result<Value, String> {
-        self.handle.account_info(account)
+        self.read(self.handle.account_info(account))
     }
     fn set_sponsor(&self, account: &str, sponsor: &str) -> Result<(), String> {
         self.first_write();
@@ -2079,8 +2089,22 @@ pub fn overtaken(
     p: Value,
     ahead: &dyn Fn(),
 ) -> Result<Value, String> {
+    overtaken_at(w, account, op, p, ahead, None).expect("the operation wrote nothing")
+}
+
+/// Runs an operation that is overtaken before its first write, or after its n-th read; `None` when it
+/// came to its first write or its end with fewer reads.
+pub fn overtaken_at(
+    w: &RefCell<World>,
+    account: &str,
+    op: Op,
+    p: Value,
+    ahead: &dyn Fn(),
+    n: Option<usize>,
+) -> Option<Result<Value, String>> {
     let after = RefCell::new(None);
     let done = Cell::new(false);
+    let reads = Cell::new(0);
     let ahead = || {
         ahead();
         w.borrow_mut().requester = account.into();
@@ -2090,14 +2114,131 @@ pub fn overtaken(
         handle: Handle { w, me: me.into() },
         ahead: &ahead,
         done: &done,
+        after: n,
+        reads: &reads,
     };
     let carrier = w.borrow().carrier.clone();
     let r = op(&handle(account), &handle(&carrier), &p).and_then(|v| finish(w).map(|_| v));
-    assert!(done.get(), "the operation wrote nothing");
+    let after = after.take()?;
     if r.is_err() {
-        *w.borrow_mut() = after.take().unwrap();
+        *w.borrow_mut() = after;
     }
-    r
+    Some(r)
+}
+
+/// Runs `case` with 1, 2, 3 and so on, until its operation has no more reads before its first write;
+/// answers how many there are.
+pub fn overtaken_anywhere(case: impl Fn(usize) -> Option<()>) -> usize {
+    (1..).take_while(|n| case(*n).is_some()).last().unwrap_or(0)
+}
+
+#[test]
+fn whenever_an_operation_at_an_agent_is_overtaken_nothing_is_inconsistent() {
+    // about an agent that has joined, with an open request
+    type Call = (
+        &'static str,
+        fn(&Hosted) -> String,
+        Op,
+        fn(&Hosted, &str) -> Value,
+    );
+    let sponsor: fn(&Hosted) -> String = |h| h.c.alice.clone();
+    let agent: fn(&Hosted) -> String = |h| h.account.clone();
+    let calls: [Call; 9] = [
+        (
+            "removal",
+            sponsor,
+            remove_agent,
+            |h, _| json!({ "agent": h.agent }),
+        ),
+        (
+            "transfer",
+            |h| h.admin.clone(),
+            transfer_sponsor,
+            |h, _| json!({ "agent": h.agent, "sponsor": h.c.carol }),
+        ),
+        (
+            "request",
+            agent,
+            request_rights,
+            |h, _| json!({ "profile": "files:writer", "roomId": h.files }),
+        ),
+        (
+            "approval",
+            sponsor,
+            decide,
+            |_, r| json!({ "request": r, "result": "approved" }),
+        ),
+        (
+            "refusal",
+            sponsor,
+            decide,
+            |_, r| json!({ "request": r, "result": "denied" }),
+        ),
+        (
+            "withdrawal",
+            agent,
+            withdraw,
+            |_, r| json!({ "request": r }),
+        ),
+        (
+            "new agent",
+            sponsor,
+            add_agent,
+            |h, _| json!({ "member": h.c.m_alice, "name": "late" }),
+        ),
+        (
+            "leaving",
+            |h| h.c.carol.clone(),
+            leave,
+            |h, _| json!({ "member": h.c.m_carol }),
+        ),
+        (
+            "joining",
+            |h| h.c.bob.clone(),
+            join,
+            |h, _| json!({ "member": h.c.m_bob }),
+        ),
+    ];
+    for (name, who, op, p) in calls {
+        for (ahead, who2, op2, p2) in calls {
+            overtaken_anywhere(|n| {
+                let h = hosted().joined();
+                let r = h.request("files:reader", &h.files);
+                // some exclude each other also one after the other: then nothing got ahead
+                let other = || {
+                    let _ = run(&h.c.w, &who2(&h), op2, p2(&h, &r));
+                };
+                let r = overtaken_at(&h.c.w, &who(&h), op, p(&h, &r), &other, Some(n))?;
+                // a removed agent is switched off and asks for nothing; any other has a sponsor in its team
+                let removed = h.attr(&h.member, "state") == "left";
+                assert_eq!(h.c.w.borrow().active(&h.account), !removed);
+                if removed {
+                    for r in h.targets(&h.agent, "requests") {
+                        assert!(!h.has(&r, TASK), "{name}, {ahead}, read {n}");
+                    }
+                } else {
+                    let sponsor = h.c.w.borrow().sponsor(&h.account).unwrap();
+                    let member = if sponsor == h.c.alice {
+                        &h.c.m_alice
+                    } else {
+                        &h.c.m_carol
+                    };
+                    assert_eq!(h.attr(member, "state"), "active");
+                }
+                if let Err(e) = r {
+                    let e = kernel_error_id(&e).unwrap_or(e);
+                    // what a list named may be gone when it is read: the kernel's own refusal
+                    let gone = ["object.not_found", "reference.unknown_end"];
+                    assert_ne!(e, "a2a.inconsistent", "{name}, {ahead}, read {n}");
+                    assert!(
+                        e.starts_with("a2a.") || gone.contains(&e.as_str()),
+                        "{name}, {ahead}, read {n}: {e}"
+                    );
+                }
+                Some(())
+            });
+        }
+    }
 }
 
 #[test]
