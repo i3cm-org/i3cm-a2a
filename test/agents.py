@@ -513,7 +513,8 @@ for _ in range(5):
     a, b = together(lambda: op(PIA, "decide", {"request": req, "result": "denied"}), lambda: op(BOT, "withdraw", {"request": req}))
     won = [x[0] == 200 for x in (a, b)]
     lost = b if won[0] else a
-    ok(sum(won) == 1 and lost[1].get("error_id") in ("a2a.request_closed", "version.changed")
+    ok(sum(won) == 1 and lost[1].get("error_id") in ("a2a.request_closed", "a2a.changed")
+       and "object" not in {k for x in lost[1].get("params", {}).get("objects", []) for k in x}
        and request_of(BOT, req)["state"] == ("denied" if won[0] else "withdrawn"), "case 53: of decide and withdraw at once one wins", [a, b])
 
 # --- cases 42, 43 and 67: the sponsor changes
@@ -649,7 +650,7 @@ for what, types in (("a2a:Agent", {"a2a:Agent": {}}), ("a2a:Hosting", {"a2a:Host
 refused(call("PATCH", f"/v1/objects/{req1}", ADMIN, {"types": {"a2a:RightsRequest": {"profile": "tasks:worker"}}}), "a2a.read_only", "case 58: nor changes a request")
 
 # --- case 80: calls at the same moment
-LOST = ("version.changed", "a2a.bad_sponsor", "a2a.agent_removed", "a2a.sponsor_has_agents", "a2a.inconsistent", "a2a.left", "a2a.not_joined")
+LOST = ("a2a.changed", "a2a.bad_sponsor", "a2a.agent_removed", "a2a.sponsor_has_agents", "a2a.inconsistent", "a2a.left", "a2a.not_joined")
 for i in range(3):
     acc, tok = person(f"sue{i}")
     m = bring(f"sue{i}", tok)

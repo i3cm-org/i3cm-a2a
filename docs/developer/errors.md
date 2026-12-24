@@ -29,7 +29,6 @@ With agents and their requests also:
 | `rights.denied`, reason `guardian` | `transferSponsor` by an administrator without the guardian role |
 | `tasks.status_reserved` | the task of an open request was to be closed in the module `tasks`; decide the request instead |
 | `tasks.role_reserved` | somebody wrote the `role` of the task of an open request; it is the module's |
-| `version.changed` | what the operation had read changed before it wrote, for example a request that somebody else decided at the same moment; nothing was written, repeat the call |
 | `invitation.used`, `invitation.expired`, `invitation.inactive`, `invitation.rate_limited` | a code was redeemed before, is older than its hour, belongs to a switched-off account or was revoked, or too many attempts came from one address |
 
 ## Errors of the module
@@ -82,6 +81,7 @@ With agents and their requests also:
 | 409 | `a2a.request_closed` | the request is decided already; for `revokeRights`: it was not approved |
 | 409 | `a2a.grant_refused` | the kernel does not let the caller give or end this right (`params.kernel` holds its `error_id`); nothing is written |
 | 409 | `a2a.not_ended` | the assignment has ended already, or the caller may not end it |
+| 409 | `a2a.changed` | something the operation had read changed before it wrote, for example a request that somebody else decided at the same moment (`params.objects`: `id`, `expected` and `current` version of each); nothing is written, repeat the call. The module gives it instead of the kernel's `version.changed`, which would carry the state of the objects as the module's carrier reads them |
 | 409 | `a2a.inconsistent` | the order would leave objects that do not fit together (`params.what`: `member`, `agent`, `request` or `message`, `params.id`); nothing is written. Repeat the call; if it happens again, report it |
 | 409 | `a2a.rooms_inconsistent` | the module's rooms or groups are not as it built them: a member in more than one mailbox, a team in more than one room, two groups of a team (`params.what`, `params.id`, `params.found`); a tenant administrator undoes the change made by hand |
 | 422 | `a2a.request_not_allowed` | the request cannot be made; `params.why` is `bad_profile`, `a2a_profile`, `bad_room`, `a2a_room` or `duplicate` ([operations.md](operations.md#requestrights)) |
@@ -95,7 +95,7 @@ Warnings of `send` (not errors; the message is stored): `a2a.nobody_else`, `a2a.
 ## Gateway refusals
 
 The gateway answers in the form of simple-a2a: `{"type", "message", …}`. When the kernel or the
-module refused, it adds `a2a_error` (the `error_id`) and `params`, and `message` is the kernel's
+module refused, it adds `a2a_error` (the `error_id`) and, for an error of the module, `params`, and `message` is the kernel's
 `description` followed by its `hint`. When a code is redeemed, `message` is always the gateway's own
 text and `params` is left out, so that the code cannot come back in it. The status follows the type: a module error
 `409 a2a.not_joined` arrives as `400 invalid-input` with `a2a_error: a2a.not_joined`.
@@ -112,9 +112,9 @@ text and `params` is left out, so that the code cannot come back in it. The stat
 | `invitation-expired` | 409 | a code older than its hour |
 | `rate-limited` | 429 | too many attempts to redeem a code, counted by the gateway or (with `a2a_error: invitation.rate_limited`) by the kernel; with `Retry-After: 60` |
 | `name-taken` | 409 | `a2a.name_taken`, `a2a.already_in_team` |
-| `invalid-input` | 400 | a malformed request; every other `a2a.*` error, `a2a.account_not_invitable` and `a2a.rooms_inconsistent` among them; any other 400, 409 or 422 of the kernel |
+| `invalid-input` | 400 | a malformed request; every other `a2a.*` error but `a2a.changed`, `a2a.account_not_invitable` and `a2a.rooms_inconsistent` among them; any other 400, 409 or 422 of the kernel |
 | `too-large` | 413 | a body over the gateway's limit; `a2a.too_long`, `a2a.subject_too_long`, `a2a.body_too_large`, `a2a.message_too_big`; a 413 of the kernel |
-| `unavailable` | 503 | the tenant or the module is being upgraded (`tenant.upgrade_pending`, `module.upgrade_pending`), or the tenant stayed busy after one retry (`tenant.busy`, `order.retry`); with `Retry-After: 30` |
+| `unavailable` | 503 | the tenant or the module is being upgraded (`tenant.upgrade_pending`, `module.upgrade_pending`), or the tenant stayed busy, or something the call needs went on changing, after one retry (`tenant.busy`, `order.retry`, `a2a.changed`); with `Retry-After: 30` |
 | `internal-error` | 500 | the kernel was not reached or answered something else, for example `503 tenant.syncing`; `a2a.no_clock`; the gateway is busy (with `Retry-After: 30`) |
 
 ## Upgrading from 0.2
@@ -122,7 +122,7 @@ text and `params` is left out, so that the code cannot come back in it. The stat
 New are the errors about agents, sponsors and requests (`a2a.unknown_agent`, `a2a.unknown_request`,
 `a2a.agent_limit`, `a2a.agent_removed`, `a2a.agent_deactivated`, `a2a.sponsor_has_agents`,
 `a2a.bad_sponsor`, `a2a.too_many_requests`, `a2a.request_closed`, `a2a.grant_refused`,
-`a2a.not_ended`, `a2a.request_not_allowed`) and `a2a.inconsistent`; at the gateway the types
+`a2a.not_ended`, `a2a.request_not_allowed`), `a2a.changed` and `a2a.inconsistent`; at the gateway the types
 `invitation-expired` and `rate-limited`.
 
 ## Upgrading from 0.1

@@ -24,7 +24,8 @@ whoever makes it: an update that writes attributes of parts of other modules and
 of the `tasks:Task` of a request, or of one somebody attached to a delivery, a member or a team. An update
 runs the hooks of every type of the object; this one changes no data of this module, and the other
 module's own hooks decide. An update that names a type of `a2a` or `base`, or a part without any
-attribute, is refused.
+attribute, is refused. So is one that names an attribute called like one of the hooked type: a type of
+another module that extends a type of `a2a` would write this module's data that way.
 
 | Type | Hooks |
 |---|---|
@@ -36,7 +37,7 @@ attribute, is refused.
 | `a2a:Founding`, `a2a:Hosting` | `create`: always refused, also for the carrier; the types exist only to carry the right of the profiles `a2a:founder` and `a2a:agentHost` |
 | `a2a:Agent` | `create`, `update`, `delete`, `attach`, `detach`; `link`, `unlink` at `member`, `account` |
 | `a2a:RightsRequest` | `create`, `update`, `delete`, `attach`, `detach`; `link`, `unlink` at `agent` |
-| `a2a:Decision` | `create`; `update` and `delete` are always refused, also for the carrier: a decision stands. The carrier's update of the request without any attribute passes: it changes nothing, and an operation overtaken by the decision is then refused with `version.changed` |
+| `a2a:Decision` | `create`; `update` and `delete` are always refused, also for the carrier: a decision stands. The carrier's update of the request without any attribute passes: it changes nothing, and an operation overtaken by the decision is then refused with `a2a.changed` |
 
 `attach` and `detach` run for every type, whichever module it belongs to: nobody but the carrier takes
 the task off an open request or puts anything on it. All hooks are declared in `i3cm/module.ts` with
@@ -50,8 +51,8 @@ not fit.
 
 | Type | Runs on | What must hold | Refused with |
 |---|---|---|---|
-| `a2a:Member` | `update` | a person who has left sponsors no agent in that team that is not removed | `a2a.sponsor_has_agents` |
-| `a2a:Member` | `update` | an agent that has left has a switched-off account and no open request | `a2a.inconsistent` |
+| `a2a:Member` | `update`, when the carrier wrote | a person who has left sponsors no agent in that team that is not removed | `a2a.sponsor_has_agents` |
+| `a2a:Member` | the same | an agent that has left has a switched-off account and no open request | `a2a.inconsistent` |
 | `a2a:Agent` | `create`, `link`, `unlink` | member and account are set, belong together, and the account is one the module made; a new agent's sponsor is an active member of its team | `a2a.inconsistent` |
 | `a2a:RightsRequest` | `create`, `attach`, `detach`, `link`, `unlink` | it carries either its task or its decision; an approval names its assignment, and no other result does; the decision was written by the carrier | `a2a.inconsistent` |
 | `a2a:RightsRequest` | the same, when the carrier wrote | an open request's task has the role `a2a:sponsor`, the sponsor is among its assignees, the agent is not removed | `a2a.inconsistent` |

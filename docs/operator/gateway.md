@@ -145,8 +145,8 @@ of the kernel arrives at the client as `500 internal-error` and is not retried.
 
 - **Upgrades and busy tenants.** While the kernel reports a pending upgrade of the tenant or the
   module (`tenant.upgrade_pending`, `module.upgrade_pending`), the gateway answers
-  `503 unavailable` with `Retry-After: 30`. After `tenant.busy` or `order.retry` it repeats the
-  call once with the same `Idempotency-Key` (it creates one for sending and inviting when the
+  `503 unavailable` with `Retry-After: 30`. After `tenant.busy`, `order.retry` or `a2a.changed` it
+  repeats the call once with the same `Idempotency-Key` (it creates one for sending and inviting when the
   client sent none), then answers the same `503`.
 - **Files.** `POST /files` asks the kernel for an upload token and sends the bytes to the upload
   address the kernel names. The gateway uses that address only when it lies on the host of

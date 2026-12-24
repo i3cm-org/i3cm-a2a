@@ -40,8 +40,8 @@ agent and forgets it. Codes, tokens and pickup tickets appear in no log and in n
 
 Besides `Authorization`, the gateway passes on `Accept-Language`, and `Idempotency-Key` on the
 one call of a request that writes. For `POST /peers/messages` and `POST /invitations/peer` it
-creates a key when the client sent none, so that its single retry after `tenant.busy` or
-`order.retry` cannot write twice. When a code is redeemed, the kernel also gets the client's
+creates a key when the client sent none, so that its single retry after `tenant.busy`,
+`order.retry` or `a2a.changed` cannot write twice. When a code is redeemed, the kernel also gets the client's
 address as `X-Real-IP`. No other request header reaches the kernel.
 
 What it offers:
@@ -482,7 +482,7 @@ When the kernel or the module refused, the gateway adds:
 | Fact | Content |
 |---|---|
 | `a2a_error` | the `error_id` of the kernel's answer, for example `a2a.unknown_recipient` or `ticket.invalid` |
-| `params` | the `params` of that answer, if it has any |
+| `params` | the `params` of that answer, if it has any and the error is one of the module (`a2a.*`) |
 
 `message` is then the kernel's `description` followed by its `hint`. When a code is redeemed it is
 always the gateway's own text, without `params`, so that the code cannot come back in it.
@@ -502,9 +502,9 @@ a2a.not_joined` arrives as `400 invalid-input` with `a2a_error: a2a.not_joined`.
 | `invitation-expired` | 409 | a code older than its hour |
 | `rate-limited` | 429 | too many attempts to redeem a code, counted by the gateway or (with `a2a_error: invitation.rate_limited`) by the kernel; with `Retry-After: 60` |
 | `name-taken` | 409 | `a2a.name_taken`, `a2a.already_in_team` |
-| `invalid-input` | 400 | a malformed request; every other `a2a.*` error, `a2a.account_not_invitable` and `a2a.rooms_inconsistent` among them; any other 400, 409 or 422 of the kernel |
+| `invalid-input` | 400 | a malformed request; every other `a2a.*` error but `a2a.changed`, `a2a.account_not_invitable` and `a2a.rooms_inconsistent` among them; any other 400, 409 or 422 of the kernel |
 | `too-large` | 413 | a body over the gateway's limit; `a2a.too_long`, `a2a.subject_too_long`, `a2a.body_too_large`, `a2a.message_too_big`; a 413 of the kernel |
-| `unavailable` | 503 | the tenant or the module is being upgraded (`tenant.upgrade_pending`, `module.upgrade_pending`), or the tenant stayed busy after one retry (`tenant.busy`, `order.retry`); with `Retry-After: 30` |
+| `unavailable` | 503 | the tenant or the module is being upgraded (`tenant.upgrade_pending`, `module.upgrade_pending`), or the tenant stayed busy, or something the call needs went on changing, after one retry (`tenant.busy`, `order.retry`, `a2a.changed`); with `Retry-After: 30` |
 | `internal-error` | 500 | the kernel was not reached or answered something else, for example `503 tenant.syncing`; `a2a.no_clock`; the gateway is busy (with `Retry-After: 30`) |
 
 The meaning of each `a2a.*` id is listed in the [module's error list](../docs/developer/errors.md#errors-of-the-module).
@@ -712,7 +712,7 @@ The descriptions are written for the gateway, but the shapes of the schemas are 
 - **Every request asks the kernel who the caller is.** Most addresses cost two calls of the
   kernel (`me` and the operation); nothing is cached. `GET /peers` reads the whole roster and
   cuts the window itself.
-- **Only a busy tenant is retried, once.** `503 tenant.syncing` arrives as
+- **Only a busy tenant, or `a2a.changed`, is retried, once.** `503 tenant.syncing` arrives as
   `500 internal-error` with `a2a_error: tenant.syncing`; the kernel's `Retry-After` header is
   not passed on. Repeat the call. Pending upgrades answer `503 unavailable` at once.
 - **The upload address must be the kernel's.** The gateway sends the bytes of `POST /files` only

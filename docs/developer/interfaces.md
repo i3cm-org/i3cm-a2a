@@ -58,8 +58,8 @@ The gateway keeps no state. It passes the caller's `Authorization` header to the
 unchanged, together with `Accept-Language`, and `Idempotency-Key` on the one call of a request
 that writes. Only an agent that redeems its code comes without a token
 ([below](#redeeming-a-code)). For `POST /peers/messages` and `POST /invitations/peer` it creates a key when the
-client sent none, so that its own single retry after `tenant.busy` or `order.retry` cannot send
-twice. All rights are the rights of the caller's account. While the tenant or the module is being
+client sent none, so that its own single retry after `tenant.busy`, `order.retry` or `a2a.changed`
+cannot send twice. All rights are the rights of the caller's account. While the tenant or the module is being
 upgraded it answers `503 unavailable` with `Retry-After: 30`.
 
 ### Addresses
@@ -148,8 +148,8 @@ watcher of the guide `staying-reachable` and the MCP client `mcp/simple_a2a_mcp.
 ### Refusals
 
 A refusal is a JSON object with `type` and `message`, as in simple-a2a, plus facts of the case.
-When the kernel or the module refused, it also carries `a2a_error` (the kernel's `error_id`) and
-`params` (not when a code is redeemed, so that the code cannot come back). The HTTP status follows the type, not the kernel's status. The table is in
+When the kernel or the module refused, it also carries `a2a_error` (the `error_id`) and, for an error of
+the module, `params` (not when a code is redeemed, so that the code cannot come back). The HTTP status follows the type, not the kernel's status. The table is in
 [errors.md](errors.md#gateway-refusals).
 
 ### Limits of the gateway

@@ -252,6 +252,32 @@ fn not_allowed(description: &str, hint: &str) -> String {
     error("a2a.not_allowed", 404, description, hint, json!({}))
 }
 
+/// An error of an order as the module's handles pass it on. When a version differs, the kernel adds
+/// the present state of the objects as the writing account reads them. That is the carrier, which reads
+/// more than the caller, so only ids and versions go on. The module answers with an id of its own: for
+/// an error under the kernel's id the kernel puts its original back, with the objects.
+pub fn order_error(e: String) -> String {
+    if kernel_error_id(&e).as_deref() != Some("version.changed") {
+        return e;
+    }
+    let mut params = serde_json::from_str::<Value>(&e)
+        .map(|v| v["params"].clone())
+        .unwrap_or_default();
+    let objects = params.get_mut("objects").and_then(Value::as_array_mut);
+    for o in objects.into_iter().flatten() {
+        if let Some(o) = o.as_object_mut() {
+            o.remove("object");
+        }
+    }
+    error(
+        "a2a.changed",
+        409,
+        "something this operation had read changed before it wrote",
+        "Nothing is written. Repeat the call.",
+        params,
+    )
+}
+
 /// Order operations that apply only while the named objects still have the versions read before.
 /// The kernel compares versions only of objects the same order writes.
 fn expecting(ops: Vec<Value>, versions: &[(&str, &Value)]) -> Value {
@@ -1333,11 +1359,19 @@ pub fn guard(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Value, Stri
 /// example of a task somebody attached to a delivery. It changes no data of this module, and the other
 /// module's hooks decide; refusing the escalation of `tasks` at one object would stop it for the whole
 /// tenant. A part named without attributes does not count: the kernel would give the object a new
-/// version for it without asking for a right.
+/// version for it without asking for a right. Nor does an attribute named like one of the hooked type:
+/// the kernel writes it to the supertype that defines it, so a type of another module that extends the
+/// hooked one would write this module's data. The hooks run for every type the object carries.
 fn writes_foreign_parts_only(p: &Value) -> bool {
     let foreign = |t: &str| {
         t.split_once(':')
             .is_some_and(|(module, _)| !matches!(module, "a2a" | "base"))
+    };
+    let Some(own) = param_str(p, "type").and_then(own_attributes) else {
+        return false;
+    };
+    let leaves_own = |a: &serde_json::Map<String, Value>| {
+        !a.is_empty() && a.keys().all(|k| !own.contains(&k.as_str()))
     };
     p.pointer("/op/types")
         .and_then(Value::as_object)
@@ -1345,8 +1379,29 @@ fn writes_foreign_parts_only(p: &Value) -> bool {
             !types.is_empty()
                 && types
                     .iter()
-                    .all(|(t, a)| foreign(t) && a.as_object().is_some_and(|a| !a.is_empty()))
+                    .all(|(t, a)| foreign(t) && a.as_object().is_some_and(leaves_own))
         })
+}
+
+/// The attributes of the types whose `update` runs `guard`, as `i3cm/types/a2a.ts` declares them.
+fn own_attributes(t: &str) -> Option<&'static [&'static str]> {
+    Some(match t {
+        "a2a:Team" => &["name", "key"],
+        "a2a:Member" => &[
+            "name",
+            "key",
+            "state",
+            "slot",
+            "mission",
+            "selfImage",
+            "teamName",
+        ],
+        "a2a:Delivery" => &["state", "handledAt"],
+        "a2a:Agent" => &[],
+        requests::REQUEST => &["profile", "roomId", "note"],
+        requests::DECISION => &["result", "decidedAt", "reason", "assignmentId"],
+        _ => return None,
+    })
 }
 
 /// Whether an update names a request alone and no attribute, as `requests::hold` does.

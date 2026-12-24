@@ -36,7 +36,7 @@ impl Host for Kernel<'_> {
             .unwrap_or_default())
     }
     fn order(&self, ops: &Value) -> Result<Value, String> {
-        parse(self.0.order(&ops.to_string()))
+        parse(self.0.order(&ops.to_string())).map_err(a2a_logic::order_error)
     }
     fn text(&self, id: &str, text_type: &str) -> Result<String, String> {
         self.0.text(id, text_type)

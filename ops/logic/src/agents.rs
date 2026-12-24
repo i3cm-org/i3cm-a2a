@@ -451,7 +451,7 @@ pub fn transfer_sponsor(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<
         sys.set_sponsor(&a.account, new)?;
     }
     if changes || !ops.is_empty() {
-        // first, so that whatever changed meanwhile answers `version.changed`; every open request,
+        // first, so that whatever changed meanwhile answers `a2a.changed`; every open request,
         // so that the old sponsor decides none beside the transfer
         let mut held = vec![touch(&new_member, ACTIVE), touch(&a.member, &a.state)];
         held.extend(open.iter().map(|r| requests::hold(&r.id)));

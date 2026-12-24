@@ -39,7 +39,7 @@ pub fn check(sys: &dyn Host, p: &Value) -> Result<Value, String> {
         }
         let id = param_str(c, "id").unwrap_or_default();
         match t {
-            "a2a:Member" => member(sys, id)?,
+            "a2a:Member" => member(sys, id, c)?,
             "a2a:Agent" => agent(sys, id, c)?,
             REQUEST => request(sys, id, c)?,
             "a2a:Message" => message(sys, id)?,
@@ -61,8 +61,13 @@ fn wrote(c: &Value, account: &str) -> bool {
 }
 
 /// A member that has left: a person sponsors no agent in that team any more; an agent's account is
-/// switched off and none of its requests is open.
-fn member(sys: &dyn Host, id: &str) -> Result<(), String> {
+/// switched off and none of its requests is open. Only what the module's carrier wrote is checked:
+/// others write no more than parts of other modules, and an administrator may have switched the account
+/// on again since, which is no reason to refuse their order.
+fn member(sys: &dyn Host, id: &str, c: &Value) -> Result<(), String> {
+    if !wrote(c, &sys.me()) {
+        return Ok(());
+    }
     let wrong = || inconsistent("member", id);
     let m = sys.get(id).map_err(|_| wrong())?;
     if attr_str(&m, "a2a:Member", "state") != LEFT {

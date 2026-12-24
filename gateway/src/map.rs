@@ -66,7 +66,8 @@ pub fn type_of_module_error(id: &str) -> &'static str {
 }
 
 /// A kernel answer that is not a success, as a refusal of simple-a2a. The module's own error is
-/// kept in `a2a_error`, its parameters in `params`.
+/// kept in `a2a_error`, its parameters in `params`; the parameters of the kernel's and other modules'
+/// errors are left out, for they may hold more than the module lets the caller read.
 pub fn refusal_of_kernel(status: u16, answer: &Value) -> Refusal {
     let id = answer.get("error_id").and_then(Value::as_str).unwrap_or("");
     let text = [answer.get("description"), answer.get("hint")]
@@ -82,13 +83,13 @@ pub fn refusal_of_kernel(status: u16, answer: &Value) -> Refusal {
         })
         .collect::<Vec<_>>()
         .join(" ");
-    let kind = if id.starts_with("a2a.") {
+    let kind = if is_unavailable(id) {
+        "unavailable"
+    } else if id.starts_with("a2a.") {
         type_of_module_error(id)
     } else if id == "ticket.invalid" {
         // a file deposited with POST /files that is not (or no longer) there for this use
         "unknown-identifier"
-    } else if is_unavailable(id) {
-        "unavailable"
     } else {
         match status {
             401 => "no-token",
@@ -110,7 +111,7 @@ pub fn refusal_of_kernel(status: u16, answer: &Value) -> Refusal {
     }
     if let Some(p) = answer
         .get("params")
-        .filter(|p| p.as_object().is_some_and(|o| !o.is_empty()))
+        .filter(|p| id.starts_with("a2a.") && p.as_object().is_some_and(|o| !o.is_empty()))
     {
         r = r.with("params", p.clone());
     }
@@ -172,18 +173,22 @@ pub fn refusal_of_redeeming(refused: Refusal) -> Refusal {
     }
 }
 
-/// Kernel errors that mean "not now": the tenant or the module is being upgraded, or another order
-/// held what this one needed. Answered with 503 and `Retry-After`.
+/// Errors that mean "not now": the tenant or the module is being upgraded, or another order held or
+/// changed what this one needed. Answered with 503 and `Retry-After`.
 pub fn is_unavailable(id: &str) -> bool {
     matches!(
         id,
-        "tenant.upgrade_pending" | "module.upgrade_pending" | "tenant.busy" | "order.retry"
+        "tenant.upgrade_pending"
+            | "module.upgrade_pending"
+            | "tenant.busy"
+            | "order.retry"
+            | "a2a.changed"
     )
 }
 
-/// Kernel errors after which the same call is repeated once: nothing was written.
+/// Errors after which the same call is repeated once: nothing was written.
 pub fn is_retryable(id: &str) -> bool {
-    matches!(id, "tenant.busy" | "order.retry")
+    matches!(id, "tenant.busy" | "order.retry" | "a2a.changed")
 }
 
 /// A member of the caller's account as `a2a:me` lists it.
@@ -1096,11 +1101,19 @@ mod tests {
             "module.upgrade_pending",
             "tenant.busy",
             "order.retry",
+            "a2a.changed",
         ] {
             let r = refusal_of_kernel(409, &json!({ "error_id": id }));
             assert_eq!((r.kind, r.status()), ("unavailable", 503), "{id}");
         }
         assert!(is_retryable("tenant.busy") && !is_retryable("tenant.upgrade_pending"));
+        assert!(is_retryable("a2a.changed"));
+        // only the module's own parameters go on
+        let params = json!({ "id": "x", "objects": [{ "object": { "parts": [] } }] });
+        for id in ["version.changed", "tasks.role_reserved", ""] {
+            let r = refusal_of_kernel(409, &json!({ "error_id": id, "params": params }));
+            assert!(!r.facts.contains_key("params"), "{id}");
+        }
         let r = refusal_of_kernel(
             422,
             &json!({ "error_id": "a2a.message_too_big", "params": { "weight": 609, "limit": 600 } }),

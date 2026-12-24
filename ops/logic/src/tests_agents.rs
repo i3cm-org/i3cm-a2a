@@ -149,7 +149,37 @@ fn refusal(r: Result<Value, String>, id: &str) -> Value {
     let e = r.expect_err(id);
     let v: Value = serde_json::from_str(&e).unwrap_or_else(|_| panic!("{id}, not {e}"));
     assert_eq!(v["error_id"], id, "{e}");
+    if id == "a2a.changed" {
+        // ids and versions, and nothing of what the carrier reads
+        assert_eq!(v["status"], 409);
+        let objects = v["params"]["objects"].as_array().unwrap();
+        assert!(!objects.is_empty());
+        for o in objects {
+            let keys: Vec<&String> = o.as_object().unwrap().keys().collect();
+            assert_eq!(keys, ["current", "expected", "id"]);
+            assert_ne!(o["current"], o["expected"]);
+        }
+    }
     v["params"].clone()
+}
+
+#[test]
+fn an_error_of_an_order_keeps_everything_but_the_state_of_the_objects() {
+    let changed = json!({ "error_id": "version.changed", "params": { "id": "a", "expected": "1", "current": "2", "objects": [
+        { "id": "a", "expected": 1, "current": 2, "object": { "parts": ["secret"] } },
+        { "id": "b", "expected": 3, "current": 4, "object": null },
+    ] } });
+    let params = refusal(Err(order_error(changed.to_string())), "a2a.changed");
+    assert_eq!(
+        params,
+        json!({ "id": "a", "expected": "1", "current": "2", "objects": [
+            { "id": "a", "expected": 1, "current": 2 },
+            { "id": "b", "expected": 3, "current": 4 },
+        ] })
+    );
+    for other in [err("order.retry"), err("a2a.read_only"), "no json".into()] {
+        assert_eq!(order_error(other.clone()), other);
+    }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1353,6 +1383,20 @@ fn the_guard_keeps_marker_types_empty_and_decisions_unchanged() {
         ("a2a:Team", json!({ "a2a:Team": { "name": "x" } }), false),
         ("a2a:Team", json!({ "Task": { "due": "x" } }), false),
         ("a2a:Team", json!({ TASK: null }), false),
+        // a type of another module that extends one of this module writes its attributes
+        (
+            "a2a:Member",
+            json!({ "x:Special": { "state": "left" } }),
+            false,
+        ),
+        (
+            "a2a:Member",
+            json!({ "x:Special": { "grade": 1, "slot": null } }),
+            false,
+        ),
+        ("a2a:Member", json!({ "x:Special": { "grade": 1 } }), true),
+        (DECISION, json!({ "x:Special": { "reason": "x" } }), false),
+        ("a2a:Message", json!({ "x:Special": { "grade": 1 } }), false),
     ] {
         let p = json!({ "on": "update", "type": t, "op": { "op": "update", "types": types } });
         assert_eq!(guard(&admin, &sys, &p).is_ok(), passes, "{t} {types}");
@@ -1420,6 +1464,98 @@ fn a_task_somebody_attached_to_an_object_of_the_module_can_be_written() {
     let p = json!({ "member": h.member, "id": delivery });
     h.ok(&h.account, mark_handled, p);
     h.remove(&h.c.alice);
+}
+
+#[test]
+fn the_guard_knows_the_attributes_of_the_hooked_types() {
+    let types = include_str!("../../../i3cm/types/a2a.ts");
+    let declared = |class: &str| -> Vec<&str> {
+        let start = types.find(&format!("export class {class} {{")).unwrap();
+        let body = &types[start..];
+        // up to the class's own closing brace, which may stand on the same line
+        let end = body
+            .find("\n}")
+            .unwrap()
+            .min(body.find("{}").unwrap_or(body.len()));
+        body[..end]
+            .lines()
+            .skip(1)
+            .map(str::trim)
+            .filter(|l| !l.starts_with(['*', '/']))
+            .filter_map(|l| l.split_once("!: ").or_else(|| l.split_once("?: ")))
+            .filter(|(_, kind)| !kind.starts_with("Ref<"))
+            .map(|(before, _)| before.split_whitespace().last().unwrap())
+            .collect()
+    };
+    let mut hooked = 0;
+    for line in include_str!("../../../i3cm/module.ts").lines() {
+        let Some((_, rest)) = line.split_once("{ type: \"") else {
+            continue;
+        };
+        let (t, rest) = rest.split_once('"').unwrap();
+        if !rest.contains("on: \"update\"") {
+            continue;
+        }
+        hooked += 1;
+        let own = own_attributes(t).unwrap_or_else(|| panic!("{t}"));
+        assert_eq!(own, declared(t.strip_prefix("a2a:").unwrap()), "{t}");
+        // what `tasks` 0.7 and its workers write stays theirs
+        for name in [
+            "subject",
+            "description",
+            "status",
+            "due",
+            "dueDate",
+            "deferredTo",
+            "followUpAt",
+            "plannedAt",
+            "doneAt",
+            "waitingFor",
+            "origin",
+            "role",
+            "recurrence",
+            "advancedAt",
+            "escalatedAt",
+            "direction",
+            "reminderAt",
+            "effect",
+            "basis",
+        ] {
+            assert!(!own.contains(&name), "{t} {name}");
+        }
+    }
+    assert_eq!(hooked, 6);
+}
+
+#[test]
+fn a_task_at_a_removed_agent_whose_account_is_on_again_can_be_written() {
+    let h = hosted().joined();
+    let w = &h.c.w;
+    let by_worker = |ops: Value| {
+        w.borrow_mut().apply_as("tasks", &ops).unwrap();
+        finish(w)
+    };
+    by_worker(json!([
+        { "op": "attach", "id": h.member, "type": TASK, "values": { "subject": "late", "status": "open" } },
+        { "op": "link", "reference": "tasks:Task.assignees", "from": h.member, "to": h.c.bob },
+    ]))
+    .unwrap();
+    h.remove(&h.c.alice);
+    w.borrow_mut()
+        .objs
+        .get_mut(&h.account)
+        .unwrap()
+        .attrs
+        .insert("deactivated".into(), json!(false));
+    let escalated =
+        json!([{ "op": "update", "id": h.member, "types": { TASK: { "escalatedAt": "x" } } }]);
+    by_worker(escalated).unwrap();
+    assert_eq!(h.attr(&h.member, "escalatedAt"), "x");
+    // what the module itself writes there is checked as before
+    forced(
+        w,
+        json!([{ "op": "update", "id": h.member, "types": { "a2a:Member": { "state": "left" } } }]),
+    );
 }
 
 /// Applies operations as the carrier, past the operations' own checks, and ends the order.
@@ -1953,7 +2089,7 @@ fn a_transfer_overtaken_by_the_new_sponsor_leaving_or_the_removal_fails() {
         };
         let p = json!({ "agent": h.agent, "sponsor": h.c.carol });
         let r = overtaken(&h.c.w, &h.admin, transfer_sponsor, p, &ahead);
-        refusal(r, "version.changed");
+        refusal(r, "a2a.changed");
         assert_eq!(h.c.w.borrow().sponsor(&h.account), Some(h.c.alice.clone()));
     }
     // the other way round: the new sponsor leaves while the transfer gets ahead
@@ -1962,7 +2098,7 @@ fn a_transfer_overtaken_by_the_new_sponsor_leaving_or_the_removal_fails() {
     let r = overtaken(&h.c.w, &h.c.carol, leave, p.clone(), &|| {
         h.transfer(&h.c.carol)
     });
-    refusal(r, "version.changed");
+    refusal(r, "a2a.changed");
     h.no(&h.c.carol, leave, p, "a2a.sponsor_has_agents");
     assert_eq!(h.attr(&h.c.m_carol, "state"), "active");
 }
@@ -1975,7 +2111,7 @@ fn a_new_agent_never_has_a_sponsor_who_left() {
     let r = overtaken(&h.c.w, &h.c.alice, add_agent, add.clone(), &|| {
         h.ok(&h.c.alice, leave, json!({ "member": h.c.m_alice }));
     });
-    refusal(r, "version.changed");
+    refusal(r, "a2a.changed");
     let h = hosted();
     h.transfer(&h.c.carol);
     let p = json!({ "member": h.c.m_alice });
@@ -1983,7 +2119,7 @@ fn a_new_agent_never_has_a_sponsor_who_left() {
     let r = overtaken(&h.c.w, &h.c.alice, leave, p.clone(), &|| {
         h.ok(&h.c.alice, add_agent, add.clone());
     });
-    refusal(r, "version.changed");
+    refusal(r, "a2a.changed");
     h.no(&h.c.alice, leave, p, "a2a.sponsor_has_agents");
 }
 
@@ -1994,7 +2130,7 @@ fn a_request_and_a_removal_leave_nothing_open() {
     let r = overtaken(&h.c.w, &h.account, request_rights, p, &|| {
         h.remove(&h.c.alice)
     });
-    refusal(r, "version.changed");
+    refusal(r, "a2a.changed");
     // the request gets ahead and writes the member: the removal is refused and works when repeated
     let h = hosted().joined();
     let p = json!({ "agent": h.agent });
@@ -2002,7 +2138,7 @@ fn a_request_and_a_removal_leave_nothing_open() {
     let r = overtaken(&h.c.w, &h.c.alice, remove_agent, p, &|| {
         *made.borrow_mut() = h.request("files:reader", &h.files);
     });
-    refusal(r, "version.changed");
+    refusal(r, "a2a.changed");
     h.remove(&h.c.alice);
     assert_eq!(h.attr(&made.borrow(), "result"), "withdrawn");
 }
@@ -2020,7 +2156,7 @@ fn joining_and_removing_or_leaving_do_not_overtake_each_other() {
     let r = overtaken(&h.c.w, &h.c.alice, remove_agent, p, &|| {
         h.ok(&h.account, join, json!({ "member": h.member }));
     });
-    refusal(r, "version.changed");
+    refusal(r, "a2a.changed");
     assert!(h.c.w.borrow().active(&h.account));
     h.remove(&h.c.alice);
     assert!(h.targets(&h.account, "groupMemberships").is_empty());
@@ -2028,7 +2164,7 @@ fn joining_and_removing_or_leaving_do_not_overtake_each_other() {
     let h = redeemed();
     let p = json!({ "member": h.member });
     let r = overtaken(&h.c.w, &h.account, join, p, &|| h.remove(&h.c.alice));
-    refusal(r, "version.changed");
+    refusal(r, "a2a.changed");
     assert_eq!(h.attr(&h.member, "state"), "left");
     assert!(h.targets(&h.account, "groupMemberships").is_empty());
     // the same for a person who joins and declines at once
@@ -2046,7 +2182,7 @@ fn joining_and_removing_or_leaving_do_not_overtake_each_other() {
         let r = overtaken(&h.c.w, &dora, op, p.clone(), &|| {
             h.ok(&dora, ahead, p.clone());
         });
-        refusal(r, "version.changed");
+        refusal(r, "a2a.changed");
         let state = if joins_first { "active" } else { "left" };
         assert_eq!(h.attr(&m, "state"), state);
         h.ok(&dora, leave, p);
@@ -2083,7 +2219,7 @@ fn a_request_is_decided_once_when_two_calls_race() {
         let e = overtaken(&h.c.w, &h.c.alice, decide, p.clone(), &|| {
             h.ok(&h.account, withdraw, json!({ "request": r }));
         });
-        refusal(e, "version.changed");
+        refusal(e, "a2a.changed");
         assert_eq!(h.attr(&r, "result"), result);
         assert_eq!(h.attr(&r, "assignmentId"), Value::Null);
         assert!(!h.rights().contains(&"files:reader".to_string()));
@@ -2097,13 +2233,13 @@ fn a_request_is_decided_once_when_two_calls_race() {
     let r = h.request("files:reader", &h.files);
     let p = json!({ "request": r });
     let e = overtaken(&h.c.w, &h.account, withdraw, p, &|| denied(&h, &r));
-    refusal(e, "version.changed");
+    refusal(e, "a2a.changed");
     assert_eq!(h.attr(&r, "result"), "denied");
     // the agent is removed: it stays until the call is repeated
     let p = json!({ "agent": h.agent });
     let r = h.request("files:reader", &h.files);
     let e = overtaken(&h.c.w, &h.c.alice, remove_agent, p, &|| denied(&h, &r));
-    refusal(e, "version.changed");
+    refusal(e, "a2a.changed");
     assert_eq!(h.attr(&r, "result"), "denied");
     assert!(h.c.w.borrow().active(&h.account));
     h.remove(&h.c.alice);
@@ -2129,7 +2265,7 @@ fn a_transfer_holds_every_open_request() {
             let p = json!({ "request": r, "result": "denied" });
             h.ok(&h.c.alice, decide, p);
         });
-        refusal(e, "version.changed");
+        refusal(e, "a2a.changed");
         assert_eq!(h.attr(&r, "result"), "denied");
         assert_eq!(h.c.w.borrow().sponsor(&h.account), Some(h.c.alice.clone()));
         h.transfer(&h.c.carol);
@@ -2144,7 +2280,7 @@ fn a_request_made_during_a_transfer_goes_to_the_new_sponsor() {
         h.transfer(&h.c.carol)
     });
     // the transfer wrote the agent's member as well
-    refusal(r, "version.changed");
+    refusal(r, "a2a.changed");
     let r = text(&h.ok(&h.account, request_rights, p), "request");
     h.ok(
         &h.c.carol,

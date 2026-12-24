@@ -508,22 +508,23 @@ impl World {
         let expected = expected.unwrap_or_default();
         // like the kernel: what an earlier order of the operation wrote is compared at once
         let differs = |(id, v): (&String, &Value)| versions.get(id).copied() != v.as_u64();
-        if expected
-            .iter()
-            .any(|(id, v)| self.locked.contains(id) && differs((id, v)))
-        {
-            return Err(err("version.changed"));
+        let stale = |of: &BTreeSet<String>| -> Vec<(String, Value)> {
+            let mut all = expected.clone().into_iter().collect::<Vec<_>>();
+            all.retain(|(id, v)| of.contains(id) && differs((id, v)));
+            all
+        };
+        let found = stale(&self.locked);
+        if !found.is_empty() {
+            return Err(self.version_changed(by, &versions, &found));
         }
         let mut r = Ok(());
         for op in ops.as_array().into_iter().flatten() {
             r = self.apply_ops(by, &json!([op]), &mut local, &mut created, &mut written);
             // like the kernel: only the versions of objects this order writes are compared, each
             // by the first operation that locks the object, before that operation can fail at it
-            if expected
-                .iter()
-                .any(|(id, v)| written.contains(id) && differs((id, v)))
-            {
-                r = Err(err("version.changed"));
+            let found = stale(&written);
+            if !found.is_empty() {
+                r = Err(self.version_changed(by, &versions, &found));
             }
             if r.is_err() {
                 break;
@@ -534,6 +535,24 @@ impl World {
         Ok(Value::Object(
             created.into_iter().map(|(k, v)| (k, json!(v))).collect(),
         ))
+    }
+
+    /// Like the kernel: with the state of the objects as the writing account reads them.
+    fn version_changed(
+        &self,
+        by: &str,
+        versions: &BTreeMap<String, u64>,
+        found: &[(String, Value)],
+    ) -> String {
+        let objects: Vec<Value> = found
+            .iter()
+            .map(|(id, v)| json!({ "id": id, "expected": v, "current": versions.get(id), "object": self.view(by, id) }))
+            .collect();
+        let (id, expected) = &found[0];
+        json!({ "error_id": "version.changed", "description": "version.changed", "params": {
+            "id": id, "expected": expected.to_string(), "current": objects[0]["current"].to_string(), "objects": objects,
+        } })
+        .to_string()
     }
 
     /// Records a change for the transaction hook.
@@ -1128,7 +1147,8 @@ impl Host for Handle<'_> {
         w.module_code = true;
         let r = w.apply_as(&self.me, ops);
         w.module_code = false;
-        r.map_err(|e| w.fails(e))
+        // as the component does it
+        r.map_err(|e| crate::order_error(w.fails(e)))
     }
     fn text(&self, id: &str, _: &str) -> Result<String, String> {
         let w = self.w.borrow();

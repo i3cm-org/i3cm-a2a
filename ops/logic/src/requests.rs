@@ -73,7 +73,7 @@ pub fn open_by_agent(sys: &dyn Host) -> Result<BTreeMap<String, usize>, String> 
 
 /// An update that writes nothing but the version of a request. It stands before the operations at the
 /// ends of its task: with `expectVersions` a request decided meanwhile then refuses the order with
-/// `version.changed`, and not because the ends are gone with the task.
+/// `a2a.changed`, and not because the ends are gone with the task.
 pub fn hold(request: &str) -> Value {
     json!({ "op": "update", "id": request, "types": { REQUEST: {} } })
 }

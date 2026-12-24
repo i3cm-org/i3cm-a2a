@@ -74,7 +74,8 @@ const WRITES: [&str; 9] = [
 ];
 
 /// The operations that always carry an `Idempotency-Key`: when the client sends none, the gateway
-/// makes one, so that its own repetition after `tenant.busy` or `order.retry` writes once.
+/// makes one, so that its own repetition after `tenant.busy`, `order.retry` or `a2a.changed` writes
+/// once.
 const ALWAYS_KEYED: [&str; 2] = ["send", "invite"];
 
 /// The caller's `Idempotency-Key`, or for [`ALWAYS_KEYED`] operations a fresh one.
@@ -276,9 +277,10 @@ impl Gateway {
         Err(map::refusal_of_kernel(status, &body))
     }
 
-    /// Calls an operation of the module as the caller. After `tenant.busy` or `order.retry` (the
-    /// kernel wrote nothing) the call is repeated once, with the same `Idempotency-Key`; then, as
-    /// while the tenant or the module is being upgraded, the answer is 503 with `Retry-After`.
+    /// Calls an operation of the module as the caller. After `tenant.busy`, `order.retry` or
+    /// `a2a.changed` (nothing was written) the call is repeated once, with the same
+    /// `Idempotency-Key`; then, as while the tenant or the module is being upgraded, the answer is 503
+    /// with `Retry-After`.
     async fn op(&self, h: &HeaderMap, name: &str, params: Value) -> Result<Value, Refusal> {
         // the key of an idempotent request belongs to the one call that writes
         let key = if WRITES.contains(&name) {
