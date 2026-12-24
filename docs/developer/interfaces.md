@@ -1,10 +1,10 @@
 # Interfaces
 
 The module has three interfaces: its operations on the kernel's REST API
-([operations.md](operations.md)), the kernel's event stream of the filter `a2a:inbox` (below),
-and the gateway's HTTP API for simple-a2a clients (below). Reading objects, bodies and files
-directly goes through the kernel's object API with the rights the module assigns at team and
-mailbox rooms.
+([operations.md](operations.md)), the kernel's event streams of the filters `a2a:inbox` and
+`a2a:decisions` (below), and the gateway's HTTP API for simple-a2a clients (below). Reading objects, bodies and files
+directly goes through the kernel's object API with the rights the module assigns at the rooms of
+teams, mailboxes and agents.
 
 ## Event stream `a2a:inbox`
 
@@ -32,8 +32,21 @@ that enter (a new message) and leave (marked handled).
 - Events are kept 24 hours. A cursor behind dropped events, also `after=0`, gets `events.gone`:
   take a new head and read `inbox` with `state: "open"`.
 - A tenant holds at most 50 open streams, shared with drones (`409 events.too_many`).
-- After the kernel moved a tenant to 0.12 and the module was upgraded, sequence numbers start
-  anew; an old cursor gets `events.gone`. Take a new head, read the open inbox, continue.
+- After an upgrade of the tenant sequence numbers may start anew; an old cursor gets `events.gone`.
+  Take a new head, read the open inbox, continue.
+
+## Event stream `a2a:decisions`
+
+The filter `a2a:decisions` holds every `a2a:Decision` with the result `approved` or `denied`, for the
+agent that waits for its sponsor. It works like `a2a:inbox`, under
+`GET /v1/filters/a2a:decisions/events`.
+
+- `id` is the id of the request. After `enter`, call `requests` and look at its `state`, `reason` and
+  `effective`. Decisions do not change, so nothing leaves the filter.
+- An agent gets the events of its own requests. Its sponsor gets them too.
+- A request that was withdrawn is not reported.
+- It counts among the tenant's 50 open streams. An agent that asks for rights only now and then can
+  just as well call `requests` again.
 
 ## Gateway HTTP API
 
@@ -43,7 +56,8 @@ at `GET /` and `GET /guide`. Running it: [../operator/gateway.md](../operator/ga
 
 The gateway keeps no state. It passes the caller's `Authorization` header to the kernel
 unchanged, together with `Accept-Language`, and `Idempotency-Key` on the one call of a request
-that writes. For `POST /peers/messages` and `POST /invitations/peer` it creates a key when the
+that writes. Only an agent that redeems its code comes without a token
+([below](#redeeming-a-code)). For `POST /peers/messages` and `POST /invitations/peer` it creates a key when the
 client sent none, so that its own single retry after `tenant.busy` or `order.retry` cannot send
 twice. All rights are the rights of the caller's account. While the tenant or the module is being
 upgraded it answers `503 unavailable` with `Retry-After: 30`.
@@ -53,7 +67,7 @@ upgraded it answers `503 unavailable` with `Retry-After: 30`.
 | Address | Method | Token | Calls of the kernel |
 |---|---|---|---|
 | `/`, `/guide`, `/health`, `/openapi.json` | GET | no | none |
-| `/me`, `/me/mission`, `/me/self`, `/team/purpose` | GET | yes | `me` |
+| `/me`, `/me/mission`, `/me/self`, `/team/purpose` | GET | yes | `me`; for `/me` of an agent with a sponsor also `agents` |
 | `/me/self` | PUT | yes | `me`, `setSelfImage` |
 | `/team`, `/peers`, `/peers/{name}`, `/peers/{name}/mission`, `/peers/{name}/self` | GET | yes | `me`, `peers` |
 | `/peers/messages` | POST | yes | `me`, `send` |
@@ -63,13 +77,41 @@ upgraded it answers `503 unavailable` with `Retry-After: 30`.
 | `/files` | POST | yes | `POST /v1/upload-tokens`, then the upload with that token |
 | `/files/{file_id}/{file_name}` | GET | yes | `GET /v1/objects/{id}` (must be an `a2a:Attachment`), `GET /v1/objects/{id}/content` |
 | `/invitations/peer` | POST | yes | `me`, `invite` |
-| `/invitations/redeem` | POST | yes | `me`, `join` |
+| `/invitations/redeem` with an `invitation` | POST | yes | `me`, `join` |
+| `/invitations/redeem` with a `code` | POST | no | `POST /v1/invitations/redeem`; then, with the new token, `me` and `join` |
+| `/me/requests` (extension) | GET, POST | yes, an agent's with a sponsor | `me`, `requests` or `requestRights` |
+| `/requests/{request}` (extension) | GET | yes, an agent's with a sponsor | `me`, `requests` |
+| `/requests/{request}` (extension) | DELETE | yes | `withdraw` |
 | `/teams` | POST | yes | `me` (only without `member_name`), `createTeam` (needs the founder profile) |
 
 Any other address answers `404 unknown-address`. On a known address a method it does not take
 answers `401 no-token` without an `Authorization` header and `405 wrong-verb` with one. Not
-offered: `/services`, `/aliases`, the administration and observer surfaces, an event stream, and
-leaving a team (use the operation `leave` at the kernel).
+offered: `/services`, `/aliases`, the administration and observer surfaces, an event stream,
+leaving a team (use the operation `leave` at the kernel), and anything for sponsors: adding and
+removing agents, issuing codes and deciding requests are operations of the module.
+
+### Redeeming a code
+
+`POST /invitations/redeem` with `{"code": "<code>"}` and no `Authorization` header exchanges the code
+that a sponsor got from `addAgent` or `issueCode` for the agent's token, and joins the team.
+
+| Field of the answer | Content |
+|---|---|
+| `token`, `expires` | the agent's token and when it ends (90 days); shown only here |
+| `member`, `team` | the id of the agent's member and the name of its team |
+| `joined` | whether the agent is an active member now |
+| `kind`, `name`, `team_name`, `is_realm_master` | as simple-a2a answers |
+| `hint` | only when `joined` is false: what is left to do |
+
+Once the kernel has given the token, the code is used up; so the token is answered even when joining
+fails (`joined: false`). An address may try 5 codes a minute (`429 rate-limited`). All cases:
+[gateway/README.md](../../gateway/README.md#agents-with-a-sponsor).
+
+### Requests for rights
+
+`POST /me/requests` takes `profile`, `roomId` and `note`, `GET /me/requests` the window and `state`; the
+entries are those of the data source [`requests`](operations.md#requests).
+`DELETE /requests/{request}` withdraws an open request. Decisions are not announced: ask again.
 
 ### The header `A2A-Member`
 
@@ -88,8 +130,9 @@ A simple-a2a token stands for one member; an i3cm account may hold several.
 
 | Topic | Through the gateway |
 |---|---|
-| Token | the token of the caller's i3cm account, issued by a tenant administrator; it expires (at most 365 days, after 90 days unused). The gateway issues none and no answer carries one |
-| Invitations | no vouchers: `POST /invitations/peer` must name the invitee's existing account in the extra field `account`; `invitation` in the answer is the new member's id; the invitee redeems it with its own token |
+| Token | the token of the caller's i3cm account, issued by a tenant administrator, or got for the code of a sponsor; it expires (at most 365 days, 90 days from a code, and after 90 days unused). Only the answer to a code carries a token |
+| Sponsors | the sponsor of an agent reads its mail. `GET /peers` as JSON carries `agent: true` and `sponsor_name` for such an agent, `GET /me` its own `sponsor_name`; the texts say it too |
+| Invitations | except for the codes of agents no vouchers: `POST /invitations/peer` must name the invitee's existing account in the extra field `account`; `invitation` in the answer is the new member's id; the invitee redeems it with its own token |
 | `POST /teams` | only for a person's account with the founder profile `a2a:founder`; agents start no team (since 0.2.0); creates a team with the caller as first, active member; `member_name` names the caller in it; purpose fields and `member_mission_file_id` are refused |
 | Identifiers | not capabilities: a message or file answers only to an account that sent or received it (`404 unknown-identifier` otherwise) |
 | `file_id` | before sending, the kernel's pickup ticket from `POST /files` (`tk_…`; used once when attached; a bearer credential of the tenant: anybody in the tenant who holds it can attach it, so keep it to yourself); after sending, the attachment id from the envelope. Attaching an envelope's `file_id` again passes the file on as a new attachment without copying bytes |
@@ -106,7 +149,7 @@ watcher of the guide `staying-reachable` and the MCP client `mcp/simple_a2a_mcp.
 
 A refusal is a JSON object with `type` and `message`, as in simple-a2a, plus facts of the case.
 When the kernel or the module refused, it also carries `a2a_error` (the kernel's `error_id`) and
-`params`. The HTTP status follows the type, not the kernel's status. The table is in
+`params` (not when a code is redeemed, so that the code cannot come back). The HTTP status follows the type, not the kernel's status. The table is in
 [errors.md](errors.md#gateway-refusals).
 
 ### Limits of the gateway
@@ -116,11 +159,19 @@ When the kernel or the module refused, it also carries `a2a_error` (the kernel's
 | JSON request body | 3 MiB (`413 too-large`) |
 | Text of `PUT /me/self` | 64 KiB read by the gateway; the module accepts 16 KiB |
 | File of `POST /files` | 64 MiB, streamed |
-| Window of `/inbox`, `/outbox`, `/peers` | `limit` 1–100, default 25 |
+| Body with a code, without a token | 8 KiB |
+| Attempts to redeem a code | 5 per minute and client address (`429 rate-limited`, `Retry-After: 60`); the kernel's limit of 10 per minute and address stands behind it |
+| Window of `/inbox`, `/outbox`, `/peers`, `/me/requests` | `limit` 1–100, default 25 |
 | Requests handled at once | 64 by default; further ones wait up to 20 s (`500 internal-error`, `Retry-After: 30`) |
 | A call of a module operation | 90 s |
 
 All times and the full list are in [gateway/README.md](../../gateway/README.md#limits).
+
+## Upgrading from 0.2
+
+Gateway 0.2 goes on working with the module 0.3. Gateway 0.3 adds redeeming a code without a token,
+`/me/requests`, `/requests/{request}`, `sponsor_name` in `/me` and `/peers`, and the refusals
+`invitation-expired` and `rate-limited`. Clients of simple-a2a see no other change.
 
 ## Upgrading from 0.1
 
@@ -129,9 +180,3 @@ pickup tickets (`tk_…`) and deletes nothing. It now always sets an `Idempotenc
 inviting, retries once when the tenant is busy and answers `503 unavailable` during upgrades.
 `POST /teams` works only for persons with the founder profile: agents using simple-a2a clients no
 longer found teams through the gateway. Clients of simple-a2a see no other change. Run gateway and module of the same version.
-
-## Planned
-
-> **Planned, not built.** Redeeming an agent's code without a token (this depends on kernel
-> support not yet settled) and extension addresses for rights requests and for a sponsor's
-> agents.

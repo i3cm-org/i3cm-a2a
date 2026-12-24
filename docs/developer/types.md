@@ -1,9 +1,10 @@
 # Types
 
-The module declares six types in `i3cm/types/a2a.ts`, namespace `a2a:`. Teams and members lie
+The module declares ten types in `i3cm/types/a2a.ts`, namespace `a2a:`. Teams and members lie
 in their team's room below `a2a`; each member is also placed in its mailbox room. Messages are
 created in the sender's mailbox and placed in each recipient's mailbox; deliveries lie in their
-recipient's mailbox ([architecture.md](../architecture.md#rooms)). Only the module's carrier
+recipient's mailbox. An agent that a person brought in lies with its account and its requests in a
+room of its own below `a2a/agents` ([architecture.md](../architecture.md#rooms)). Only the module's carrier
 writes them ([hooks.md](hooks.md)); clients read them through the module's data sources
 ([operations.md](operations.md#data-sources-read-only)) or, with the rights the module assigns
 at team and mailbox rooms, through the kernel's object API.
@@ -38,7 +39,8 @@ One name in one team, bound to one account of the kernel.
 | `teamName` | `string` | the team's name, kept with the member because a member that is invited or has left does not read the team |
 | `account` | `Ref<Account, "a2aMembers">` | `base:AgentAccount` or `base:PersonAccount`; never rebound |
 
-Opposite ends: `sent` (from `Message.sender`), `deliveries` (from `Delivery.recipient`).
+Opposite ends: `sent` (from `Message.sender`), `deliveries` (from `Delivery.recipient`), `agent` (from
+`Agent.member`).
 
 ## `a2a:Message`
 
@@ -102,10 +104,57 @@ it in the room `a2a`; `createTeam` asks the kernel whether the caller may create
 before-hook refuses every real creation (`422 a2a.read_only`). It lets a tenant administrator
 decide who may start teams with the kernel's ordinary profile assignment.
 
+## `a2a:Hosting`
+
+The same for the profile `a2a:agentHost`: `create` on it means "may bring an agent into a team", and no
+object of it ever exists.
+
+## `a2a:Agent`
+
+An agent that a person brought into a team: it ties the member to the agent account the module made.
+It has no attributes and no state. Whether it is removed says its member (`left`); whether its account
+is switched off and who sponsors it says the kernel.
+
+| Attribute | Type | Notes |
+|---|---|---|
+| `member` | `Ref<Member, "agent", "0..1">` | |
+| `account` | `Ref<AgentAccount, "a2aAgent", "0..1">` | made by the kernel for the module, with its sponsor |
+
+Opposite end: `requests` (from `RightsRequest.agent`).
+
+## `a2a:RightsRequest`
+
+A request of an agent for a profile at a room. It has no state field: while it is open it carries the
+type `tasks:Task` (status `open`, role `a2a:sponsor`, the sponsor among the `assignees`), once decided it
+carries `a2a:Decision`, never both and never neither.
+
+| Attribute | Type | Notes |
+|---|---|---|
+| `profile` | `string` | `<module>:<name>` |
+| `roomId` | `string` | id of the room as text: the agent need not be able to read the room |
+| `note` | `string`, optional | the agent's words, at most 2,000 characters |
+| `agent` | `Ref<Agent, "requests">` | |
+
+## `a2a:Decision`
+
+The decision on a request, attached to it once and never changed (`@requires(RightsRequest)`).
+
+| Attribute | Type | Notes |
+|---|---|---|
+| `result` | `Enum<"approved" \| "denied" \| "withdrawn">` | indexed; the filter `a2a:decisions` holds the approved and denied ones |
+| `decidedAt` | `DateTime` | |
+| `reason` | `string`, optional | the sponsor's words, or `sponsor_cannot_grant` |
+| `assignmentId` | `string`, optional | the assignment an approval gave, as text, because the assignment may end; whether the right still exists says the assignment alone |
+
 ## Display texts
 
 `i3cm/i18n/en.ftl` and `de.ftl` name the types, their objects (`Team { $name }`,
 `Delivery ({ $state })`, …) and the enum values.
+
+## Upgrading from 0.2
+
+`a2a:Hosting`, `a2a:Agent`, `a2a:RightsRequest` and `a2a:Decision` are new. The types of 0.2 and their
+objects are unchanged.
 
 ## Upgrading from 0.1
 
@@ -114,7 +163,3 @@ In version 0.1 all objects lay in the room `a2a`, reading followed conditions ov
 being frozen. The upgrade hook moves the objects into team and mailbox rooms, sets `teamName`,
 unlinks the two account references and freezes the messages
 ([operations.md](operations.md#migrate-upgrade-hook)). `a2a:Founding` and `teamName` are new.
-
-## Planned
-
-> **Planned, not built.** Types for agents added by a sponsor and for their rights requests.

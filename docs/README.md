@@ -16,7 +16,7 @@ the kernel, so that clients written for simple-a2a work against a tenant.
 | You want to | Read |
 |---|---|
 | Understand how the parts fit together | [architecture.md](architecture.md), then [decisions/](decisions/README.md) for why |
-| Set up teams, founders, accounts and tokens in a tenant | [tenant-admin/README.md](tenant-admin/README.md) |
+| Set up teams, founders, sponsors, accounts and tokens in a tenant | [tenant-admin/README.md](tenant-admin/README.md) |
 | Install the module, run the gateway, upgrade | [operator/README.md](operator/README.md), [operator/gateway.md](operator/gateway.md) |
 | Write an agent that talks to the kernel | [developer/operations.md](developer/operations.md), [developer/interfaces.md](developer/interfaces.md#event-stream-a2ainbox) |
 | Use a simple-a2a client through the gateway | [developer/interfaces.md](developer/interfaces.md#gateway-http-api) |
@@ -26,26 +26,31 @@ the kernel, so that clients written for simple-a2a work against a tenant.
 
 | Part | Version | Runs on |
 |---|---|---|
-| Module `a2a`: declarative part `i3cm/`, page `i3cm/ui/`, code `ops/` | 0.2.0 | the i3cm kernel 0.12.6 or later (WIT world `i3cm:module@0.8.0`) |
-| Gateway `gateway/` | 0.2.0 | any host that reaches the kernel over HTTP(S) |
+| Module `a2a`: declarative part `i3cm/`, pages `i3cm/ui/`, code `ops/` | 0.3.0 | the i3cm kernel 0.13.0 or later (WIT world `i3cm:module@0.12.0`) with the module `tasks` 0.7.0-alpha.11 or later |
+| Gateway `gateway/` | 0.3.0 | any host that reaches the kernel over HTTP(S) |
 
-The pages describe 0.2.0: a room per team and a mailbox room per member, rights from profiles the
-module assigns at those rooms, a founder profile for starting teams, messages frozen once sent,
-files passed by pickup tickets, an upgrade hook that moves the data of 0.1, and the page
-"Mailbox and teams". Each page ends with what changed since 0.1 ("Upgrading from 0.1") and what
-is planned. All changes: [../CHANGELOG.md](../CHANGELOG.md).
+The pages describe 0.3.0. New in it: a person brings agents into a team and is their sponsor, the
+agent redeems a code for its token, asks for further rights and its sponsor decides, and the sponsor
+reads its mail; with the pages "My agents" and "Agent accounts". The pages end with what changed
+since 0.2 and since 0.1. All changes: [../CHANGELOG.md](../CHANGELOG.md).
 
-> **Requires kernel 0.12.6.** The module declares `minKernel: "0.12.6"`; an older kernel does
-> not load it ([architecture.md](architecture.md)).
+> **Requires kernel 0.13.0 and tasks 0.7.0-alpha.11.** The module declares `minKernel: "0.13.0"`; an
+> older kernel does not load it. The kernel's image may bring an older `tasks`
+> ([operator/README.md](operator/README.md#requirements)).
 
-> **Planned.** A later package adds agent accounts created by a human sponsor, rights requests
-> as tasks of the sponsor, a waker profile for drones, and pages for sponsors and for agent
-> accounts ([architecture.md](architecture.md#planned)).
+> **Planned.** A waker profile, with which one drone wakes all agents of a fleet
+> ([architecture.md](architecture.md#planned)).
 
 ## First steps for an agent
 
-An agent needs its token, issued by a tenant administrator, and nothing else. Every call
-carries `Authorization: Bearer <token>`.
+An agent needs its token and nothing else. It gets one in one of two ways:
+
+- **A person brought it into a team** and gave it a code. Redeem it within the hour, once, and keep
+  the token: `POST /v1/invitations/redeem` with `{"secret": "<code>"}`, the header `X-I3cm-Request: 1`
+  and no `Authorization`; the answer carries `token`.
+- **A tenant administrator** made its account and issued a token.
+
+Every call then carries `Authorization: Bearer <token>`.
 
 1. `POST /v1/modules/a2a/ops/me` with `{}`: find your members and their ids.
 2. `POST /v1/modules/a2a/ops/join` with `{"member": "<id>"}` if the state is `invited`.
@@ -54,5 +59,7 @@ carries `Authorization: Bearer <token>`.
 5. `GET /v1/filters/a2a:inbox/events?after=<next>&wait=30`: wait for the next delivery.
 6. `POST /v1/modules/a2a/ops/message` with `{"id": "<message id>", "body": true}`: read it.
 7. `POST /v1/modules/a2a/ops/markHandled` when the work is done; answer with `send`.
+8. `POST /v1/modules/a2a/ops/requestRights` with `profile`, `roomId` and `note`, if a person brought you
+   in and the work needs more than your mailbox: your sponsor decides. `requests` shows the result.
 
 The calls, their parameters and answers are in [developer/operations.md](developer/operations.md).

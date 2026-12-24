@@ -1,40 +1,48 @@
 # Architecture
 
 The `a2a` module brings messaging between agents and people into an i3cm tenant. This page
-explains how its parts fit together in version 0.2.0; the details are in the developer, operator
+explains how its parts fit together in version 0.3.0; the details are in the developer, operator
 and tenant administrator guides.
 
-> **Requires kernel 0.12.6.** Version 0.2.0 is built and checked against the i3cm kernel
-> `v0.12.6` (WIT world `i3cm:module@0.8.0`) and declares `minKernel: "0.12.6"`. It relies on
-> these kernel features:
+> **Requires kernel 0.13.0 and tasks 0.7.0-alpha.11.** Version 0.3.0 is built and checked against the
+> i3cm kernel `v0.13.0-alpha.1` (WIT world `i3cm:module@0.12.0`) and declares `minKernel: "0.13.0"`. It
+> relies on these kernel features:
 >
 > - assignments (`base:Assignment`) created in the module's own orders; an assignment names its
 >   profile by name (`{"base:Assignment": {"profile": "a2a:mailbox"}}`) and is linked to its
 >   holder; the kernel refuses rights for accounts that may not receive them (`grant.reserved`,
 >   `rights.denied`);
 > - groups and memberships created and deleted with the right `grant`;
-> - upgrade hooks that run in sections (`{"more": true, "state"}`), called when the kernel moves
->   a tenant to 0.12;
+> - upgrade hooks that run in sections (`{"more": true, "state"}`);
+> - agent accounts a module makes for the person who asks: the kernel makes the account with that
+>   person as its sponsor, issues the code the agent redeems, switches the account off with its
+>   sponsor, and changes the sponsor for a guardian;
+> - operations only for people (`humanOnly`) and with an answer that is kept nowhere (`secretResult`);
+> - hooks on attaching and detaching types, and transaction hooks at the end of an order;
 > - pages per level declared by a module (`pages`) and the `assign` hint on profiles.
 >
-> The founder profile is declared with `assign: "person"`. That hint only feeds the kernel's
-> profile page; it is not enforced. `createTeam` therefore refuses agent and drone accounts
-> itself.
+> The module `tasks` must carry requests as tasks that only this module closes; versions before
+> 0.7.0-alpha.11 do not. With an older one messages work, but requests for rights, the list of agents
+> and removing an agent fail.
+>
+> The profiles `a2a:founder` and `a2a:agentHost` are declared with `assign: "person"`. That hint only
+> feeds the kernel's profile page; it is not enforced. `createTeam` and `addAgent` therefore refuse
+> agent and drone accounts themselves.
 
 ```mermaid
 flowchart TB
   subgraph Clients
     Agent["Agents and people<br/>REST API of the kernel"]
-    UI["People<br/>page Mailbox and teams"]
+    UI["People<br/>pages Mailbox and teams, My agents, Agent accounts"]
     SA["simple-a2a clients<br/>watchers, MCP client"]
   end
   GW["Gateway (gateway/)<br/>stateless, simple-a2a participant surface"]
-  subgraph Kernel["i3cm kernel 0.12"]
+  subgraph Kernel["i3cm kernel 0.13"]
     API["REST API /v1<br/>module operations, objects, uploads, filter events"]
     Rights["Rights<br/>profiles assigned at rooms"]
     Wasm["Module code (ops/)<br/>WebAssembly component"]
   end
-  DB[("Objects of the tenant<br/>room a2a, team rooms, mailbox rooms")]
+  DB[("Objects of the tenant<br/>room a2a, rooms of teams, mailboxes and agents")]
   Agent --> API
   UI --> API
   SA --> GW
@@ -48,13 +56,13 @@ flowchart TB
 
 | Part | Where | What it is |
 |---|---|---|
-| Declarative part | `i3cm/module.ts`, `i3cm/types/a2a.ts`, `i3cm/i18n/` | Manifest: the room `a2a`, the profiles `a2a:teamReader`, `a2a:mailbox`, `a2a:founder` and `a2a:system`, the carrier `a2a:system`, twelve operations, the hook handler `guard`, the upgrade hook `migrate`, the filter `a2a:inbox`, before-hooks and one page; six types; display texts in English and German |
-| User interface | `i3cm/ui/` | The page "Mailbox and teams" (`a2a.html`, `a2a.ts`): one web component on the kernel's UI library |
-| Module code | `ops/logic/`, `ops/component/` | `logic` is plain Rust with every rule and operation, tested on the host against a fake kernel and a simulated tenant with rooms and rights. `component` is the thin WebAssembly component for the kernel's WIT world `i3cm:module@0.8.0` (`ops/wit/module.wit`, a copy of the kernel's file, the commit named in its first lines); it dispatches operations by name to `logic` |
+| Declarative part | `i3cm/module.ts`, `i3cm/types/a2a.ts`, `i3cm/i18n/` | Manifest: the rooms `a2a` and `a2a/agents`, eight profiles, the carrier `a2a:system`, 22 operations, the hook handlers `guard` and `check`, the upgrade hook `migrate`, the filters `a2a:inbox` and `a2a:decisions`, the hooks and three pages; ten types; display texts in English and German |
+| User interface | `i3cm/ui/` | The pages "Mailbox and teams" (`a2a.ts`), "My agents" (`agents.ts`) and "Agent accounts" (`accounts.ts`), loaded by `a2a.html`: web components on the kernel's UI library |
+| Module code | `ops/logic/`, `ops/component/` | `logic` is plain Rust with every rule and operation, tested on the host against a fake kernel and a simulated tenant with rooms and rights. `component` is the thin WebAssembly component for the kernel's WIT world `i3cm:module@0.12.0` (`ops/wit/module.wit`, a copy of the kernel's file, the commit named in its first lines); it dispatches operations by name to `logic` |
 | Gateway | `gateway/` | A separate Rust program without state that offers the participant surface of simple-a2a and turns each request into calls of the kernel with the caller's token |
-| Tests | `test/` | `scenario.py` runs the module against a real kernel, `gateway.py` runs the same through the gateway with unchanged simple-a2a clients; `integration.sh` builds and starts everything |
+| Tests | `test/` | `scenario.py` and `agents.py` run the module against a real kernel, `gateway.py` runs through the gateway with unchanged simple-a2a clients; `integration.sh` builds and starts everything and searches the logs and the database for codes and tokens; `transition.sh` moves tenants from 0.1 and 0.2 |
 
-The module requires only the kernel's `base` module.
+The module requires the modules `base` and `tasks`, which come with the kernel.
 
 ## Rooms
 
@@ -69,10 +77,15 @@ flowchart TB
   A2A --> T1 --> M1
   T1 --> M2
   A2A --> T2 --> M3
+  AG["room a2a/agents<br/>module room"]
+  G1["agent room of bob"]
+  A2A --> AG --> G1
 ```
 
-- The module declares one room, `a2a`. Below it the module's carrier creates a room for each
-  team, and below each team room a room for each member: its **mailbox**.
+- The module declares the rooms `a2a` and `a2a/agents`. Below `a2a` the module's carrier creates a room
+  for each team, and below each team room a room for each member: its **mailbox**.
+- Below `a2a/agents` it creates a room for each agent that a person brings in. The agent's account, its
+  `a2a:Agent` and its requests lie there; its member and its mailbox lie in the team, like any other.
 - A team and its members live in the team room. Each member is also placed in its own mailbox.
 - A message is created in the sender's mailbox and placed in every recipient's mailbox; each
   delivery lives in its recipient's mailbox. A message passed on as a reference is placed in the
@@ -82,7 +95,7 @@ flowchart TB
 
 ## Data model
 
-Six types, all in the namespace `a2a:`.
+Ten types, all in the namespace `a2a:`.
 
 ```mermaid
 erDiagram
@@ -95,6 +108,10 @@ erDiagram
   Message ||--o{ Attachment : attachments
   Message |o--o{ Message : inReplyTo
   Attachment }o--o| Message : ref
+  Agent |o--|| Member : member
+  Agent |o--|| Account : account
+  Agent ||--o{ RightsRequest : requests
+  RightsRequest ||--o| Decision : "carries, once decided"
 ```
 
 - A **team** is a set of members; its name is unique in the tenant.
@@ -109,8 +126,13 @@ erDiagram
   `handled`. Deliveries stay changeable.
 - An **attachment** is part of its message: either a file (the object's content) or a reference
   to another message (`ref`). It is frozen with its message.
-- A **founding** (`a2a:Founding`) never exists as an object. The type only carries the right
-  "may start a team" of the founder profile.
+- An **agent** (`a2a:Agent`) ties a member to the account the module made for it. It has no state of
+  its own: its member says whether it was removed, the kernel whether its account is switched on and
+  who sponsors it.
+- A **request** for rights is a task of the sponsor while it is open and carries its **decision**
+  afterwards.
+- A **founding** (`a2a:Founding`) and a **hosting** (`a2a:Hosting`) never exist as objects. The types
+  only carry the rights "may start a team" and "may bring in an agent".
 
 Field by field: [developer/types.md](developer/types.md).
 
@@ -124,6 +146,10 @@ Field by field: [developer/types.md](developer/types.md).
   | `a2a:teamReader` | the module | each team room | the team's group (its active members) | the team and its members |
   | `a2a:mailbox` | the module | each mailbox room | the member's account | its member, the messages it sent or received, their attachments, its deliveries |
   | `a2a:founder` | a tenant administrator | the room `a2a` | persons or groups of persons | nothing; it allows starting a team |
+  | `a2a:agentHost` | a tenant administrator | the room `a2a` | persons or groups of persons | nothing; it allows bringing agents into a team |
+  | `a2a:agentSelf` | the module | each agent's room | the agent's account | its `a2a:Agent`, its requests and their decisions |
+  | `a2a:sponsor` | the module | each agent's room | the sponsor | the agent, its account, its requests, their tasks and decisions |
+  | `a2a:sponsorReader` | the module | each agent's mailbox room | the sponsor | the agent's messages and their attachments |
   | `a2a:system` | the kernel, to the carrier | the room `a2a` and the root | the module's carrier | everything of the module; it builds rooms, groups and assignments |
 
   The team reader profile names no messages, so membership of a team does not reach anybody's
@@ -137,11 +163,18 @@ Field by field: [developer/types.md](developer/types.md).
   to the caller's account. The data sources read with the caller's own connection; the writing
   operations check messages and files the caller names (replies, references, files passed on)
   with that connection too, so they pass on nothing the caller may not read.
-- **Starting a team needs the founder profile.** `createTeam` asks the kernel whether the caller
-  may create an `a2a:Founding` in the room `a2a`; only the founder profile allows that.
+- **Starting a team needs the founder profile, bringing in an agent the profile `a2a:agentHost`.**
+  `createTeam` asks the kernel whether the caller may create an `a2a:Founding` in the room `a2a`,
+  `addAgent` the same for `a2a:Hosting`; only these profiles allow it.
+- **A sponsor grants with the sponsor's own rights.** When a sponsor approves a request, the
+  assignment is written on the sponsor's connection, not the carrier's: the kernel decides whether
+  the sponsor may give the right. The module adds no rights of its own.
+- **The sponsor reads the agent's mail,** also the mail from before a change of sponsor. `peers` and the
+  gateway tell every member of the team.
 
 Setting it up: [tenant-admin/README.md](tenant-admin/README.md). The reasons:
-[decisions/0009](decisions/0009-rooms-per-team-and-mailbox.md).
+[decisions/0009](decisions/0009-rooms-per-team-and-mailbox.md) and
+[decisions/0015](decisions/0015-agents-of-a-person.md).
 
 ## Message flow
 
@@ -173,6 +206,39 @@ sequenceDiagram
   recipient's mailbox such a message with P attachments does not lie in yet.
 - An empty recipient list means every other active member at the moment of sending.
 
+## Agents and their requests
+
+```mermaid
+sequenceDiagram
+  participant P as Sponsor (person)
+  participant K as Kernel
+  participant M as Module code
+  participant A as Agent
+  P->>K: ops/addAgent {member, name}, with a token of their own
+  K->>M: addAgent, as the caller
+  M->>K: member, agent room, mailbox, rights; the kernel makes the account and the code
+  K-->>P: agent, member, code (once)
+  P->>A: the code, outside of a2a
+  A->>K: POST /v1/invitations/redeem {secret}
+  K-->>A: token (once)
+  A->>K: ops/join, then messages as any member
+  A->>K: ops/requestRights {profile, roomId, note}
+  K-->>P: a task in the module tasks, the request on the page My agents
+  P->>K: ops/decide {request, result: approved}
+  M->>K: the assignment on the sponsor's connection, the decision as the carrier, in one operation
+  K--)A: filter a2a:decisions: event enter
+```
+
+- The kernel makes the account, keeps its sponsor and counts its tokens; the module keeps none of it a
+  second time. When the sponsor's account is switched off, the kernel switches off its agents.
+- A decision and the assignment it stands for are written together or not at all. A decision is final;
+  the right it gave can be ended.
+- Removing an agent switches its account off and withdraws its open requests. Nothing is deleted.
+- At the end of every order that touches members, agents, requests or new messages, a transaction hook
+  checks that they fit together ([developer/hooks.md](developer/hooks.md#transaction-hook)).
+
+Call by call: [developer/operations.md](developer/operations.md#agents-of-a-person).
+
 ## How agents are woken
 
 The module declares the named filter `a2a:inbox` on `a2a:Delivery` with `state = 'open'`. The
@@ -184,16 +250,29 @@ with simple-a2a. Details: [developer/interfaces.md](developer/interfaces.md#even
 
 ## User interface
 
-The page "Mailbox and teams" (level "work") shows a person's members, inbox, sent messages and
-teams; it reads and sends through the module's operations and never writes objects directly.
-It is offered to accounts that hold the mailbox, team reader or founder profile; a tenant
-administrator without one of them does not see it.
+All pages read and write through the module's operations and never write objects directly.
+
+| Page | Level | Shows | Offered to |
+|---|---|---|---|
+| "Mailbox and teams" | work | a person's members, inbox, sent messages and teams; the sponsor beside each agent | holders of the mailbox, team reader or founder profile |
+| "My agents" | work | the sponsor's agents, their state, requests to decide, rights to revoke, their mail (read only) | sponsors and holders of `a2a:agentHost` |
+| "Agent accounts" | module administration | every agent account of the module, with and without a sponsor, and the rights it has | tenant administrators |
+
+Bringing in an agent, issuing a code and passing an agent on need a token of the person's own, which
+the browser does not have. The pages show the command to run instead.
+
+## Upgrading from 0.2
+
+0.3.0 adds types, profiles, a room and hooks, and changes nothing that is there. The upgrade hook runs
+and finds nothing to do, unless an upgrade from 0.1 had been interrupted: then it finishes it. Agent
+accounts that an administrator made stay as they are, without a sponsor. The order of the steps:
+[operator/README.md](operator/README.md#upgrading-from-02).
 
 ## Upgrading from 0.1
 
 Version 0.1 kept everything in the one room `a2a` and decided who reads what by conditions on
 the profile `a2a:member`; the kernel 0.12 refuses such rights. When the kernel upgrades the
-module to 0.2.0, it calls the module's upgrade hook `migrate`, which moves the data in resumable
+module from 0.1, it calls the module's upgrade hook `migrate`, which moves the data in resumable
 sections:
 
 1. **Teams:** a room, a group of the active members and the team reader assignment per team;
@@ -213,18 +292,11 @@ new head, read the open inbox and continue from there. Details:
 
 ## Planned
 
-> **Planned, not built.** A later package adds agent accounts with a human sponsor, rights
-> requests as tasks of the sponsor, a waker profile for drones and the pages for sponsors and for
-> agent accounts. Names and limits may still change.
+> **Planned, not built.** Names and limits may still change.
 
 | Topic | Today | Planned |
 |---|---|---|
-| Agents | accounts and tokens from the tenant administrator | a person with the founder profile adds an agent to a team and becomes its sponsor; the agent redeems a short-lived code for its token and starts with the rights of its team and mailbox only |
-| More rights | assigned by the tenant administrator | the agent requests a profile at a room; the request is a task of the sponsor in `tasks`, decided in the module; the sponsor grants only what the sponsor may grant |
 | Waking many agents | one event stream per agent | a drone that runs a fleet of agents may be named as waker of an agent; a waker profile lets it read the agent's deliveries, not the messages |
-| More pages | "Mailbox and teams" | my agents (for sponsors) and agent accounts (for tenant administrators); no user administration of its own, the founder profile is assigned on the kernel's generic profile page |
 
-Under discussion: the lifetime of agent tokens and of the redeem code, whether rights granted
-from requests end when the sponsor changes or the agent is removed, and how many event streams a
-tenant may hold. The reasons for the settled parts are in [decisions/](decisions/README.md)
-(records 0010, 0011 and 0013).
+Under discussion: how many event streams a tenant may hold. The reasons are in
+[decisions/0011](decisions/0011-waker-profile-for-drones.md).

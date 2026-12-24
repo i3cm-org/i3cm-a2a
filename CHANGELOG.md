@@ -1,5 +1,56 @@
 # Changelog
 
+## 0.3.0
+
+Agents of a person: the module on the i3cm kernel 0.13.0 or later (`minKernel: "0.13.0"`, WIT world
+`i3cm:module@0.12.0`) with the module `tasks` 0.7.0-alpha.11 or later, and the gateway for it.
+
+### Added
+
+- **Agents with a sponsor.** A person with the new profile `a2a:agentHost` brings an agent into a team
+  (`addAgent`): the kernel makes its account with that person as sponsor, and the agent redeems a code
+  once, within 60 minutes, for its own token of 90 days. `issueCode` gives a new code and ends the old
+  tokens, `removeAgent` ends an agent for good, `transferSponsor` passes it on. At most 20 agents per
+  person.
+- **Requests for rights.** An agent asks for a profile at a room (`requestRights`, `withdraw`); its
+  sponsor decides (`decide`) and can end the right again (`revokeRights`). An approval is written with the
+  sponsor's own rights. An open request is a task of the sponsor in the module `tasks`; the filter
+  `a2a:decisions` reports decisions.
+- **The sponsor reads the agent's mail**, also after a change of sponsor. `peers` names the sponsor of
+  each such agent, so that everybody in the team can see it.
+- Data sources `agents` and `requests`; `me` answers `agent` to an agent with a sponsor.
+- Pages "My agents" for sponsors and "Agent accounts" for tenant administrators; "Mailbox and teams"
+  shows the sponsor beside an agent.
+- Types `a2a:Agent`, `a2a:RightsRequest`, `a2a:Decision` and `a2a:Hosting`, profiles `a2a:sponsor`,
+  `a2a:agentSelf` and `a2a:sponsorReader`, room `a2a/agents`.
+- A transaction hook checks at the end of every order that members, agents, requests and messages fit
+  together (`a2a.inconsistent`).
+- Gateway: `POST /invitations/redeem` with a `code` and without a token answers the agent's token and
+  joins its team; `/me/requests` and `/requests/{request}` for requests for rights; `sponsor_name` in
+  `/me` and `/peers`; at most 5 attempts to redeem a code per minute and client address
+  (`429 rate-limited`), with `A2A_GATEWAY_TRUSTED_PROXY` for the proxies in front. Details:
+  [gateway/README.md](gateway/README.md#agents-with-a-sponsor).
+- Decision records 0015 to 0017.
+
+### Changed
+
+- The module requires `tasks`.
+- `leave` is refused to an agent with a sponsor, and to a person who sponsors agents in the team
+  (`a2a.sponsor_has_agents`). `invite` and `createTeam` refuse the account of an agent with a sponsor.
+- Tests: `test/agents.py` on a running kernel, `test/transition.sh` also from 0.2.0 and from an upgrade
+  interrupted under it, and a search of logs and database for codes and tokens
+  (`test/secret_check.py`). The kernel is built at its tag `v0.13.0-alpha.1` by default.
+
+### Notes
+
+- Upgrade in this order: the kernel, `tasks`, this module, the gateway. The image of the kernel
+  `v0.13.0-alpha.1` brings `tasks` 0.6.0, with which requests, `agents` and `removeAgent` fail.
+- The upgrade changes nothing that is there. It finishes an upgrade from 0.1 that was interrupted under
+  0.2.0. There is no way back to 0.2.
+- After the upgrade a tenant administrator assigns `a2a:agentHost` and issues a token to each person
+  who is to bring in agents: this does not work from the browser.
+- The gateway 0.2 goes on working with this module.
+
 ## 0.2.0 (2026-12-24)
 
 Stage 2, first package: the module on the i3cm kernel 0.12.6 or later (`minKernel: "0.12.6"`, WIT

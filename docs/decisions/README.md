@@ -6,7 +6,8 @@ consequences. A record is never rewritten in substance: a later decision superse
 old record points to its successor. Decisions of the i3cm kernel are not repeated here.
 
 Status `accepted` means built. `accepted, built in 0.2.0` means settled for stage 2 on the i3cm
-kernel 0.12 and built in version 0.2.0. `accepted, planned` means settled and not built yet. A
+kernel 0.12 and built in version 0.2.0, `accepted, built in 0.3.0` the same for the package that
+brought agents with a sponsor. `accepted, planned` means settled and not built yet. A
 record whose point was changed by a later one says so in its status line.
 
 New records start from [the template](0000-template.md).
@@ -22,8 +23,11 @@ New records start from [the template](0000-template.md).
 | [0007](0007-no-central-services-and-no-aliases.md) | No central services and no aliases | accepted |
 | [0008](0008-stateless-gateway-for-simple-a2a-clients.md) | A stateless gateway offers the simple-a2a participant surface | accepted |
 | [0009](0009-rooms-per-team-and-mailbox.md) | Rights from rooms per team and per mailbox; messages frozen once sent | accepted, built in 0.2.0 |
-| [0010](0010-agents-with-a-human-sponsor.md) | Agents get accounts with a human sponsor and request further rights as tasks of the sponsor | accepted, planned |
+| [0010](0010-agents-with-a-human-sponsor.md) | Agents get accounts with a human sponsor and request further rights as tasks of the sponsor | superseded by [0015](0015-agents-of-a-person.md), [0016](0016-the-sponsor-reads-along.md), [0017](0017-a-request-is-a-task-until-decided.md) |
 | [0011](0011-waker-profile-for-drones.md) | A waker profile lets one drone wake all agents of a fleet | accepted, planned |
 | [0012](0012-member-lifecycle.md) | A member is invited, active or left; a left member keeps a readable mailbox | accepted |
-| [0013](0013-pages-per-level.md) | Pages per level; no user administration of its own | accepted, partly built in 0.2.0 |
+| [0013](0013-pages-per-level.md) | Pages per level; no user administration of its own | accepted, built in 0.2.0 and 0.3.0 |
 | [0014](0014-choices-of-the-first-rooms-package.md) | Choices of the first rooms package that go beyond the stage 2 design | accepted, built in 0.2.0 |
+| [0015](0015-agents-of-a-person.md) | A person brings in agents, answers for them and grants only their own rights | accepted, built in 0.3.0 |
+| [0016](0016-the-sponsor-reads-along.md) | The sponsor reads the agent's mail, and the team can see that | accepted, built in 0.3.0 |
+| [0017](0017-a-request-is-a-task-until-decided.md) | A request is a task until it is decided, and orders are checked at their end | accepted, built in 0.3.0 |
