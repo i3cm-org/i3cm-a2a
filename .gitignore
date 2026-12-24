@@ -2,4 +2,5 @@ target/
 dist/
 node_modules/
 test/.work/
+test/a2a-*.tar.gz
 __pycache__/

@@ -32,8 +32,8 @@
 #
 # The module 0.1.0 comes from its package: $OLD_PACKAGE, default dist/a2a-0.1.0.tar.gz, or
 # test/a2a-0.1.0.tar.gz when the repository was copied without dist/. The packages of the module
-# 0.2.0 and of tasks come from their releases, checked against the SHA-256 given here. The binaries
-# need a C library at least as new as the build host's.
+# 0.2.0 and of tasks come from their releases. Each is checked against the SHA-256 given here. The
+# binaries need a C library at least as new as the build host's.
 set -eu
 
 here=$(cd "$(dirname "$0")/.." && pwd)
@@ -52,6 +52,8 @@ if [ "$parts" = all ]; then
     done
   fi
   [ -n "$pkg" ] && [ -f "$pkg" ] || { echo "no package of the module 0.1.0 (OLD_PACKAGE)" >&2; exit 1; }
+  echo "5b722e32fbfc73a503d2455614881b66c76c4eb9da8c5b1c7af241971ae1b58d  $pkg" | sha256sum --check --quiet ||
+    { echo "$pkg is not the package of the module 0.1.0" >&2; exit 1; }
 fi
 work=$here/test/.work/build
 mkdir -p "$work/packages" "$out/new"

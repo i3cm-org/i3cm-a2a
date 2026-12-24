@@ -1,5 +1,5 @@
-"""Agents of a person and requests for rights, against a running kernel: cases 29 to 72 and 80 as
-far as a kernel is needed (what must be forced, such as a failing step, runs in the logic tests).
+"""Agents of a person and requests for rights, against a running kernel: cases 29 to 72 and 80
+(test/CASES.md) as far as a kernel is needed (what must be forced, such as a failing step, runs in the logic tests).
 
 Usage: agents.py BASE_URL TENANT_JSON TENANT_NAME
 
@@ -464,6 +464,10 @@ for who, token in (("a worker", WES), ("an administrator", ADMIN)):
     refused(call("POST", "/v1/modules/tasks/ops/complete", token, {"id": req}), "tasks.status_reserved", f"case 54: {who} does not complete the task")
     for state in ("done", "cancelled"):
         refused(call("PATCH", f"/v1/objects/{req}", token, {"types": {"tasks:Task": {"status": state}}}), "tasks.status_reserved", f"case 54: nor sets it {state}")
+# the role is the module's: with another one, or none, the request would leave the sponsor's open tasks
+for who, token, role in (("a worker", WES, None), ("an administrator", ADMIN, None), ("an administrator", ADMIN, "a2a:mailbox")):
+    refused(call("PATCH", f"/v1/objects/{req}", token, {"types": {"tasks:Task": {"role": role}}}), "tasks.role_reserved", f"case 54: {who} does not set its role to {role}")
+ok(types_of(req)["tasks:Task"]["role"] == "a2a:sponsor", "case 54: the role stands")
 s, r = call("POST", "/v1/modules/tasks/ops/complete", PIA, {"id": req})
 ok(s >= 400, "case 54: nor does the sponsor", r)
 print(f"     the sponsor completing the task gets {r.get('error_id')}")
@@ -483,9 +487,22 @@ strangers_at(req)
 s, r = order(ADMIN, [{"op": "create", "ref": "t", "room": root, "types": {"tasks:Task": {"subject": "late", "status": "open", "due": "2020-01-01T00:00:00Z"}}}])
 ok(s == 200, "another late task of the tenant", r)
 late = r["created"]["t"]
+# a worker may put a task on other objects of the module too: one of them would stop the run for the tenant
+carrying = {"a delivery": delivery, "a member": bot["member"], "a team": team}
+for what, oid in carrying.items():
+    s, r = order(WES, [{"op": "attach", "id": oid, "type": "tasks:Task", "values": {"subject": "late", "status": "open", "due": "2020-01-01T00:00:00Z"}},
+                       {"op": "link", "reference": "tasks:Task.assignees", "from": oid, "to": wes_acc}])
+    ok(s == 200, f"case 69: a worker attaches a late task to {what}", r)
 s, r = call("POST", "/v1/modules/tasks/schedules/escalate/run", ADMIN, {})
 ok(s == 200, "case 69: the escalation runs", r)
 ok(all(types_of(x)["tasks:Task"].get("escalatedAt") for x in (req, late)), "case 69: it escalated the request and the other task")
+for what, oid in carrying.items():
+    ok(types_of(oid, WES)["tasks:Task"].get("escalatedAt"), f"case 69: and the task of {what}")
+    refused(call("PATCH", f"/v1/objects/{oid}", WES, {"types": {"tasks:Task": {}}}), "a2a.read_only", f"case 69: an update of {what} without attributes is refused")
+    s, r = order(WES, [{"op": "unlink", "id": oid, "end": "assignees", "target": wes_acc}, {"op": "detach", "id": oid, "type": "tasks:Task"}])
+    ok(s == 200, f"case 69: the worker takes the task off {what}", r)
+refused(call("PATCH", f"/v1/objects/{bot['member']}", ADMIN, {"types": {"tasks:Task": {"waitingFor": "x"}, "a2a:Member": {"state": "left"}}}),
+        "a2a.read_only", "case 69: nothing of the module is written along with a task")
 s, r = order(WES, [{"op": "unlink", "id": req, "end": "assignees", "target": pia_acc}])
 ok(s == 200, "case 54: a worker can take the sponsor off the task", r)
 done(PIA, "decide", {"request": req, "result": "denied"}, "case 69: the sponsor decides all the same")

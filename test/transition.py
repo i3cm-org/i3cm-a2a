@@ -1,4 +1,5 @@
-"""The move of a tenant to the module 0.3 (kernel 0.13): cases 23 to 27, 62, 76 and 77.
+"""The move of a tenant to the module 0.3 (kernel 0.13): cases 23 to 27, 62, 76 and 77
+(test/CASES.md).
 
 Usage:
   transition.py prepare BASE_URL TENANT_JSON STATE_JSON   stock with the module 0.1, on kernel 0.11
@@ -522,8 +523,8 @@ if MODE in ("old-tasks", "finished"):
         ok(s == 200, "case 76: bob writes with his old token", r)
         agent = an_agent_comes("after 0.2", pat["id"], pat["token"], st["members"]["pat"], "pats-agent")
         s, r = op(agent["token"], "requestRights", {"profile": "tasks:reader", "roomId": rooms_by_name()["root"]})
-        ok(s >= 400 and isinstance(r, dict), "case 76: with tasks 0.6.0 a request for rights fails", r)
-        print(f"     requestRights with tasks 0.6.0: {s} {r.get('error_id')} {json.dumps(r.get('params', {}))[:300]}")
+        ok(s == 400 and r.get("error_id") == "path.unknown_attribute" and r.get("params", {}).get("type") == "tasks:Task"
+           and r["params"].get("name") == "role", "case 76: with tasks 0.6.0 a request for rights fails (path.unknown_attribute)", {"status": s, "answer": r})
         st["agent"] = agent
         json.dump(st, open(STATE, "w"), indent=1)
     else:

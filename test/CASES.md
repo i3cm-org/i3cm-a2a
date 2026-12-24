@@ -1,0 +1,90 @@
+# Test cases
+
+The numbers in the output and the comments of the tests here, each with what is checked under it.
+Numbers that are missing are not used by these tests; much of the rest is checked by the unit tests in
+`ops/logic` and `gateway`. Checks without a number are printed with their own words.
+
+| Script | Runs |
+|---|---|
+| `integration.sh` | `typecat_check.py`, `scenario.py`, `agents.py`, `gateway.py`, `secret_check.py` |
+| `transition.sh` | `transition.py`, in the ways `direct`, `interrupted` and `from-0.2` |
+
+## Messages and teams (`scenario.py`)
+
+| Case | What is checked |
+|---|---|
+| 8 | An account that a person delegated to an agent is not invited to a team; the agent reads its person's mailbox only with a right to it, and never sends as that person. |
+| 9 | A delegated account starts no team, no team is started for it, and what the kernel answers when it is given the founder profile is printed. |
+| 15 | A message of at most 600 placements is sent, the heaviest ones in less than 5 seconds, and a heavier one is refused; messages passed on count for the mailboxes they do not lie in yet. |
+| 19 | Members, invited accounts and founders see the page "Mailbox and teams"; an account without a profile of the module sees none of its pages. |
+| 20 | `me` says whether the caller may start a team, before and after the founder profile is assigned. |
+
+## Agents of a person (`agents.py`)
+
+| Case | What is checked |
+|---|---|
+| 29 | Only a person with `a2a:agentHost` adds an agent, with a token and not from a browser, for a member of their own and under a free, valid name; a refused call writes nothing. |
+| 30 | `addAgent` makes the member, the account and the rights of agent and sponsor and nothing more; it also works on the command line, where the code goes to standard output alone. |
+| 31 | The code is answered once, also when the call is repeated with the same key, and stands neither in a log nor in the database. |
+| 32 | The agent redeems its code once, joins, sees its team, sends and receives, and its sponsor sees that the code was redeemed. |
+| 34 | Only the sponsor gets a new code, with a token; it ends the running token and the code before, and the member stays active. |
+| 35 | Nobody renews a token, and the agent cannot make itself one that lasts longer. |
+| 36 | A person sponsors at most 20 agents, also when two calls come at once; removed agents count, and passed on ones do not. |
+| 37 | An agent starts no team, adds no agent and does not leave by itself; it may invite a person, and no other team gets it as a member. |
+| 38 | When the agent's or the sponsor's account is switched off, `agents` names the cause, no code is issued, and the agent stays off while its sponsor is off. |
+| 39 | The sponsor or an administrator removes an agent for good: its token ends, its open requests are withdrawn, nobody writes to it or invites it, and removing it again writes nothing. |
+| 40 | A right that was granted stays at the account of a removed agent, which stays removed when the account is switched on again. |
+| 41 | A person who sponsors an agent in a team leaves it only after the agent was removed; the refusal names the agents. |
+| 42 | Only an administrator passes an agent on, with a token, and only to an active person in its team. |
+| 43 | After the transfer the agent keeps its token and rights, the new sponsor alone is assigned to its open requests, the old one decides no more, and the same transfer again writes nothing. |
+| 46 | An agent account without a sponsor asks for no rights, and an administrator sees it in the list of agents. |
+
+## Requests for rights (`agents.py`)
+
+| Case | What is checked |
+|---|---|
+| 47 | A request is a task of the sponsor alone that names agent, profile and room and holds no words of the agent. |
+| 48 | Requests for impossible profiles or rooms, for the same right twice, or with a note that is too long or holds control or invisible characters are refused. |
+| 49 | An approval gives the agent the right, names the assignment and wakes the agent. |
+| 50 | A sponsor who may not give the right gets the kernel's error and nothing is written; the sponsor then denies, and the agent reads why. |
+| 51 | A profile the kernel gives to no agent, or that does not exist, is refused even to a sponsor who is an administrator, and the request stays open. |
+| 52 | A denied request loses its task and shows the sponsor's reason, which has at most 2,000 characters and does not go with `refused`. |
+| 53 | Only the sponsor decides, and only once; of a decision and a withdrawal at the same moment one succeeds. |
+| 54 | Nobody closes the task of an open request, changes its role, takes it off or attaches a decision past the module. |
+| 55 | The sponsor ends a right that was approved, once; the request keeps its decision. |
+| 56 | Only the agent withdraws its request, and only once; requests of an unknown agent are not listed. |
+| 58 | An administrator neither creates nor changes objects of the module past its operations. |
+
+## Mail, lists and pages of agents (`agents.py`)
+
+| Case | What is checked |
+|---|---|
+| 64 | The sponsor reads the agent's mail but not its deliveries, finds none of it in their own inbox and is not woken by it; nobody else in the team reads it. |
+| 65 | The sponsor neither sends nor marks messages as the agent, nor writes its self-image. |
+| 66 | Everybody in the team sees who sponsors an agent; the agent sees its own entry without account and tokens. |
+| 67 | After a transfer the old sponsor no longer reads the agent's mail, and the new one reads the older mail as well. |
+| 68 | The last sponsor of a removed agent reads its mail until they leave the team. |
+| 69 | The escalation of the module `tasks` runs over open requests as over any late task, also when somebody attached a late task to a delivery, a member or a team, and the sponsor decides all the same, whatever others linked to the task. |
+| 70 | The page "My agents" is there for those who may add agents, "Agent accounts" for administrators, and neither for other members. |
+| 72 | `agents` and `requests` answer each caller their own entries and an administrator all, in windows. |
+| 80 | Of calls at the same moment that exclude each other one succeeds, and no agent is left without an active sponsor and no removed agent with an open request. |
+
+## Upgrades (`transition.sh`)
+
+| Case | What is checked |
+|---|---|
+| 23 | After the move from 0.1 every account reads the same messages and files as before and no more of teams and members; messages, files and deliveries lie in mailboxes. |
+| 24 | Every message is frozen, and the upgrade writes to no frozen object. |
+| 25 | An upgrade that was killed after its first section is not done, continues when it is started again, and leaves no assignment, group or placement twice. |
+| 26 | The upgrade runs in several sections, whose times are printed, and moves a message with 64 attachments to 43 recipients. |
+| 27 | Every member finds the same open deliveries, and a watcher that takes a new head is woken by the next message. |
+| 62 | The way from 0.1 leads directly to 0.3, where agents and requests work at once. |
+| 76 | A tenant comes from 0.2, or from an upgrade interrupted under 0.2, to 0.3: no object of a finished stock changes, tokens go on working, an agent is added, and its request works once `tasks` is new enough. |
+| 77 | A kernel 0.12 leaves the module 0.3 out with the error `module.bad_part`. |
+
+## Whole runs (`integration.sh`)
+
+| Case | What is checked |
+|---|---|
+| 74 | No code and no token that a test used stands in the logs of kernel and gateway or in the database, also after a test that failed. |
+| 81 | The kernel's type tool reports exactly the expected findings for the module. |

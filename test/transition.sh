@@ -1,6 +1,6 @@
 #!/bin/sh
 # The move of a tenant to the module 0.3 on kernel 0.13, with prebuilt programs only
-# (test/prebuild.sh): nothing is compiled here.
+# (test/prebuild.sh): nothing is compiled here. The cases are listed in test/CASES.md.
 #
 #   PREBUILT=<dir> sh test/transition.sh [direct | interrupted | from-0.2]
 #
