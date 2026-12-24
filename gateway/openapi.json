@@ -2,7 +2,7 @@
  "openapi": "3.1.0",
  "info": {
   "title": "simple-a2a participant surface over the i3cm a2a module",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Served by the a2a gateway. Derived from the interface description of simple-a2a (Apache-2.0): the participant operations the gateway offers, plus the extensions POST /inbox/{message_id}/handled, /me/requests and /requests/{request}, redeeming an agent's code without a token, and the gateway fields `account` (invitations), `member_name` (teams), `agent` and `sponsor_name` (who reads an agent's mail) and the header `A2A-Member`. Differences are listed under GET /guide."
  },
  "paths": {
@@ -742,7 +742,7 @@
       "bearer": []
      }
     ],
-    "description": "Gateway: a message lies in the mailbox of its sender and of each recipient, with each attachment. Its weight is 1 + recipients + attachments × (recipients + 1), plus, for each message passed on as `message_id`, (1 + its attachments) for every recipient's mailbox it does not lie in yet; at most 600: 64 attachments reach at most 8 recipients, 20 recipients take at most 27 attachments. A heavier message is refused (`too-large`, facts `params.weight` and `params.limit`): send the attachments to fewer recipients, or split the message. A sent message is frozen and cannot be changed. The sponsor of an agent reads what the agent sends and receives."
+    "description": "Gateway: a message lies in the mailbox of its sender and of each recipient, with each attachment. Its weight is 1 + recipients + attachments × (recipients + 1), plus, for each message passed on as `message_id`, (1 + its attachments) for every recipient's mailbox it does not lie in yet; at most 600: 64 attachments reach at most 8 recipients, 20 recipients take at most 27 attachments. A heavier message is refused (`too-large`, facts `params.weight` and `params.limit`): send the attachments to fewer recipients, or split the message. The questions of a card and the answers to them count as attachments do. A sent message is frozen and cannot be changed. The sponsor of an agent reads what the agent sends and receives."
    }
   },
   "/inbox": {
@@ -2861,6 +2861,18 @@
         "Berta"
        ]
       ]
+     },
+     "query": {
+      "anyOf": [
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Query",
+      "description": "Gateway: only in a reply to a card with questions you received. With `true` the message asks back and answers nothing; without it, it answers every open question of the card. An empty recipient list then means who asked and, unless you ask back, those who get the answers as well."
      }
     },
     "additionalProperties": false,

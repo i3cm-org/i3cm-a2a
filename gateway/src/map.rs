@@ -57,7 +57,7 @@ pub fn type_of_module_error(id: &str) -> &'static str {
         | "message_too_big" => "too-large",
         "unknown_recipient" | "unknown_account" => "unknown-name",
         "unknown_message" | "unknown_delivery" | "unknown_file" | "unknown_upload"
-        | "unknown_agent" | "unknown_request" => "unknown-identifier",
+        | "unknown_agent" | "unknown_request" | "unknown_card" => "unknown-identifier",
         "name_taken" | "already_in_team" => "name-taken",
         "not_allowed" | "not_your_member" => "wrong-token",
         "no_clock" => "internal-error",
@@ -427,6 +427,13 @@ pub fn send_params(member: &str, given: &Value) -> Result<Value, Refusal> {
     )?;
     if let Some(r) = g.get("in_reply_to").filter(|v| !v.is_null()) {
         p.insert("inReplyTo".into(), r.clone());
+    }
+    // whether a reply to a card only asks back instead of answering it
+    if let Some(q) = g.get("query").filter(|v| !v.is_null()) {
+        if !q.is_boolean() {
+            return Err(invalid("query", "`query` is true or false."));
+        }
+        p.insert("query".into(), q.clone());
     }
     if let Some(list) = g.get("attachments").filter(|v| !v.is_null()) {
         let list = list
@@ -841,11 +848,11 @@ mod tests {
 
     #[test]
     fn sending_maps_fields_and_files() {
-        let p = send_params("m1", &json!({ "subject": "s", "body": "b", "in_reply_to": "x",
+        let p = send_params("m1", &json!({ "subject": "s", "body": "b", "in_reply_to": "x", "query": true,
             "attachments": [{ "name": "a", "file_id": "tk_1" }, { "name": "c", "file_id": "att-9" }, { "name": "r", "message_id": "msg" }] })).unwrap();
         assert_eq!(
             p,
-            json!({ "member": "m1", "subject": "s", "to": [], "body": "b", "inReplyTo": "x",
+            json!({ "member": "m1", "subject": "s", "to": [], "body": "b", "inReplyTo": "x", "query": true,
             "attachments": [{ "name": "a", "upload": "tk_1" }, { "name": "c", "file": "att-9" }, { "name": "r", "message_id": "msg" }] })
         );
         let p = send_params(
@@ -855,6 +862,9 @@ mod tests {
         .unwrap();
         assert_eq!(p["bodyUpload"], "tk_2");
         assert_eq!(p["to"], json!(["b"]));
+        assert!(p.get("query").is_none());
+        let bad = json!({ "subject": "s", "body": "b", "query": "yes" });
+        assert_eq!(send_params("m1", &bad).unwrap_err().kind, "invalid-input");
         assert!(send_params("m1", &json!({ "subject": "s" })).is_err());
         assert!(
             send_params(
@@ -985,7 +995,11 @@ mod tests {
         );
         assert!(requests_params("a1", &q("state", "seen")).is_err());
         assert!(requests_params("a1", &q("limit", "0")).is_err());
-        for id in ["a2a.unknown_request", "a2a.unknown_agent"] {
+        for id in [
+            "a2a.unknown_request",
+            "a2a.unknown_agent",
+            "a2a.unknown_card",
+        ] {
             assert_eq!(type_of_module_error(id), "unknown-identifier");
         }
         let r = refusal_of_kernel(
