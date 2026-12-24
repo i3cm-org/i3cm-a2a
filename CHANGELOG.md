@@ -37,6 +37,9 @@ Agents of a person: the module on the i3cm kernel 0.13.0 or later (`minKernel: "
 - The module requires `tasks`.
 - `leave` is refused to an agent with a sponsor, and to a person who sponsors agents in the team
   (`a2a.sponsor_has_agents`). `invite` and `createTeam` refuse the account of an agent with a sponsor.
+- Parts of other modules at the module's objects can be written with that module's rights: a late task
+  that somebody attached to a delivery, a member or a team no longer stops the escalation of `tasks`
+  for the whole tenant.
 - Tests: `test/agents.py` on a running kernel, `test/transition.sh` also from 0.2.0 and from an upgrade
   interrupted under it, and a search of logs and database for codes and tokens
   (`test/secret_check.py`). The kernel is built at its tag `v0.13.0-alpha.1` by default.
@@ -44,9 +47,11 @@ Agents of a person: the module on the i3cm kernel 0.13.0 or later (`minKernel: "
 ### Notes
 
 - Upgrade in this order: the kernel, `tasks`, this module, the gateway. The image of the kernel
-  `v0.13.0-alpha.1` brings `tasks` 0.6.0, with which requests, `agents` and `removeAgent` fail.
-- The upgrade changes nothing that is there. It finishes an upgrade from 0.1 that was interrupted under
-  0.2.0. There is no way back to 0.2.
+  `v0.13.0-alpha.1` brings `tasks` 0.6.0, with which requests, `agents`, `removeAgent` and
+  `transferSponsor` fail.
+- The upgrade changes no object that is there; the profile of the module's carrier gets the rights for
+  the new types. It finishes an upgrade from 0.1 that was interrupted under 0.2.0. There is no way back
+  to 0.2.
 - After the upgrade a tenant administrator assigns `a2a:agentHost` and issues a token to each person
   who is to bring in agents: this does not work from the browser.
 - The gateway 0.2 goes on working with this module.

@@ -132,7 +132,7 @@ carries `a2a:Decision`, never both and never neither.
 |---|---|---|
 | `profile` | `string` | `<module>:<name>` |
 | `roomId` | `string` | id of the room as text: the agent need not be able to read the room |
-| `note` | `string`, optional | the agent's words, at most 2,000 characters |
+| `note` | `string`, optional | the agent's words, at most 2,000 characters, without control or invisible formatting characters |
 | `agent` | `Ref<Agent, "requests">` | |
 
 ## `a2a:Decision`

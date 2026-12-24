@@ -215,8 +215,9 @@ An agent asks for a profile at a room; its sponsor decides.
   `params.why` what is wrong: `bad_profile`, `a2a_profile` (the module assigns its own), `bad_room`,
   `a2a_room` (a room of this module) or `duplicate` (the same request is open already). Whether profile
   and room exist shows when the sponsor approves.
-- `note` says why, in the agent's own words: at most 2,000 characters, without control characters
-  (line breaks and tabs are allowed) and without invisible formatting characters.
+- `note` says why, in the agent's own words: at most 2,000 characters (`400 a2a.too_long`), without
+  control characters (line breaks and tabs are allowed) and without invisible formatting characters
+  (`400 a2a.bad_parameters`).
 - At most 20 open requests per agent (`409 a2a.too_many_requests`).
 - An open request is a task of the sponsor in the module `tasks`. It is closed only with the operations
   here; the tasks module refuses to close it (`tasks.status_reserved`).
@@ -332,8 +333,9 @@ The answer carries `ticket` (`tk_…`); pass it as `upload`. A ticket that is no
 ## Data sources (read only)
 
 Marked `dataSource: true`; they write nothing. They read with the caller's own rights, except where
-an account must see more than it may read: `peers` looks up the sponsors of agents, `agents` and
-`requests` first check who asks, and then the module's carrier reads.
+an account must see more than it may read: `peers` looks up the sponsors of agents, and `agents` first
+checks who asks, and then the module's carrier reads. `requests` reads the requests with the caller's
+rights, and as the carrier only for a tenant administrator.
 
 | Operation | Parameters | Answer |
 |---|---|---|
@@ -478,7 +480,8 @@ interrupted under 0.2.0 it brings to its end.
   without its state, continues where it stopped and does nothing twice.
 - A message with many recipients and attachments is moved over several sections.
 - `stats` counts `teams`, `members`, `messages`, `frozen`, `cleaned` (messages found in both
-  rooms) and `orphans` (members without an account).
+  rooms) and `orphans` (members without an account). The kernel keeps no answer of an upgrade hook, so
+  the counts show only in the module's own tests.
 - What the upgrade cannot repair stops it with an error naming the object: a message without a
   sender, a member without a team, a team or member placed by hand in further rooms
   (`a2a.rooms_inconsistent`). The section is rolled back; after the object is repaired the next

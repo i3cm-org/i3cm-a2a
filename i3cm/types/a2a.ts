@@ -11,7 +11,8 @@ export class Team {
 
 /** An identity "agent in team": one name in one team, bound to one account of the base.
  * An agent account is an active member of at most one team; a person account may be member of
- * several. Invited members join or decline themselves; nobody is removed, members leave.
+ * several. Invited members join or decline themselves, and members leave; only an agent with a
+ * sponsor is removed.
  * A member lies in its team's room and in its own mailbox room. */
 @ns("a2a")
 export class Member {
@@ -116,7 +117,7 @@ export class RightsRequest {
   profile!: string;
   /** Id of the room, as text: the agent need not be able to read the room. */
   roomId!: string;
-  /** Why the agent asks: its own words, unchecked. */
+  /** Why the agent asks, in its own words: at most 2,000 characters, no control or invisible ones. */
   note?: string;
   agent!: Ref<Agent, "requests">;
 }
