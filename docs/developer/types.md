@@ -1,6 +1,6 @@
 # Types
 
-The module declares ten types in `i3cm/types/a2a.ts`, namespace `a2a:`. Teams and members lie
+The module declares thirteen types in `i3cm/types/a2a.ts`, namespace `a2a:`. Teams and members lie
 in their team's room below `a2a`; each member is also placed in its mailbox room. Messages are
 created in the sender's mailbox and placed in each recipient's mailbox; deliveries lie in their
 recipient's mailbox. An agent that a person brought in lies with its account and its requests in a
@@ -40,7 +40,7 @@ One name in one team, bound to one account of the kernel.
 | `account` | `Ref<Account, "a2aMembers">` | `base:AgentAccount` or `base:PersonAccount`; never rebound |
 
 Opposite ends: `sent` (from `Message.sender`), `deliveries` (from `Delivery.recipient`), `agent` (from
-`Agent.member`).
+`Agent.member`), `cardCopies` (from `Card.copyTo`).
 
 ## `a2a:Message`
 
@@ -62,15 +62,18 @@ deletion (`409 object.frozen`).
 | `sender` | `Ref<Member, "sent">` | |
 | `senderAccount` | `Ref<Account, "a2aSent">`, optional | only on messages of version 0.1, removed by the upgrade; no longer written |
 | `inReplyTo` | `Ref<Message, "replies", "0..n">`, optional | the message this one answers |
+| `replaces` | `Ref<Message, "replacedBy", "0..1">`, optional | a card only: the earlier card this one replaces or withdraws; a card is replaced at most once |
 
-Opposite ends: `deliveries`, `attachments`, `replies`, `referencedBy`.
+Opposite ends: `deliveries`, `attachments`, `questions`, `answers`, `replies`, `referencedBy`, `replacedBy`.
 
 Read the body with `GET /v1/objects/{message_id}/texts/a2a:body`.
 
 ## `a2a:Delivery`
 
 One entry in a recipient's inbox, in the recipient's mailbox. Only the recipient reads it. Deliveries
-are not frozen: `markHandled` changes their state.
+are not frozen: `markHandled` changes their state. The delivery of a card carries the type
+`tasks:Task` (status `open`, role `a2a:mailbox`, the recipient among the `assignees`, the subject of the
+card) exactly while a question is open, the card is not replaced and the recipient has not left.
 
 | Attribute | Type | Notes |
 |---|---|---|
@@ -96,6 +99,53 @@ every mailbox it reaches.
 
 Read a file with `GET /v1/objects/{attachment id}/content`; the attachment's id is the `file_id`
 of the envelope.
+
+## `a2a:Card`
+
+Makes a message a **card**: structured questions, or a piece of information, for one person
+(`@requires(Message)`). It is created with its message and frozen with it; nothing becomes a card later.
+
+| Attribute | Type | Notes |
+|---|---|---|
+| `key` | `string` | indexed; the sender's own reference, such as `ANG-12`; not unique |
+| `kind` | `Enum<"question" \| "info">` | indexed |
+| `topics` | `string[]` | up to 10, to sort by |
+| `rank` | `Int` | indexed; weight, 0 to 100 |
+| `blocks` | `string`, optional | what stands still while the card is unanswered |
+| `reviewedBy` | `string`, optional | who checked the card, in the sender's words; nobody verifies it |
+| `documentId` | `string`, optional | id of the document the card is about, as text: it holds nothing, and the reader opens it with rights of their own |
+| `copyTo` | `Ref<Member, "cardCopies">[]` | members who get the answers as well |
+
+There is no state field. Whether the questions are answered says their end `answers`, whether the card was
+replaced or withdrawn the end `replacedBy` of the message; the data sources compute the state
+([operations.md](operations.md#state-of-a-card)).
+
+## `a2a:CardQuestion`
+
+One question of a card, a part of its message (`@partOf @inheritsRights`), frozen with it.
+
+| Attribute | Type | Notes |
+|---|---|---|
+| `key` | `string` | `1`, `2`, … or the sender's own; unique within the card |
+| `position` | `Int` | position in the card, from 0 |
+| `question`, `background`, `example` | `string` | |
+| `options` | `string[]` | 2 to 8 |
+| `recommendation` | `string` | one of the options, word for word |
+| `message` | `Ref<Message, "questions">` | |
+
+Opposite end: `answers` (from `Answer.question`).
+
+## `a2a:Answer`
+
+The answer to one question, a part of the answering message (`@partOf @inheritsRights`), frozen with it. A
+question may get several answers over time; the latest counts.
+
+| Attribute | Type | Notes |
+|---|---|---|
+| `choice` | `string`, optional | one of the question's options, word for word |
+| `text` | `string`, optional | the person's own words; at least one of the two is there |
+| `message` | `Ref<Message, "answers">` | |
+| `question` | `Ref<CardQuestion, "answers">` | |
 
 ## `a2a:Founding`
 
@@ -150,6 +200,11 @@ The decision on a request, attached to it once and never changed (`@requires(Rig
 
 `i3cm/i18n/en.ftl` and `de.ftl` name the types, their objects (`Team { $name }`,
 `Delivery ({ $state })`, …) and the enum values.
+
+## Upgrading from 0.3
+
+`a2a:Card`, `a2a:CardQuestion`, `a2a:Answer` and `Message.replaces` are new. The objects of 0.3 are
+unchanged.
 
 ## Upgrading from 0.2
 

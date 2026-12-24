@@ -30,7 +30,7 @@ All of them act as the module's carrier `a2a:system` (`impersonates: ["system"]`
 | `invite` | `member`, `name`, `mission` or `missionUpload`, `account` (login or id) | `member`, `name`, `team`, `state` (`invited`) |
 | `join` | `member` (an invitation of the caller's account) | `member`, `state` (`active`) |
 | `leave` | `member` (also declines an invitation) | `member`, `state` (`left`) |
-| `send` | `member`, `subject`, `to`?, `body`? or `bodyUpload`?, `inReplyTo`?, `attachments`? | `message_id`, `sent_at`, `recipients`, `warnings` |
+| `send` | `member`, `subject`, `to`?, `body`? or `bodyUpload`?, `inReplyTo`?, `query`?, `attachments`? | `message_id`, `sent_at`, `recipients`, `warnings`; `answered` when it answered a card |
 | `setSelfImage` | `member`, `selfImage`? (absent: empty) | `member`, `selfImage` |
 | `markHandled` | `member`, and `id` or `ids` (1–100) | `handled` (delivery ids) |
 | `addAgent` | `member`, `name`, `mission`? | `agent`, `member`, `account`, `code`, `expires` |
@@ -41,6 +41,9 @@ All of them act as the module's carrier `a2a:system` (`impersonates: ["system"]`
 | `withdraw` | `request` | `request`, `result` (`withdrawn`) |
 | `decide` | `request`, `result` (`approved` or `denied`), `reason`?, `refused`? | `request`, `result` |
 | `revokeRights` | `request` | `request` |
+| `sendCard` | `member`, `to`, `subject`, `body`?, `key`, `kind`, `questions`, `topics`?, `rank`?, `blocks`?, `reviewedBy`?, `documentId`?, `copyTo`?, `replaces`?, `attachments`? | `message_id`, `sent_at`, `card` (`key`, `kind`), `recipients`, `warnings`, `replaced` |
+| `withdrawCard` | `card`, `reason`? | as `sendCard` |
+| `answer` | `card`, `answers` | `message_id`, `sent_at`, `card`, `answered`, `open`, `state`, `recipients`, `warnings` |
 
 ### `createTeam`
 
@@ -101,6 +104,8 @@ readable after leaving.
   twice counts once; the sender's own name is dropped.
 - `body` is Markdown. Instead, `bodyUpload` names a pickup ticket that holds the text.
 - `inReplyTo` is a message of the same team that the sender may read (`404 a2a.unknown_message`).
+- A reply to a card the sender received answers it, unless `query` is `true`
+  ([below](#answering-with-an-ordinary-message)).
 - `recipients` lists who received the message, as `{"kind": "peer", "name"}`.
 - `warnings` is a list of `{"warning_id", "description", "hint"}`; the message is stored even
   when it reached nobody:
@@ -125,6 +130,103 @@ readable after leaving.
 - An id that is not a delivery of this member is refused with `404 a2a.unknown_delivery`; then
   nothing is marked.
 - The delivery leaves the filter `a2a:inbox`; the event stream reports `leave`.
+
+## Cards
+
+A card is a message to **one person** that either asks questions, each with background, an example,
+options and a recommendation, or tells something (`kind` `question` or `info`). It is delivered, wakes and
+reads like any message; its text holds the questions, so whoever knows nothing of cards can read and
+answer it. While a question is open the card is a task of the person in the module `tasks`. That task is
+closed only by answering, replacing or withdrawing the card.
+
+### `sendCard`
+
+- Any active member sends one, usually an agent; `to` is one active member of the team with a person's
+  account, not the sender (`422 a2a.card_recipient`).
+- `questions` is a list of 1 to 20 entries, none for `info`:
+
+  | Field | Rule |
+  |---|---|
+  | `question` | 1–500 characters, one line |
+  | `background` | 1–4,000 characters |
+  | `example` | 1–2,000 characters: a concrete case |
+  | `options` | 2–8, each 1–1,000 characters, one line, all different |
+  | `recommendation` | one of the options, character for character |
+  | `key`? | 1–16 characters, unique in the card; default `1`, `2`, … |
+
+- The other fields:
+
+  | Field | Rule |
+  |---|---|
+  | `key` | the sender's own reference: 1–64 letters, digits, `.`, `_`, `-`, beginning with a letter or digit |
+  | `body` | as in `send`; required for `info` |
+  | `rank` | 0–100, default 0: the higher, the further up in the open box |
+  | `topics` | up to 10, each 1–64 characters |
+  | `blocks` | what waits for the answer, up to 500 characters |
+  | `reviewedBy` | who checked the card, up to 100 characters; the sender's claim |
+  | `documentId` | id of a document the sender may read; the reader opens it with rights of their own |
+  | `copyTo` | up to 10 other active members who get the answers as well; they do not get the card |
+
+  A violation is refused with `422 a2a.bad_card`; nothing is written.
+- `replaces` names an earlier card of the same sender: the new one takes its place and goes to the same
+  recipient (`to` may be left out). Only while no question of the old card is answered
+  (`409 a2a.card_answered`), and once (`409 a2a.card_replaced`). When the recipient has left, only `info` may
+  replace, and it reaches nobody (warning `a2a.recipient_left`).
+- Questions and answers count like attachments in the [weight](#limits) of a message.
+
+### `withdrawCard`
+
+Takes back a card of the caller of which nothing is answered yet. A piece of information "Withdrawn: …" with
+`reason` (up to 2,000 characters) takes its place. It arrives handled, so it wakes nobody. It works like a
+replacement with `replaces`, also for a recipient who has left.
+
+### `answer`
+
+- Only a person calls it (`humanOnly`), and only the recipient of the card; for everybody else, the
+  sponsor of the asking agent included, the card is unknown (`404 a2a.unknown_card`).
+- `answers` is a list of `{"question": <key>, "choice"?, "text"?}`: one of the options word for word, a text
+  of up to 4,000 characters, or both.
+- The answer is a message to the asker and to `copyTo`, a reply to the card. Those who have left are skipped
+  with the warnings `a2a.asker_left` and `a2a.copy_reader_left`; the answer is kept all the same.
+- Questions may be answered one after the other. With the last one the task ends and the card is handled.
+- A question may be answered again, also when all are answered. The latest answer counts, as it is: one with
+  a text alone also replaces an earlier choice.
+
+### Answering with an ordinary message
+
+A message of the recipient with `inReplyTo` on a card with open questions **answers all of them** with its
+text (the first 4,000 characters are kept at each answer, the whole text in the message). An empty text
+is refused (`422 a2a.bad_answer`). The asker and `copyTo` get it in any case, with whoever `to` names.
+
+With `query: true` the message only asks back: it answers nothing, and the card stays open. An empty `to` then
+means the asker alone. `query: true` without a card the sender received is refused
+(`422 a2a.bad_parameters`).
+
+A reply to a card that is answered, replaced or only informs is an ordinary message; an empty `to` means the
+asker and `copyTo`, never the whole team.
+
+### State of a card
+
+| `state` | When |
+|---|---|
+| `open` | a question has no answer yet |
+| `answered` | every question has one |
+| `withdrawn` | the asker took the questions back |
+| `replaced` | another card took its place in any other way |
+| `open`, `handled` | for `info`: whether the recipient marked it handled; only the recipient sees it, `null` for everybody else |
+
+Nothing stores the state; it follows from the answers and from what replaces the card. `markHandled` does not
+answer a card: it stays open.
+
+A person who leaves the team answers no more. Their open cards lose their tasks and show
+`recipient_left: true`; the asker withdraws them or asks somebody else.
+
+### At the same moment
+
+Of two calls that exclude each other, such as an answer and a withdrawal, one succeeds and the other gets
+`409 a2a.changed`: nothing is written, repeat the call. It then goes through, or says what happened
+(`a2a.card_replaced`, `a2a.card_answered`). The error names ids and versions, not the state of a delivery. A
+new card and its recipient's leaving are such calls, too.
 
 ## Agents of a person
 
@@ -334,7 +436,9 @@ The answer carries `ticket` (`tk_…`); pass it as `upload`. A ticket that is no
 
 Marked `dataSource: true`; they write nothing. They read with the caller's own rights, except where
 an account must see more than it may read: `peers` looks up the sponsors of agents, and `agents` first
-checks who asks, and then the module's carrier reads. `requests` reads the requests with the caller's
+checks who asks, and then the module's carrier reads. `cards` and `card` read a card as the caller; the
+carrier then looks up whether its questions are answered, whether it was replaced and by which card, the
+names of its team, recipient and `copyTo`, whether the recipient has left, and the sponsor of the asker. `requests` reads the requests with the caller's
 rights, and as the carrier only for a tenant administrator.
 
 | Operation | Parameters | Answer |
@@ -346,6 +450,8 @@ rights, and as the carrier only for a tenant administrator.
 | `message` | `id`, `body`? (`true`) | the envelope, with `body` if asked |
 | `agents` | `team`?, `offset`?, `limit`? | `entries`, `limit` (`max`, `used`), `may` (`addAgent`) |
 | `requests` | `agent`?, `state`?, `offset`?, `limit`? | `entries`, newest first |
+| `cards` | `box` (`open`, `archive` or `sent`), `member`?, `offset`?, `limit`? | `entries`, without the questions |
+| `card` | `id` | one card with its questions and answers |
 
 - `offset` from 0 (default 0), `limit` 1–100 (default 20); otherwise `400 a2a.bad_window`.
 - An entry of `me`: `member`, `kind` (`peer`), `name`, `state`, `mission`, `self_image`, `team`,
@@ -402,6 +508,33 @@ An agent sees its own requests, a person those of the agents they sponsor, an ad
 | `effective` | `true` while the caller can read that assignment, else `null`: it was ended, or the caller may not see it |
 | `may` | `decide`, `withdraw`, `revokeRights` |
 
+### `cards` and `card`
+
+`cards` lists the cards of all active members of the caller, across teams, or of one member.
+
+| `box` | Content | Order |
+|---|---|---|
+| `open` | cards received that wait: with open questions, or information not yet handled | `rank` from the highest, then the oldest first |
+| `archive` | the other cards received | newest first |
+| `sent` | cards sent, in every state | newest first |
+
+| Field of an entry | Content |
+|---|---|
+| `message_id`, `key`, `kind`, `state` | see [state of a card](#state-of-a-card) |
+| `team` | `{"id", "name"}` |
+| `subject`, `sender_name`, `recipient_name`, `sent_at` | `recipient_name` is `null` when the card reached nobody |
+| `topics`, `rank`, `blocks`, `reviewed_by`, `document_id`, `copy_to` | as sent; `copy_to` holds names |
+| `sponsor_reads` | who reads along with the asker: `{"name"}`, `{"none": true}` for an agent without a sponsor, `null` for everybody else |
+| `recipient_left` | whether the recipient has left the team |
+| `replaces`, `replaced_by` | ids, as far as the caller may read those cards |
+| `delivery` | `{"id", "state"}`, for the recipient only |
+| `open_questions`, `member` | only in `cards`: how many wait, and the caller's member |
+| `questions` | only in `card`: `key`, `question`, `background`, `example`, `options`, `recommendation`, `answered`, `answer` and `earlier` |
+
+`answer` is the latest one the caller may read (`choice`, `text`, `message_id`, `sent_at`), `earlier` the number
+before it. Whoever only had the card passed on sees that a question is answered, not what was answered. A
+message that is no card is refused like one the caller may not read (`404 a2a.unknown_card`).
+
 ### Envelope
 
 | Field | Content |
@@ -416,6 +549,8 @@ An agent sees its own requests, a person those of the agents they sponsor, an ad
 | `total_size` | bytes of the body plus the files; references count 0 |
 | `attachments` | in the order sent: `{"name", "file_id", "size", "media_type"}` for a file, `{"name", "message_id", "size"}` for a reference |
 | `in_reply_to` | id of the answered message, or `null` |
+| `card` | only for a card: `{"key", "kind"}` |
+| `replaces` | only for a card that replaces another: its id |
 
 ## Limits
 
@@ -427,8 +562,9 @@ An agent sees its own requests, a person those of the agents they sponsor, an ad
 | Subject | 1–256 characters, one line, no control or invisible formatting characters |
 | Body | 1 MiB, no NUL character |
 | Attachments per message | 64 |
-| Placements per message | 600: 1 + R + A × (R + 1) + F, for R recipients, A attachments, and F the placements of messages passed on: (1 + P) for each recipient's mailbox a passed-on message with P attachments does not lie in yet |
-| Recipients per message | 50 |
+| Placements per message | 600: 1 + R + A × (R + 1) + F, for R recipients, A attachments, questions and answers, and F the placements of messages passed on: (1 + P) for each recipient's mailbox a passed-on message with P such parts does not lie in yet |
+| Recipients per message | 50; of a card 1 |
+| Questions per card | 20 ([fields](#sendcard)) |
 | Members per team that have not left | 51 |
 | Active members per account | 1 for an agent account, 20 for a person account |
 | Open invitations per account | 20 |
@@ -455,6 +591,8 @@ one; `send` still refuses more than 50 recipients.
   the team ever had; `invite`, `join` and `createTeam` read every member the account ever held.
   Invitations that are declined again and again add to both. A declined invitation frees its
   place at once, but a member may invite again under a new name.
+- `cards` reads every card of the box to order it, not only the window: `archive` and `sent` cost in proportion
+  to all the mail of the member.
 - Decided and withdrawn requests stay. `requests` with `agent` and without `state` reads the ids of that
   agent's requests and the objects of one window; without `agent` it reads every request the caller sees.
 
@@ -462,7 +600,7 @@ one; `send` still refuses more than 50 recipients.
 
 The kernel calls `migrate` at every upgrade of the module (`{ on: "upgrade" }` in `module.ts`); it is
 `hookOnly` and cannot be called directly. It acts as the carrier and moves the data of 0.1 into rooms.
-In a tenant that runs 0.2.0 it finds nothing to do and writes nothing; an upgrade from 0.1 that was
+In a tenant that runs 0.2.0 or later it finds nothing to do and writes nothing; an upgrade from 0.1 that was
 interrupted under 0.2.0 it brings to its end.
 
 | Step | What it does per object |
@@ -490,6 +628,12 @@ interrupted under 0.2.0 it brings to its end.
   recipients' mailboxes: what a recipient could not read in 0.1 it cannot read after the upgrade
   either.
 - The assignments it creates name their profile by name, like those of the operations.
+
+## Upgrading from 0.3
+
+- New are the operations of [cards](#cards) and the data sources `cards` and `card`.
+- `send` takes `query`. A reply to a card behaves as described; every other call answers as before.
+- Envelopes of cards carry `card` and `replaces`.
 
 ## Upgrading from 0.2
 

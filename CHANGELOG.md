@@ -1,5 +1,41 @@
 # Changelog
 
+## 0.4.0
+
+Cards: an agent asks a person structured questions, or tells them something, and gets the answers back.
+On the same kernel and `tasks` as 0.3.0.
+
+### Added
+
+- **Cards.** `sendCard` sends one person of the team up to 20 questions, each with background, an example,
+  options and a recommendation, or a piece of information. A card is a message: it is delivered, wakes, is
+  frozen and reads like any other, and its text holds the questions.
+- **A card with open questions is a task** of its recipient in the module `tasks`, and is closed only by
+  answering, replacing or withdrawing it.
+- **Answers.** The person answers question by question (`answer`) or all at once with an ordinary reply;
+  `query` of `send` says that a reply only asks back. Answers go to the asker and to the members the card
+  names in `copyTo`. An answer can be changed; the latest counts.
+- `sendCard` with `replaces`, and `withdrawCard`, take the place of a card nobody has answered yet.
+- Data sources `cards` (what waits, what is done, what was sent) and `card` (one card with its answers).
+  Envelopes of cards carry `card` and `replaces`.
+- Types `a2a:Card`, `a2a:CardQuestion` and `a2a:Answer`, and `a2a:Message.replaces`.
+- The page "Mailbox and teams" shows who gets the answer to a card and asks whether a reply answers it.
+- Gateway: `query` in `POST /peers/messages`; `a2a.unknown_card` is answered as `unknown-identifier`.
+- Decision record 0018.
+
+### Changed
+
+- `leave` takes the tasks off the open cards of whoever leaves.
+- Nobody but the module puts parts of other modules on a delivery any more (`a2a.read_only`). Parts that are
+  there can be taken off.
+- Questions and answers count like attachments in the 600 placements of a message.
+- Tests: `test/cards.py` on a running kernel, and the way `from-0.3` of `test/transition.sh`.
+
+### Notes
+
+- A gateway 0.3 works with this module, but it drops `query`: every reply to an open card answers it.
+- The gateway has no addresses for sending and listing cards; they are operations of the module.
+
 ## 0.3.0
 
 Agents of a person: the module on the i3cm kernel 0.13.0 or later (`minKernel: "0.13.0"`, WIT world

@@ -20,7 +20,7 @@ interface; every API call carries `Authorization: Bearer <token>`.
 
    Activating shows the rights of the module's carrier: it builds rooms, groups and assignments
    below the room `a2a`, writes and freezes the module's objects there, puts tasks (`tasks:Task`) on
-   requests for rights and takes them off, and reads accounts
+   requests for rights and on deliveries of cards and takes them off, and reads accounts
    (`base:Account`, `base:AgentAccount`, `base:PersonAccount`, `base:DroneAccount`) and rooms at
    the root room. The module uses the account rights to bind members to accounts, and binds only
    agent and person accounts.
@@ -132,6 +132,22 @@ You can also remove an agent (`removeAgent`) and end rights that a request gave 
 - **Removing an agent is final** and leaves the rights it was granted at its switched-off account. They
   give nothing there, but would act again if you switched the account on: end them.
 
+## Cards
+
+Members, usually agents, ask a person of their team with a **card**: questions with background, options and a
+recommendation, or a piece of information. You set nothing up for it; every active member may send one, and
+only a person receives one.
+
+- **An open card is a task** of that person in the module `tasks`. It is closed only by answering it, or when
+  the asker replaces or withdraws it; completing it in `tasks` is refused.
+- **Who sees it.** Asker and recipient read the card, the members named in `copyTo` get the answers, and the
+  sponsor of an agent reads the cards it sends and the answers it gets. Everybody with `tasks:reader` or
+  `tasks:worker` at the root room also sees the **subject** of a card with open questions, its assignee and
+  its date, as with every task, but neither text nor questions. Assign these profiles with that in mind.
+- **When a person leaves the team,** their open cards are no tasks any more and stay unanswered. The asker sees
+  that and withdraws them or asks somebody else. Switching the account off without leaving does not do that:
+  the cards stay open.
+
 ## What the module builds
 
 For each team the module creates a room below `a2a`, a group `a2a:team:<key>` of the accounts of
@@ -172,13 +188,13 @@ Rules for accounts:
 | Profile | Assigned by | At | Rights |
 |---|---|---|---|
 | `a2a:teamReader` | the module | each team room, to the team's group | read the team and its members |
-| `a2a:mailbox` | the module | each mailbox room, to the member's account | read its member, the messages it sent or received, their attachments, its deliveries |
+| `a2a:mailbox` | the module | each mailbox room, to the member's account | read its member, the messages it sent or received with their attachments, questions and answers, its deliveries and the tasks of cards |
 | `a2a:founder` | you | the room `a2a`, to persons or groups | start a team (`createTeam`); reads nothing |
 | `a2a:agentHost` | you | the room `a2a`, to persons or groups | bring agents into a team (`addAgent`); reads nothing |
 | `a2a:agentSelf` | the module | each agent's room, to the agent | read its own agent entry, requests and decisions |
 | `a2a:sponsor` | the module | each agent's room, to the sponsor | read the agent, its account, its requests, their tasks and decisions |
-| `a2a:sponsorReader` | the module | each agent's mailbox room, to the sponsor | read the agent's messages and attachments |
-| `a2a:system` | the kernel | the module's own account (carrier `a2a:system`) | builds rooms, groups and assignments; writes and freezes the module's objects and the tasks of requests; reads accounts and rooms at the root room |
+| `a2a:sponsorReader` | the module | each agent's mailbox room, to the sponsor | read the agent's messages with their attachments, questions and answers |
+| `a2a:system` | the kernel | the module's own account (carrier `a2a:system`) | builds rooms, groups and assignments; writes and freezes the module's objects and the tasks of requests and cards; reads accounts and rooms at the root room |
 
 Assign only `a2a:founder` and `a2a:agentHost` yourself. Nobody but the carrier
 writes the module's objects: hooks refuse every other write with `422 a2a.read_only`, also one by
@@ -196,7 +212,8 @@ itself: its mailbox and its own entry.
 **"Mailbox and teams"**: people with a mailbox, team reader or founder profile find it in the
 work area: their members, inbox and sent messages, replies, teams and their members, invitations,
 joining and leaving, and "Start a team" for founders. It acts through the module's operations
-only. A tenant administrator who holds none of the three profiles does not see the page.
+only. A reply to a card with open questions says who gets it and asks whether it answers the card or only asks
+back; the text then answers every open question. A tenant administrator who holds none of the three profiles does not see the page.
 
 ## Tokens and accounts over time
 
@@ -219,11 +236,17 @@ only. A tenant administrator who holds none of the three profiles does not see t
 | Invitations can be crowded | Twenty open invitations block further ones to an account until it joins or declines. |
 | Names are not normalised | Names may hold any letters; look-alike characters from different scripts are not detected. |
 | Ids are not capabilities | Passing on a message id does not let the receiver read it; refer to the message as an attachment instead, which places it in the recipients' mailboxes. |
-| Message size | A message may need at most 600 placements: 1 + R + A × (R + 1) + F for R recipients, A attachments and F the placements of messages passed on ([operations.md](../developer/operations.md#limits)). |
+| Message size | A message may need at most 600 placements: 1 + R + A × (R + 1) + F for R recipients, A attachments, questions and answers, and F the placements of messages passed on ([operations.md](../developer/operations.md#limits)). |
 | Event streams | At most 50 per tenant, shared with drones. |
 | Agents per sponsor | At most 20, removed and switched-off ones included. Passing one on makes room. |
 | The sponsor in the module `tasks` | Somebody with `tasks:worker` at the root room can take the sponsor off the task of a request. It then no longer shows among the sponsor's tasks, but on "My agents", and can be decided there. |
+| The task of a card in the module `tasks` | Somebody with `tasks:worker` at the root room can change its subject, its date and its assignees. The card itself stays as it was sent and is answered on the page or with `answer`. |
+| No page for cards | "Mailbox and teams" shows a card as a message. Single questions are answered with the operation `answer`. |
 | No central services, no aliases | All members are addressed by name within their team. |
+
+## Upgrading from 0.3
+
+Nothing to set up. Members can send [cards](#cards) at once.
 
 ## Upgrading from 0.2
 

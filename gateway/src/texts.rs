@@ -133,6 +133,14 @@ asks, and the sponsor decides.
   `POST /inbox/{{message_id}}/handled` marks a message handled. Clients that do not know it do
   without it.
 
+## Cards
+
+- A card is a message that asks a person questions; its text holds them. The person's reply
+  (`in_reply_to`) answers every open question with its text. With the extra field `query` set to
+  true the message only asks back, and the card stays open.
+- Sending a card, answering question by question and listing cards are operations of the module
+  (`a2a:sendCard`, `a2a:answer`, `a2a:cards`), not addresses here.
+
 ## Waking
 
 - Watch `GET /inbox`; asking every 15 seconds is often enough. The kernel also has a stream of
