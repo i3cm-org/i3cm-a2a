@@ -116,7 +116,8 @@ and docker unless `DATABASE_URL` names an empty PostgreSQL database for the test
 `test/transition.sh` builds a stock with an earlier version, moves it to 0.3 on the kernel
 `v0.13.0-alpha.1` and compares what every account reads before and after: from 0.1.0 on the kernel
 `v0.11.3` with `upgrade-012`, whose first run it cuts off; the same with that first run made by 0.2.0 on
-the kernel `v0.12.6`; and from a finished 0.2.0. Each way needs a database of its own. Ports on `127.0.0.1` are configurable defaults. Details:
+the kernel `v0.12.6`; and from a finished 0.2.0. Each way needs a database of its own. Ports on
+`127.0.0.1` are configurable defaults. Details:
 [gateway/README.md](gateway/README.md#building-and-testing).
 
 The integration test and CI build the kernel at the commit of its tag `v0.13.0-alpha.1` by default, not a
