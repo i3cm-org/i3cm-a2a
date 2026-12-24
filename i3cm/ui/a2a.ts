@@ -247,13 +247,23 @@ class Mailbox extends A2aElement {
     };
     to.addEventListener("input", showAlong);
     query.addEventListener("change", showAlong);
+    const choice = asked ? el("div", {}, el("label", {}, query, " ", this.t("a2a-ui-query")), el("p", {}, this.t("a2a-ui-query-hint"))) : null;
+    let open = asked;
     if (answer && asked) {
       showAlong();
-      this.op<{ copy_to: string[] }>("card", { id: answer.message_id }).then((c) => { copies = c.copy_to; showAlong(); }, (e) => this.fail(e));
+      this.op<{ state: string; copy_to: string[] }>("card", { id: answer.message_id }).then((c) => {
+        copies = c.copy_to;
+        // nothing waits for an answer any more: an ordinary message
+        if (c.state !== "open") {
+          open = query.checked = false;
+          choice?.remove();
+        }
+        showAlong();
+      }, (e) => this.fail(e));
     }
     this.op<{ entries: Peer[] }>("peers", { member: m.member }).then((r) => { peers = r.entries; showAlong(); }, (e) => this.fail(e));
     const form = el("form", { class: "a2a-form" },
-      asked ? el("div", {}, el("label", {}, query, " ", this.t("a2a-ui-query")), el("p", {}, this.t("a2a-ui-query-hint"))) : null,
+      choice,
       el("label", {}, toLabel, to), along,
       el("label", {}, this.t("a2a-ui-subject"), subject),
       el("label", {}, this.t("a2a-ui-body"), text),
@@ -263,18 +273,23 @@ class Mailbox extends A2aElement {
       const params: Record<string, unknown> = { member: m.member, to: this.names(to.value), subject: subject.value, body: text.value };
       if (answer) params.inReplyTo = answer.message_id;
       if (asked && query.checked) params.query = true;
+      const answers = open && !query.checked;
       const changed = (e: unknown) => e instanceof ApiError && e.error_id === "a2a.changed";
+      const send = () => this.op<{ answered?: string[] }>("send", params);
       try {
+        let sent;
         try {
-          await this.op("send", params);
+          sent = await send();
         } catch (e) {
           // nothing was written: once more
           if (!changed(e)) throw e;
-          await this.op("send", params);
+          sent = await send();
         }
         this.changed();
         this.view = "sent";
         await this.render();
+        // answered or replaced meanwhile: the message went out, but as an ordinary one
+        if (answers && !sent.answered) this.note.textContent = this.t("a2a-ui-not-answered");
       } catch (e) {
         if (changed(e)) this.note.textContent = this.t("a2a-ui-again");
         else this.fail(e);

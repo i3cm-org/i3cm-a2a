@@ -129,3 +129,4 @@ a2a-ui-query-hint = Without this switch your message answers all open questions 
 a2a-ui-recipients-answer = Recipients (empty: who asked, and those who get the answers as well)
 a2a-ui-recipients-query = Recipients (empty: only who asked)
 a2a-ui-again = Something changed meanwhile, nothing was sent. Please try again.
+a2a-ui-not-answered = Your message was sent, but it answers nothing: the card was answered, replaced or withdrawn meanwhile.
