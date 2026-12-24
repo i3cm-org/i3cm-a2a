@@ -1,15 +1,20 @@
-"""The move of a tenant from the module 0.1 (kernel 0.11) to 0.2 (kernel 0.12): cases 23 to 27.
+"""The move of a tenant to the module 0.3 (kernel 0.13): cases 23 to 27, 62, 76 and 77.
 
 Usage:
   transition.py prepare BASE_URL TENANT_JSON STATE_JSON   stock with the module 0.1, on kernel 0.11
-  transition.py before CHECK_JSON                         `upgrade-012` on that stock, before
-  transition.py cut CHECK_JSON IN_A2A                     after the first `--apply` was killed
+  transition.py before CHECK_JSON                         "upgrade-012" on that stock, before
+  transition.py cut CHECK_JSON IN_A2A                     after the first "--apply" was killed
   transition.py sections SECTIONS FIRST APPLY_JSON        the sections of the upgrade hook
-  transition.py after CHECK_JSON                          `upgrade-012` after `--apply`
-  transition.py verify BASE_URL TENANT_JSON STATE_JSON    the tenant on kernel 0.12 with 0.2
+  transition.py after CHECK_JSON                          "upgrade-012" after "--apply"
+  transition.py verify BASE_URL TENANT_JSON STATE_JSON    the tenant on kernel 0.13 with 0.3
+  transition.py refused BASE_URL TENANT_JSON              kernel 0.12 with the module 0.3 in place
+  transition.py stock BASE_URL TENANT_JSON STATE_JSON     stock with the module 0.2, on kernel 0.12
+  transition.py old-tasks BASE_URL TENANT_JSON STATE_JSON that stock on 0.3, with tasks 0.6.0
+  transition.py finished BASE_URL TENANT_JSON STATE_JSON  the same with the tasks module 0.3 needs
 
 `prepare` writes STATE_JSON: accounts with their tokens, the objects, and what each account
-reads. `verify` reads the same objects again with the same tokens. Standard library only; exits
+reads. `verify` reads the same objects again with the same tokens. `stock` writes the objects as
+an administrator reads them, with their versions, and the assignments. Standard library only; exits
 1 at the first failed check.
 """
 import json
@@ -145,7 +150,7 @@ if MODE == "sections":
 
 BASE = sys.argv[2]
 ADMIN = json.load(open(sys.argv[3]))["token"]
-STATE = sys.argv[4]
+STATE = sys.argv[4] if len(sys.argv) > 4 else None
 
 
 def rooms_by_name():
@@ -155,6 +160,45 @@ def rooms_by_name():
     for k, v in rooms.items():
         out[k] = v.get("id") if isinstance(v, dict) else v
     return out
+
+
+def new_account(root, login, person=False):
+    """An account with a token; gives both."""
+    types = {"base:AgentAccount": {"login": login}}
+    if person:
+        types = {"base:Person": {"lastName": login}, "base:PersonAccount": {"login": login}}
+    s, r = call("POST", "/v1/orders", ADMIN, {"ops": [{"op": "create", "ref": "a", "room": root, "types": types}]})
+    ok(s == 200, f"account {login}", r)
+    acc = r["created"]["a"]
+    s, r = call("POST", "/v1/tokens", ADMIN, {"account": acc, "label": login, "ttl": 2})
+    tok = r.get("token", {}).get("token") if isinstance(r.get("token"), dict) else r.get("token")
+    ok(tok is not None, f"token for {login}", None)
+    return acc, tok
+
+
+def assigned():
+    """Every assignment the administrator lists, by id."""
+    s, r = call("GET", "/v1/assignments", ADMIN)
+    items = r if isinstance(r, list) else (r.get("items") or r.get("assignments") or []) if isinstance(r, dict) else []
+    ok(s == 200 and items, "assignments listed", r)
+    return {a["id"]: a for a in items}
+
+
+def an_agent_comes(when, person, token, member, name):
+    """What 0.3 brings is there: its room, its profiles, and an agent a person brings in. Gives the
+    agent with its token, after it joined."""
+    rooms = rooms_by_name()
+    ok(rooms.get("a2a/agents"), f"case 76 ({when}): the room a2a/agents is there", rooms)
+    s, r = call("POST", "/v1/assignments", ADMIN, {"profile": "a2a:agentHost", "carrier": person, "room": rooms["a2a"]})
+    ok(s in (200, 201), f"case 76 ({when}): the profile a2a:agentHost is there", r)
+    s, agent = op(token, "addAgent", {"member": member, "name": name})
+    ok(s == 200, f"case 76 ({when}): a person brings an agent", None if s == 200 else agent)
+    s, r = call("POST", "/v1/invitations/redeem", None, {"secret": agent.pop("code")}, headers={"X-I3cm-Request": "1"})
+    ok(s == 200 and r.get("token"), f"case 76 ({when}): it redeems its code", None if s == 200 else r)
+    agent["token"] = r["token"]
+    s, r = op(agent["token"], "join", {"member": agent["member"]})
+    ok(s == 200 and r["state"] == "active", f"case 76 ({when}): it joins", r)
+    return agent
 
 
 def readable(token, ids):
@@ -189,19 +233,10 @@ if MODE == "prepare":
     accounts = {}
 
     def account(login, person=False):
-        types = {"base:AgentAccount": {"login": login}}
-        if person:
-            types = {"base:Person": {"lastName": login}, "base:PersonAccount": {"login": login}}
-        s, r = call("POST", "/v1/orders", ADMIN, {"ops": [{"op": "create", "ref": "a", "room": root, "types": types}]})
-        ok(s == 200, f"account {login}", r)
-        acc = r["created"]["a"]
+        acc, tok = new_account(root, login, person)
         s, r = call("POST", "/v1/assignments", ADMIN, {"profile": "a2a:member", "carrier": acc})
         ok(s in (200, 201), f"a2a:member for {login}", r)
-        s, r = call("POST", "/v1/tokens", ADMIN, {"account": acc, "label": login, "ttl": 2})
-        tok = r.get("token", {}).get("token") if isinstance(r.get("token"), dict) else r.get("token")
-        ok(tok is not None, f"token for {login}", r)
         accounts[login] = {"id": acc, "token": tok}
-        return tok
 
     def upload(token, data, name):
         s, up = call("POST", f"/v1/uploads?single=1&mediaType=text/plain&filename={name}", token, raw=data,
@@ -355,7 +390,7 @@ if MODE == "verify":
     ok(readable(acc["dave"]["token"], [st["teams"]["Crew"]]) == [], "case 23: the invited dave no longer reads the team")
     ok(readable(acc["eve"]["token"], [st["teams"]["Crew"]]) == [], "case 23: eve, who left, no longer reads the team")
     ok(readable(acc["dave"]["token"], [st["members"]["dave"]]) == [st["members"]["dave"]], "case 23: dave reads his own member")
-    expect_reads(st, "0.2")
+    expect_reads(st, "0.3")
 
     def obj(i, token=ADMIN):
         s, o = call("GET", f"/v1/objects/{i}", token)
@@ -376,11 +411,8 @@ if MODE == "verify":
            o and o.get("rooms"))
 
     # case 25: no assignment or group twice; case 23: the member without an account
-    s, r = call("GET", "/v1/assignments", ADMIN)
-    items = r if isinstance(r, list) else (r.get("items") or r.get("assignments") or []) if isinstance(r, dict) else []
-    ok(s == 200 and items, "assignments listed", r)
     seen = {}
-    for a in items:
+    for a in assigned().values():
         if str(a.get("profile", "")).startswith("a2a:") and a.get("profile") != "a2a:member":
             k = (a.get("profile"), a.get("room"), a.get("carrier") or a.get("holder"))
             seen[k] = seen.get(k, 0) + 1
@@ -410,13 +442,93 @@ if MODE == "verify":
     ok(s == 200 and "next" in r, "case 27: bob takes a new head", r)
     head = r["next"]
     s, r = op(acc["alice"]["token"], "send", {"member": st["members"]["alice"], "to": ["bob"], "subject": "after", "body": "x"})
-    ok(s == 200, "alice sends with her old token on 0.2", r)
+    ok(s == 200, "alice sends with her old token on 0.3", r)
     s, r = call("GET", f"/v1/filters/a2a:inbox/events?after={head}&wait=10", acc["bob"]["token"])
     ok(s == 200 and any(e["kind"] == "enter" for e in r.get("events", [])), "case 27: bob is woken from the new head", r)
     s, r = op(acc["gus"]["token"], "message", {"id": st["messages"]["big"]})
     ok(s == 404, "a member of another team does not read the big message", r)
     s, r = op(acc["big43"]["token"], "message", {"id": st["messages"]["big"]})
     ok(s == 200 and len(r.get("attachments", [])) == 64, "case 26: a recipient reads the big message with its 64 attachments", r)
+    agent = an_agent_comes("after 0.1", acc["pat"]["id"], acc["pat"]["token"], st["members"]["pat"], "pats-agent")
+    s, r = op(agent["token"], "requestRights", {"profile": "tasks:reader", "roomId": rooms["root"]})
+    ok(s == 200, "case 76: its request for rights goes", r)
+    print(f"\n{checks} checks passed")
+    sys.exit(0)
+
+# ---------------------------------------------------------------------------------------------
+if MODE == "refused":
+    s, r = call("GET", "/v1/modules", ADMIN)
+    m = next((x for x in r if x.get("name") == "a2a"), None) if isinstance(r, list) else None
+    ok(m is not None and m.get("loaded") is False and (m.get("loadError") or {}).get("error_id") == "module.kernel_too_old",
+       "case 77: a kernel 0.12 leaves the module 0.3 out (module.kernel_too_old)", m or r)
+    print(f"\n{checks} checks passed")
+    sys.exit(0)
+
+if MODE == "stock":
+    s, r = call("POST", "/v1/modules/a2a/activate", ADMIN, {})
+    ok(s == 200, "module 0.2 activated", r)
+    root = rooms_by_name()["root"]
+    accounts = {login: dict(zip(("id", "token"), new_account(root, login, login == "pat"))) for login in ("alice", "bob", "pat")}
+    token = lambda login: accounts[login]["token"]
+    s, r = op(ADMIN, "createTeam", {"name": "Crew", "memberName": "alice", "account": "alice"})
+    ok(s == 200, "team Crew for alice", r)
+    ids, members = [r["team"]], {"alice": r["member"]}
+    s, r = op(token("alice"), "join", {"member": members["alice"]})
+    ok(s == 200, "alice joins", r)
+    for login in ("bob", "pat"):
+        s, r = op(token("alice"), "invite", {"member": members["alice"], "name": login, "account": login})
+        ok(s == 200, f"alice invites {login}", r)
+        members[login] = r["member"]
+        s, r = op(token(login), "join", {"member": r["member"]})
+        ok(s == 200, f"{login} joins", r)
+    for by in ("alice", "bob", "pat"):
+        s, r = op(token(by), "send", {"member": members[by], "to": [], "subject": f"from {by}", "body": "x"})
+        ok(s == 200, f"{by} writes to everybody else", r)
+        ids.append(r["message_id"])
+    for login, m in members.items():
+        s, r = op(token(login), "inbox", {"member": m, "limit": 100})
+        ok(s == 200 and len(r["entries"]) == 2, f"{login} has two messages", r)
+        ids += [m] + [e["delivery"] for e in r["entries"]]
+    objects = {}
+    for i in ids:
+        s, objects[i] = call("GET", f"/v1/objects/{i}", ADMIN)
+        ok(s == 200, "an object of the stock read", objects[i])
+    json.dump({"accounts": accounts, "members": members, "objects": objects, "assignments": assigned()}, open(STATE, "w"), indent=1)
+    print(f"\n{checks} checks passed")
+    sys.exit(0)
+
+if MODE in ("old-tasks", "finished"):
+    st = json.load(open(STATE))
+    pat = st["accounts"]["pat"]
+    if MODE == "old-tasks":
+        # `rooms` and `parts` in any order; what a newer kernel adds to an answer is no change
+        def essence(o):
+            return {"version": o["_version"], "rooms": sorted(o["rooms"]), "frozen": o["frozen"],
+                    "parts": sorted(json.dumps(p, sort_keys=True) for p in o["parts"])}
+        for i, before in st["objects"].items():
+            s, o = call("GET", f"/v1/objects/{i}", ADMIN)
+            if s != 200 or essence(o) != essence(before):
+                ok(False, "case 76: the upgrade changes no object", {"before": before, "after": o})
+        ok(True, f"case 76: the upgrade wrote to none of the {len(st['objects'])} objects of the stock")
+        now = assigned()
+        ours = {i: a for i, a in now.items() if a["profile"].startswith("a2a:") and i not in st["assignments"]}
+        ok(set(st["assignments"]) <= set(now) and ours == {}, "case 76: every assignment is there, and none of a2a is new", ours)
+        s, r = op(st["accounts"]["bob"]["token"], "send", {"member": st["members"]["bob"], "to": ["alice"], "subject": "after", "body": "x"})
+        ok(s == 200, "case 76: bob writes with his old token", r)
+        agent = an_agent_comes("after 0.2", pat["id"], pat["token"], st["members"]["pat"], "pats-agent")
+        s, r = op(agent["token"], "requestRights", {"profile": "tasks:reader", "roomId": rooms_by_name()["root"]})
+        ok(s >= 400 and isinstance(r, dict), "case 76: with tasks 0.6.0 a request for rights fails", r)
+        print(f"     requestRights with tasks 0.6.0: {s} {r.get('error_id')} {json.dumps(r.get('params', {}))[:300]}")
+        st["agent"] = agent
+        json.dump(st, open(STATE, "w"), indent=1)
+    else:
+        agent = st["agent"]
+        s, r = op(agent["token"], "requests", {})
+        ok(s == 200 and r["entries"] == [], "case 76: the failed request wrote nothing", r)
+        s, r = op(agent["token"], "requestRights", {"profile": "tasks:reader", "roomId": rooms_by_name()["root"]})
+        ok(s == 200, "case 76: with the tasks module it needs the request goes", r)
+        s, r = op(pat["token"], "requests", {"state": "open"})
+        ok(s == 200 and len(r["entries"]) == 1, "case 76: its sponsor sees it", r)
     print(f"\n{checks} checks passed")
     sys.exit(0)
 

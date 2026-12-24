@@ -18,8 +18,11 @@
 pg=
 server_pid=
 gw_pid=
+# file with the codes and tokens a test used (test/secret_check.py); removed at the end
+secrets=
 
 cleanup() {
+  [ -n "$secrets" ] && rm -f "$secrets" || true
   [ -n "$gw_pid" ] && kill "$gw_pid" 2>/dev/null || true
   [ -n "$server_pid" ] && kill "$server_pid" 2>/dev/null || true
   [ -n "$pg" ] && docker rm -f "$pg" >/dev/null 2>&1 || true
@@ -51,6 +54,14 @@ psql_q() { # SQL; prints the rows, fields separated by |
   else
     psql "$I3CM_DATABASE_URL" -X -q -A -t -v ON_ERROR_STOP=1 -c "$1"
   fi
+}
+
+can_dump() { # whether dump_db works here
+  [ -n "$pg" ] || { [ -z "${PSQL:-}" ] && command -v pg_dump >/dev/null 2>&1; }
+}
+
+dump_db() { # the whole database as SQL text
+  if [ -n "$pg" ]; then docker exec "$pg" pg_dump -U postgres postgres; else pg_dump "$I3CM_DATABASE_URL"; fi
 }
 
 start_server() { # binary log; sets server_pid

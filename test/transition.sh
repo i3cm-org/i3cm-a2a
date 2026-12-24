@@ -1,34 +1,48 @@
 #!/bin/sh
-# The move of a tenant from the module 0.1 on kernel 0.11 to the module 0.2 on kernel 0.12
-# (cases 23 to 27), with prebuilt programs only (test/prebuild.sh): nothing is compiled here.
+# The move of a tenant to the module 0.3 on kernel 0.13, with prebuilt programs only
+# (test/prebuild.sh): nothing is compiled here.
 #
-#   PREBUILT=<dir> sh test/transition.sh
+#   PREBUILT=<dir> sh test/transition.sh [direct | interrupted | from-0.2]
 #
+# direct (the default; cases 23 to 27 and 62): from the module 0.1 on kernel 0.11.
 # 1. starts the old kernel (old/i3cm-server, kernel 0.11.3) with the module 0.1.0 in a fresh
 #    tenant and builds a stock: two teams with active, invited and departed members, a person,
 #    replies, files, references, a member without an account, and a message with 64 attachments
 #    to 43 recipients (test/transition.py prepare);
-# 2. stops it, waits until `upgrade-012` sees no live server, installs the module 0.2 and runs the
-#    new kernel's `upgrade-012` (check);
-# 3. starts `upgrade-012 --apply` and kills it once the first section of the module's upgrade hook
+# 2. stops it, waits until "upgrade-012" sees no live server, installs the module 0.3 and runs the
+#    new kernel's "upgrade-012" (check);
+# 3. starts "upgrade-012 --apply" and kills it once the first section of the module's upgrade hook
 #    has committed (case 25); checks that the tenant is not done and messages still lie in a2a,
-#    then runs `--apply` again to the end (an interrupted upgrade continues where it stopped);
-# 4. reports the sections of the upgrade hook and their times (case 26), runs `upgrade-012` again
+#    then runs "--apply" again to the end (an interrupted upgrade continues where it stopped);
+# 4. reports the sections of the upgrade hook and their times (case 26), runs "upgrade-012" again
 #    and starts the new server;
 # 5. compares what every account reads, rooms, assignments, freezing and the watcher
 #    (test/transition.py verify).
 #
-# Needs python3, curl and psql (see test/lib.sh), and docker unless DATABASE_URL names an empty
-# database for this test.
+# interrupted (case 76): the same, but the first "--apply" is the one of kernel 0.12.6 with the
+# module 0.2.0 (mid/). The tenant is left with an unfinished upgrade to 0.2.0, and the module 0.3
+# brings it to its end.
+#
+# from-0.2 (cases 76 and 77): a tenant that runs the module 0.2.0 on kernel 0.12.6.
+# 1. that kernel leaves the module 0.3 out, because the module names a later kernel;
+# 2. a stock with the module 0.2.0 (test/transition.py stock);
+# 3. the new kernel and the module 0.3, still with tasks 0.6.0: nothing of the stock has changed, an
+#    agent comes, and its request for rights fails and writes nothing (test/transition.py old-tasks);
+# 4. the same with the tasks module it needs: the request goes (test/transition.py finished).
+#
+# Each run needs a database of its own. Needs python3, curl and, but for from-0.2, psql (see
+# test/lib.sh), and docker unless DATABASE_URL names an empty database for this test.
 #
 #   PREBUILT      directory written by test/prebuild.sh (required)
 #   DATABASE_URL  an empty PostgreSQL database for this test only (default: a container)
 #   PSQL          command line for psql, when it is not on this host (see test/lib.sh)
-#   ABORT_AFTER   seconds the first `--apply` may take at most before it is killed (default 300)
+#   ABORT_AFTER   seconds the first "--apply" may take at most before it is killed (default 300)
 #   PORT, PG_PORT ports on 127.0.0.1 (configurable defaults 18814, 18815)
 set -eu
 
 here=$(cd "$(dirname "$0")/.." && pwd)
+way=${1:-direct}
+case $way in direct | interrupted | from-0.2) ;; *) echo "unknown way $way" >&2; exit 2 ;; esac
 [ -n "${PREBUILT:-}" ] || { echo "PREBUILT names the output of test/prebuild.sh" >&2; exit 2; }
 pre=$(cd "$PREBUILT" && pwd)
 port=${PORT:-18814}
@@ -42,30 +56,69 @@ cat "$pre/versions.txt"
 
 trap cleanup EXIT INT TERM
 start_pg
-psql_q "SELECT 1" >/dev/null || { echo "psql does not reach the database (set PSQL, see test/lib.sh)" >&2; exit 2; }
 export I3CM_MODULES_DIR="$work/modules"
 export I3CM_DATA_DIR="$work/data"
 export I3CM_ALLOW_DEVELOPMENT=true
 url="http://127.0.0.1:$port"
 status=0
+new=$pre/new/i3cm-server
+
+install() { # catalog, component of a2a, component of tasks (none before kernel 0.13)
+  export I3CM_CATALOG="$1"
+  rm -f "$work/modules"/*
+  cp "$2" "$work/modules/a2a.wasm"
+  [ -z "${3:-}" ] || cp "$3" "$work/modules/tasks.wasm"
+}
+
+if [ $way = from-0.2 ]; then
+  step() { # program, log, mode of test/transition.py and its arguments
+    start_server "$1" "$work/$2"
+    log=$work/$2
+    shift 2
+    python3 "$here/test/transition.py" "$@" || { echo "--- server log (tail)" >&2; tail -60 "$log" >&2; exit 1; }
+    stop_server
+  }
+  mid=$pre/mid/i3cm-server
+  # 1. the module 0.3 in the modules directory of kernel 0.12.6
+  install "$pre/mid/base.json" "$pre/a2a.wasm"
+  cp "$pre/new/a2a.json" "$work/modules/a2a.json"
+  "$mid" init-tenant refused > "$work/refused.json"
+  step "$mid" server-refused.log refused "$url" "$work/refused.json"
+  # 2. the stock on 0.2.0
+  install "$pre/mid/catalog.json" "$pre/mid/a2a.wasm"
+  "$mid" init-tenant it > "$work/tenant.json"
+  step "$mid" server-mid.log stock "$url" "$work/tenant.json" "$work/state.json"
+  # 3. the new kernel and module with the tasks module that kernel's image bundles
+  install "$pre/new/catalog-tasks-0.6.json" "$pre/a2a.wasm" "$pre/tasks-0.6.wasm"
+  step "$new" server-old-tasks.log old-tasks "$url" "$work/tenant.json" "$work/state.json"
+  # 4. with the tasks module it needs
+  install "$pre/new/catalog.json" "$pre/a2a.wasm" "$pre/tasks.wasm"
+  step "$new" server-new.log finished "$url" "$work/tenant.json" "$work/state.json"
+  exit 0
+fi
+
+psql_q "SELECT 1" >/dev/null || { echo "psql does not reach the database (set PSQL, see test/lib.sh)" >&2; exit 2; }
 
 # 1. the stock, on the old kernel with the module 0.1.0
-export I3CM_CATALOG="$pre/old/catalog.json"
-cp "$pre/old/a2a.wasm" "$work/modules/a2a.wasm"
+install "$pre/old/catalog.json" "$pre/old/a2a.wasm"
 "$pre/old/i3cm-server" init-tenant it > "$work/tenant.json"
 start_server "$pre/old/i3cm-server" "$work/server-old.log"
 python3 "$here/test/transition.py" prepare "$url" "$work/tenant.json" "$work/state.json" || status=$?
 stop_server
 [ $status -eq 0 ] || { tail -40 "$work/server-old.log" >&2; exit $status; }
 
-# 2. the new kernel and the module 0.2: what upgrade-012 says before, once no server is live
-export I3CM_CATALOG="$pre/new/catalog.json"
-cp "$pre/a2a.wasm" "$work/modules/a2a.wasm"
-new=$pre/new/i3cm-server
+# 2. the next kernel and module: what upgrade-012 says before, once no server is live
+if [ $way = interrupted ]; then
+  install "$pre/mid/catalog.json" "$pre/mid/a2a.wasm"
+  next=$pre/mid/i3cm-server
+else
+  install "$pre/new/catalog.json" "$pre/a2a.wasm" "$pre/tasks.wasm"
+  next=$new
+fi
 serving() { python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("servingInstances"))' "$1"; }
 i=0
 while :; do
-  "$new" upgrade-012 > "$work/check-before.json" 2> "$work/check-before.log" || true
+  "$next" upgrade-012 > "$work/check-before.json" 2> "$work/check-before.log" || true
   n=$(serving "$work/check-before.json")
   [ "$n" = 0 ] || [ "$n" = None ] && break
   i=$((i + 1))
@@ -86,7 +139,7 @@ in_a2a_sql="SELECT count(*) FILTER (WHERE EXISTS (SELECT 1 FROM object_room p WH
   FROM object_type y JOIN tenant n ON n.id = y.tenant_id JOIN module_room r ON r.tenant_id = n.id AND r.name = 'a2a'
   WHERE n.name = 'it' AND y.type_name = 'a2a:Message' AND y.valid_to IS NULL AND y.deleted_at IS NULL"
 sections() { psql_q "$sections_sql" 2>/dev/null | grep -c . || true; }
-"$new" upgrade-012 --apply $stopped > "$work/apply-1.json" 2> "$work/apply-1.log" &
+"$next" upgrade-012 --apply $stopped > "$work/apply-1.json" 2> "$work/apply-1.log" &
 apply_pid=$!
 t=0
 cut=
@@ -105,6 +158,8 @@ if [ -z "$cut" ]; then
   exit 1
 fi
 first=$(sections)
+# whatever began the upgrade, the new kernel and the module 0.3 bring it to its end
+install "$pre/new/catalog.json" "$pre/a2a.wasm" "$pre/tasks.wasm"
 "$new" upgrade-012 > "$work/check-cut.json" 2>/dev/null || true
 psql_q "$in_a2a_sql" > "$work/in-a2a-cut.txt"
 echo "case 25: the first --apply was killed after $first section(s) of the upgrade hook ($(awk "BEGIN{print $t/5}") s)"
@@ -129,7 +184,7 @@ python3 "$here/test/transition.py" sections "$work/sections.txt" "$first" "$work
 python3 "$here/test/transition.py" after "$work/check-after.json" || status=$?
 if [ $status -eq 0 ]; then
   start_server "$new" "$work/server-new.log"
-  # 5. the tenant on 0.2
+  # 5. the tenant on 0.3
   python3 "$here/test/transition.py" verify "$url" "$work/tenant.json" "$work/state.json" || status=$?
 fi
 if [ $status -ne 0 ]; then
