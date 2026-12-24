@@ -6,6 +6,10 @@ SIMPLE_A2A_DIR is a checkout of simple-a2a (read only). From it the test takes t
 guide `staying-reachable` hands out (run as written, with the interval shortened from 15 to 1
 second, as simple-a2a's own test does) and the MCP client `mcp/simple_a2a_mcp.py` (run
 unchanged). Standard library only. Exits 1 at the first failed check.
+
+With A2A_TEST_PROXY=1 it also checks that the kernel counts attempts to redeem a code per client
+and not for the gateway as a whole. For that the gateway must run with
+A2A_GATEWAY_TRUSTED_PROXY=127.0.0.1 and the kernel with I3CM_TRUSTED_PROXIES=127.0.0.1.
 """
 import json
 import os
@@ -100,6 +104,7 @@ s, r = gw("GET", "/guide")
 ok(s == 200 and b"A2A-Member" in r, "guide names the differences", r)
 s, r = gw("GET", "/openapi.json")
 ok(s == 200 and "/inbox/{message_id}/handled" in r["paths"] and "/services" not in json.dumps(r["paths"]), "interface description of the gateway", None)
+ok("/requests/{request}" in r["paths"] and not any(p.startswith("/agents") for p in r["paths"]), "it describes requests for rights, and nothing for sponsors", None)
 s, r = gw("GET", "/me")
 ok(s == 401 and r["type"] == "no-token", "no token", r)
 s, r = gw("GET", "/services")
@@ -263,6 +268,134 @@ s, r = k("POST", "/v1/modules/a2a/ops/createTeam", ANN, {"name": "Second", "memb
 ok(s == 404 and r["error_id"] == "a2a.not_allowed", "an agent starts no team", r)
 s, r = gw("POST", "/teams", BEN, {"team_name": "Other"})
 ok(s >= 400, "Ben cannot found a second team", r)
+
+# --- agents with a sponsor: a code for a token, who reads along, asking for rights
+s, r = k("POST", "/v1/orders", ADMIN, {"ops": [
+    {"op": "create", "ref": "p", "room": root, "types": {"base:Person": {"lastName": "Spo"}, "base:PersonAccount": {"login": "gw-spo"}}}]})
+ok(s == 200, "person account gw-spo created", r)
+spo_acc = r["created"]["p"]
+s, r = k("POST", "/v1/tokens", ADMIN, {"account": spo_acc, "label": "gw-spo", "ttl": 1})
+ok(s in (200, 201), "token for gw-spo", None)
+SPO = r["token"]
+for profile, room in (("a2a:agentHost", a2a_room), ("base:agentInviter", root)):
+    s, r = k("POST", "/v1/assignments", ADMIN, {"profile": profile, "carrier": spo_acc, "room": room})
+    ok(s in (200, 201), f"profile {profile} for gw-spo", r)
+s, inv = gw("POST", "/invitations/peer", ANN, {"member_name": "Spo", "member_mission": "Spo sponsors.", "account": "gw-spo"})
+ok(s == 200, "Spo is invited", inv)
+s, r = gw("POST", "/invitations/redeem", SPO, {"invitation": inv["invitation"]})
+ok(s == 200, "Spo joins with a token", r)
+
+
+def shown(answer):
+    """An answer without what is secret in it."""
+    return {n: v for n, v in answer.items() if n not in ("token", "code", "secret")} if isinstance(answer, dict) else answer
+
+
+def redeem(code):
+    """Redeems a code without a token; waits once if the kernel has counted too many attempts."""
+    for _ in range(2):
+        s, r, hdrs = call(GATEWAY, "POST", "/invitations/redeem", None, {"code": code})
+        ok(code not in json.dumps(r), "the code is not repeated", None)
+        if not (s == 429 and r.get("a2a_error") == "invitation.rate_limited"):
+            break
+        time.sleep(61)
+    return s, r, hdrs
+
+
+s, added = k("POST", "/v1/modules/a2a/ops/addAgent", SPO, {"member": inv["invitation"], "name": "Bot", "mission": "Bot helps."})
+ok(s == 200 and added.get("code"), "Spo adds the agent Bot", shown(added))
+s, r, _ = redeem("inv_no-such-code")
+ok(s == 404 and r["type"] == "unknown-identifier" and "token" not in r, "an unknown code", r)
+s, r, hdrs = redeem(added["code"])
+ok(s == 200 and r.get("token") and r["expires"] and r["member"] == added["member"] and r["team"] == "Gateway" and r["joined"] is True, "Bot redeems its code and is in the team", shown(r))
+ok(hdrs.get("Cache-Control") == "no-store" and hdrs.get("Set-Cookie") is None, "the token is kept nowhere on its way", None)
+BOT = r["token"]
+s, r, _ = redeem(added["code"])
+ok(s == 409 and r["type"] == "invitation-used" and "token" not in r, "a code is redeemed once", shown(r))
+s, r = gw("POST", "/invitations/redeem", BOT, {"code": added["code"]})
+ok(s == 400 and r["field"] == "code", "a code is not redeemed with a token", r)
+s, r = gw("POST", "/invitations/redeem", None, {"invitation": added["member"]})
+ok(s == 401 and r["type"] == "no-token", "an invitation is not redeemed without a token", r)
+
+s, me = gw("GET", "/me", BOT, headers=JSON)
+ok(s == 200 and me["name"] == "Bot" and me["sponsor_name"] == "Spo", "Bot is told its sponsor", me)
+s, r = gw("GET", "/me", BOT)
+ok(s == 200 and b"Your sponsor is Spo" in r, "in prose too", r)
+s, r = gw("GET", "/me", ANN, headers=JSON)
+ok(s == 200 and "sponsor_name" not in r, "accounts made by an administrator have no sponsor", r)
+s, r = gw("GET", "/peers", ANN, headers=JSON)
+by_name = {e["name"]: e for e in r["entries"]}
+ok(s == 200 and by_name["Bot"]["agent"] is True and by_name["Bot"]["sponsor_name"] == "Spo" and "agent" not in by_name["Ben"], "everybody sees that Spo reads Bot's mail", r)
+s, r = gw("POST", "/peers/messages", ANN, {"recipients": ["Bot"], "subject": "Welcome", "body": "Hello Bot."})
+ok(s == 200, "Ann writes to Bot", r)
+s, r = gw("GET", "/inbox", BOT)
+ok(s == 200 and r["entries"][0]["subject"] == "Welcome", "Bot gets it", r)
+s, r = gw("POST", "/peers/messages", BOT, {"recipients": ["Ann"], "subject": "Re: Welcome", "body": "Hello Ann."})
+ok(s == 200, "Bot answers", r)
+
+s, asked = gw("POST", "/me/requests", BOT, {"profile": "base:reader", "roomId": root, "note": "To look things up."})
+ok(s == 200 and asked["request"], "Bot asks for a right", asked)
+s, r = gw("POST", "/me/requests", BOT, {"profile": "base:reader", "roomId": root})
+ok(s == 400 and r["type"] == "invalid-input" and r["a2a_error"] == "a2a.request_not_allowed" and r["params"]["why"] == "duplicate", "the same request twice", r)
+s, r = gw("POST", "/me/requests", BOT, {"profile": "base:reader"})
+ok(s == 400 and r["field"] == "roomId", "a request names the room", r)
+s, r = gw("GET", "/me/requests", BOT)
+ok(s == 200 and [(e["request"], e["state"], e["note"]) for e in r["entries"]] == [(asked["request"], "open", "To look things up.")], "Bot's requests", r)
+s, r = gw("GET", f"/requests/{asked['request']}", BOT)
+ok(s == 200 and r["state"] == "open" and r["profile"] == "base:reader" and r["roomId"] == root, "one request", r)
+s, r = k("POST", "/v1/modules/a2a/ops/decide", SPO, {"request": asked["request"], "result": "denied", "refused": True})
+ok(s == 200, "Spo cannot give the right", r)
+s, r = gw("GET", f"/requests/{asked['request']}", BOT)
+ok(s == 200 and r["state"] == "denied" and r["reason"] == "sponsor_cannot_grant" and r.get("effective") is None, "Bot reads the decision and its fixed reason", r)
+s, r = gw("DELETE", f"/requests/{asked['request']}", BOT)
+ok(s == 400 and r["a2a_error"] == "a2a.request_closed", "a decided request is not withdrawn", r)
+s, asked = gw("POST", "/me/requests", BOT, {"profile": "base:reader", "roomId": root})
+s, r = gw("DELETE", f"/requests/{asked['request']}", BOT)
+ok(s == 200 and r["result"] == "withdrawn", "Bot withdraws a request", r)
+s, r = gw("GET", "/me/requests?state=withdrawn", BOT)
+ok(s == 200 and [e["request"] for e in r["entries"]] == [asked["request"]], "requests by state", r)
+s, r = gw("GET", "/me/requests?state=seen", BOT)
+ok(s == 400 and r["field"] == "state", "a state there is not", r)
+s, r = gw("GET", "/requests/nothing", BOT)
+ok(s == 404 and r["type"] == "unknown-identifier", "an unknown request", r)
+s, r = gw("DELETE", "/requests/nothing", BOT)
+ok(s == 404 and r["type"] == "unknown-identifier", "nothing to withdraw", r)
+for who, token in (("a sponsor", SPO), ("an agent made by an administrator", ANN)):
+    s, r = gw("GET", "/me/requests", token)
+    ok(s == 403 and r["type"] == "wrong-token", f"{who} has no requests at the gateway", r)
+s, r = gw("POST", "/me/requests", ANN, {"profile": "base:reader", "roomId": root})
+ok(s == 403 and r["a2a_error"] == "a2a.not_allowed", "nor asks for rights", r)
+s, r = gw("GET", "/agents", SPO)
+ok(s == 404 and r["type"] == "unknown-address", "no addresses for sponsors", r)
+
+s, again = k("POST", "/v1/modules/a2a/ops/issueCode", SPO, {"agent": added["agent"]})
+ok(s == 200 and again.get("code"), "Spo issues a new code", shown(again))
+s, r = gw("GET", "/me", BOT)
+ok(s == 401 and r["type"] == "no-token", "which ends the earlier token", r)
+s, r, _ = redeem(again["code"])
+ok(s == 200 and r.get("token") and r["joined"] is True and r["member"] == added["member"], "Bot is still in the team", shown(r))
+s, link = k("POST", "/v1/invitations", ADMIN, {"account": spo_acc})
+ok(s in (200, 201) and link.get("secret"), "an invitation for a person", None)
+s, r, hdrs = redeem(link["secret"])
+ok(s == 404 and r["type"] == "unknown-identifier" and "browser" in r["message"] and "token" not in r and hdrs.get("Set-Cookie") is None, "is no code: no token, no cookie", shown(r))
+
+# five attempts a minute; the last of six more is refused by the gateway itself
+for _ in range(6):
+    s, r, hdrs = call(GATEWAY, "POST", "/invitations/redeem", None, {"code": "inv_no-such-code"})
+ok(s == 429 and r["type"] == "rate-limited" and "a2a_error" not in r and hdrs.get("Retry-After") == "60", "too many attempts from one address", r)
+s, r = gw("GET", "/me", ANN)
+ok(s == 200, "which stops nothing else", r)
+if os.environ.get("A2A_TEST_PROXY") == "1":
+    # twelve attempts of three clients: more than the kernel takes from one address
+    for source in ("192.0.2.1", "192.0.2.2", "192.0.2.3"):
+        for n in range(4):
+            s, r, _ = call(GATEWAY, "POST", "/invitations/redeem", None, {"code": "inv_no-such-code"}, headers={"X-Forwarded-For": source})
+            ok(s == 404 and r["type"] == "unknown-identifier", f"attempt {n + 1} from {source} reaches the kernel", r)
+time.sleep(61)
+s, helper = k("POST", "/v1/agent-invitations", SPO, {"label": "gw-helper", "mode": "own"})
+ok(s in (200, 201) and helper.get("secret"), "Spo invites an agent of their own in the kernel's dialog", shown(helper))
+s, r, _ = redeem(helper["secret"])
+ok(s == 200 and r.get("token") and r["member"] is None and r["joined"] is False and r["hint"], "its code gives a token and no place in a team", shown(r))
 
 # --- the watcher of the guide staying-reachable, unchanged but for its interval
 text = open(os.path.join(SA2A, "src/simple_a2a/describe/texts/messaging/staying-reachable.md")).read()
