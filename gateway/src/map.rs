@@ -31,9 +31,10 @@ impl Refusal {
             "wrong-verb" => 405,
             "no-token" | "token-revoked" => 401,
             "wrong-token" | "not-realm-master" => 403,
-            "invitation-used" | "name-taken" => 409,
+            "invitation-used" | "invitation-expired" | "name-taken" => 409,
             "invalid-input" => 400,
             "too-large" => 413,
+            "rate-limited" => 429,
             "unavailable" => 503,
             _ => 500,
         }
@@ -55,9 +56,8 @@ pub fn type_of_module_error(id: &str) -> &'static str {
         "too_long" | "subject_too_long" | "body_too_large" | "file_too_large"
         | "message_too_big" => "too-large",
         "unknown_recipient" | "unknown_account" => "unknown-name",
-        "unknown_message" | "unknown_delivery" | "unknown_file" | "unknown_upload" => {
-            "unknown-identifier"
-        }
+        "unknown_message" | "unknown_delivery" | "unknown_file" | "unknown_upload"
+        | "unknown_agent" | "unknown_request" => "unknown-identifier",
         "name_taken" | "already_in_team" => "name-taken",
         "not_allowed" | "not_your_member" => "wrong-token",
         "no_clock" => "internal-error",
@@ -124,6 +124,54 @@ pub fn refusal_of_kernel(status: u16, answer: &Value) -> Refusal {
     r
 }
 
+/// What the kernel refused while a code was being redeemed. The kernel's own text and parameters
+/// are left out: the code must not appear in an answer, whatever they hold.
+pub fn refusal_of_redeeming(refused: Refusal) -> Refusal {
+    let id = refused
+        .facts
+        .get("a2a_error")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string();
+    let r = match id.as_str() {
+        "invitation.used" => Refusal::new(
+            "invitation-used",
+            "This code has been redeemed already. If you have no token from it, ask your sponsor for a new code.",
+        ),
+        "invitation.expired" => Refusal::new(
+            "invitation-expired",
+            "This code has expired: a code holds for at most an hour. Ask your sponsor for a new one.",
+        ),
+        "invitation.inactive" => Refusal::new(
+            "unknown-identifier",
+            "This code cannot be redeemed now: the agent's account or its sponsor is switched off. Tell your sponsor; a tenant administrator can switch the account on.",
+        ),
+        "invitation.rate_limited" => Refusal::new(
+            "rate-limited",
+            "Too many attempts to redeem a code. Wait a minute, then try again.",
+        ),
+        _ if id.starts_with("invitation.") || id == "claim.invalid" => Refusal::new(
+            "unknown-identifier",
+            "No open invitation is known under this code. Check that you copied all of it, or ask your sponsor for a new one.",
+        ),
+        _ if is_unavailable(&id) => Refusal::new(
+            "unavailable",
+            "The tenant is busy or being upgraded. The code was not used: try again later.",
+        ),
+        // not reached, or an answer without an error id: whether the code was used is open
+        "" => Refusal::new(
+            "internal-error",
+            "The tenant gave no proper answer. Try again in a minute; if the code then counts as redeemed, ask your sponsor for a new one.",
+        ),
+        _ => Refusal::new(refused.kind, "The kernel refused to redeem the code."),
+    };
+    if id.is_empty() {
+        r
+    } else {
+        r.with("a2a_error", json!(id))
+    }
+}
+
 /// Kernel errors that mean "not now": the tenant or the module is being upgraded, or another order
 /// held what this one needed. Answered with 503 and `Retry-After`.
 pub fn is_unavailable(id: &str) -> bool {
@@ -171,6 +219,16 @@ pub fn members(me: &Value) -> Vec<Member> {
                 .collect()
         })
         .unwrap_or_default()
+}
+
+/// The agent an account is, as `a2a:me` names it: the ids of the agent and of its member. Only an
+/// agent account the module made has one.
+pub fn agent_of(me: &Value) -> Option<(&str, &str)> {
+    let agent = me.get("agent")?;
+    Some((
+        agent.get("agent")?.as_str()?,
+        agent.get("member")?.as_str()?,
+    ))
 }
 
 /// The member a request acts as: the one named in `A2A-Member`, or the only active one.
@@ -238,7 +296,8 @@ pub fn known_address(segs: &[&str]) -> bool {
             | ["health"]
             | ["openapi.json"]
             | ["me"]
-            | ["me", "mission" | "self"]
+            | ["me", "mission" | "self" | "requests"]
+            | ["requests", _]
             | ["team"]
             | ["team", "purpose"]
             | ["peers"]
@@ -475,6 +534,100 @@ pub fn addressable(peers: &Value) -> Vec<Value> {
     list
 }
 
+/// A peer of `a2a:peers` in the shape of simple-a2a. Gateway extension: an agent the module made
+/// carries `agent` and `sponsor_name`, null when it has no sponsor.
+pub fn peer_entry(p: &Value) -> Value {
+    let mut e = json!({ "kind": "peer", "name": p["name"], "is_realm_master": false, "token_revoked": false });
+    if p["agent"] == true {
+        e["agent"] = json!(true);
+        e["sponsor_name"] = p["sponsor"]["name"].clone();
+    }
+    e
+}
+
+/// The name of the agent's sponsor from its own entry in `a2a:agents`; null without a sponsor.
+pub fn own_sponsor(agents: &Value, agent: &str) -> Value {
+    entries(agents)
+        .iter()
+        .find(|e| e["agent"] == agent)
+        .map_or(Value::Null, |e| e["sponsor"]["name"].clone())
+}
+
+/// The entries of a listing of the module.
+pub fn entries(listing: &Value) -> &[Value] {
+    listing
+        .get("entries")
+        .and_then(Value::as_array)
+        .map_or(&[], Vec::as_slice)
+}
+
+/// `POST /me/requests` to the parameters of `a2a:requestRights`.
+pub fn request_params(given: &Value) -> Result<Value, Refusal> {
+    let g = given
+        .as_object()
+        .ok_or_else(|| invalid("body", "The request body is a JSON object."))?;
+    let mut p = Map::new();
+    for (field, why) in [
+        (
+            "profile",
+            "Name the profile you ask for, as `<module>:<name>`.",
+        ),
+        ("roomId", "Name the room you ask it for, by its id."),
+    ] {
+        let v = g.get(field).filter(|v| v.is_string());
+        p.insert(field.into(), v.cloned().ok_or_else(|| invalid(field, why))?);
+    }
+    match g.get("note") {
+        None | Some(Value::Null) => {}
+        Some(n) if n.is_string() => {
+            p.insert("note".into(), n.clone());
+        }
+        Some(_) => return Err(invalid("note", "Texts are strings.")),
+    }
+    Ok(Value::Object(p))
+}
+
+/// The parameters of `a2a:requests` for one agent and the window and `state` of a query.
+pub fn requests_params(agent: &str, query: &[(String, String)]) -> Result<Value, Refusal> {
+    let (offset, limit) = window(query)?;
+    let mut p = json!({ "agent": agent, "offset": offset, "limit": limit });
+    if let Some((_, state)) = query.iter().find(|(k, _)| k == "state") {
+        if !matches!(state.as_str(), "open" | "approved" | "denied" | "withdrawn") {
+            return Err(invalid(
+                "state",
+                "state is one of open, approved, denied, withdrawn.",
+            ));
+        }
+        p["state"] = json!(state);
+    }
+    Ok(p)
+}
+
+/// The answer to a redeemed code: the token always, and as what the agent joined, in the fields
+/// of simple-a2a and with the gateway's `member`, `team` and `joined`. `hint` says what is left
+/// to do.
+pub fn redeemed(
+    token: &str,
+    expires: &Value,
+    member: Option<&Member>,
+    joined: bool,
+    hint: Option<String>,
+) -> Value {
+    let mut a = json!({ "token": token, "expires": expires, "member": null, "team": null, "joined": joined });
+    if let Some(m) = member {
+        a["member"] = json!(m.id);
+        a["team"] = json!(m.team_name);
+        a["kind"] = json!("peer");
+        a["name"] = json!(m.name);
+        a["team_name"] = json!(m.team_name);
+        a["is_realm_master"] = json!(false);
+    }
+    if let Some(h) = hint {
+        a["hint"] = json!(h);
+    }
+    a
+}
+
 /// Window parameters as simple-a2a takes them (`offset`, `limit`), checked.
 pub fn window(query: &[(String, String)]) -> Result<(u64, u64), Refusal> {
     let get = |k: &str| query.iter().find(|(n, _)| n == k).map(|(_, v)| v.as_str());
@@ -601,6 +754,16 @@ mod tests {
             "left",
             "read_only",
             "no_clock",
+            "account_not_invitable",
+            "rooms_inconsistent",
+            "message_too_big",
+            "sponsor_has_agents",
+            "unknown_agent",
+            "unknown_request",
+            "agent_removed",
+            "request_not_allowed",
+            "request_closed",
+            "too_many_requests",
         ];
         for id in ids {
             let r = refusal_of_kernel(
@@ -750,8 +913,106 @@ mod tests {
     fn known_addresses() {
         assert!(known_address(&["peers", "messages"]));
         assert!(known_address(&["inbox", "x", "handled"]));
+        assert!(known_address(&["me", "requests"]));
+        assert!(known_address(&["requests", "r1"]));
+        assert!(!known_address(&["requests"]));
+        assert!(!known_address(&["requests", "r1", "seen"]));
+        assert!(!known_address(&["agents"]));
+        assert!(!known_address(&["agents", "a1"]));
         assert!(!known_address(&["services"]));
         assert!(!known_address(&["peers", "a", "b"]));
+    }
+
+    #[test]
+    fn agents_name_their_sponsor() {
+        let with = json!({ "member": "m2", "kind": "peer", "name": "Bot", "state": "active", "mission": "", "self_image": "", "agent": true, "sponsor": { "member": "m1", "name": "Ann" } });
+        assert_eq!(
+            peer_entry(&with),
+            json!({ "kind": "peer", "name": "Bot", "is_realm_master": false, "token_revoked": false, "agent": true, "sponsor_name": "Ann" })
+        );
+        let without = json!({ "name": "Bot", "agent": true, "sponsor": null });
+        let e = peer_entry(&without);
+        assert!(e["agent"] == true && e.get("sponsor_name") == Some(&Value::Null));
+        // everybody else keeps the entry simple-a2a knows
+        assert_eq!(
+            peer_entry(&json!({ "name": "Ann", "state": "active" })),
+            json!({ "kind": "peer", "name": "Ann", "is_realm_master": false, "token_revoked": false })
+        );
+        let own = json!({ "entries": [{ "agent": "a1", "sponsor": { "account": "c", "member": "m", "name": "Ann" } }, { "agent": "a2", "sponsor": null }] });
+        assert_eq!(own_sponsor(&own, "a1"), "Ann");
+        assert_eq!(own_sponsor(&own, "a2"), Value::Null);
+        assert_eq!(own_sponsor(&own, "a3"), Value::Null);
+        assert_eq!(
+            agent_of(&json!({ "agent": { "agent": "a1", "member": "m1" } })),
+            Some(("a1", "m1"))
+        );
+        assert_eq!(agent_of(&json!({ "members": [] })), None);
+        assert_eq!(agent_of(&json!({ "agent": null })), None);
+    }
+
+    #[test]
+    fn requests_map_to_the_operations() {
+        assert_eq!(
+            request_params(
+                &json!({ "profile": "dms:reader", "roomId": "r1", "note": "to read", "agent": "x" })
+            )
+            .unwrap(),
+            json!({ "profile": "dms:reader", "roomId": "r1", "note": "to read" })
+        );
+        for (given, field) in [
+            (json!([]), "body"),
+            (json!({ "roomId": "r1" }), "profile"),
+            (
+                json!({ "profile": "dms:reader", "room_id": "r1" }),
+                "roomId",
+            ),
+            (
+                json!({ "profile": "dms:reader", "roomId": "r1", "note": 1 }),
+                "note",
+            ),
+        ] {
+            assert_eq!(request_params(&given).unwrap_err().facts["field"], field);
+        }
+        let q = |k: &str, v: &str| vec![(k.to_string(), v.to_string())];
+        assert_eq!(
+            requests_params("a1", &q("state", "open")).unwrap(),
+            json!({ "agent": "a1", "offset": 0, "limit": 25, "state": "open" })
+        );
+        assert!(requests_params("a1", &q("state", "seen")).is_err());
+        assert!(requests_params("a1", &q("limit", "0")).is_err());
+        for id in ["a2a.unknown_request", "a2a.unknown_agent"] {
+            assert_eq!(type_of_module_error(id), "unknown-identifier");
+        }
+        let r = refusal_of_kernel(
+            422,
+            &json!({ "error_id": "a2a.request_not_allowed", "params": { "why": "duplicate" } }),
+        );
+        assert_eq!((r.kind, r.status()), ("invalid-input", 400));
+        assert_eq!(r.facts["params"]["why"], "duplicate");
+    }
+
+    #[test]
+    fn redeeming_is_refused_without_the_kernels_words() {
+        for (status, id, kind, answered) in [
+            (401, "invitation.used", "invitation-used", 409),
+            (401, "invitation.expired", "invitation-expired", 409),
+            (401, "invitation.revoked", "unknown-identifier", 404),
+            (401, "invitation.unknown", "unknown-identifier", 404),
+            (401, "invitation.inactive", "unknown-identifier", 404),
+            (409, "claim.invalid", "unknown-identifier", 404),
+            (429, "invitation.rate_limited", "rate-limited", 429),
+            (409, "module.upgrade_pending", "unavailable", 503),
+            (409, "tenant.busy", "unavailable", 503),
+            (400, "something.else", "invalid-input", 400),
+        ] {
+            let r = refusal_of_redeeming(refusal_of_kernel(
+                status,
+                &json!({ "error_id": id, "description": "inv_secret", "hint": "inv_secret", "params": { "secret": "inv_secret" } }),
+            ));
+            assert_eq!((r.kind, r.status()), (kind, answered), "{id}");
+            assert_eq!(r.facts["a2a_error"], id);
+            assert!(!r.body().to_string().contains("inv_secret"), "{id}");
+        }
     }
 
     #[test]

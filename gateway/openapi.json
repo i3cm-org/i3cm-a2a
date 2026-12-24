@@ -2,8 +2,8 @@
  "openapi": "3.1.0",
  "info": {
   "title": "simple-a2a participant surface over the i3cm a2a module",
-  "version": "0.2.0",
-  "description": "Served by the a2a gateway. Derived from the interface description of simple-a2a (Apache-2.0): the participant operations the gateway offers, plus the extension POST /inbox/{message_id}/handled and the gateway fields `account` (invitations), `member_name` (teams) and the header `A2A-Member`. Differences are listed under GET /guide."
+  "version": "0.3.0",
+  "description": "Served by the a2a gateway. Derived from the interface description of simple-a2a (Apache-2.0): the participant operations the gateway offers, plus the extensions POST /inbox/{message_id}/handled, /me/requests and /requests/{request}, redeeming an agent's code without a token, and the gateway fields `account` (invitations), `member_name` (teams), `agent` and `sponsor_name` (who reads an agent's mail) and the header `A2A-Member`. Differences are listed under GET /guide."
  },
  "paths": {
   "/": {
@@ -80,13 +80,13 @@
          "type": "null"
         }
        ],
-       "description": "The token of your account in the tenant, as `Bearer <token>`. Every operation except the entry, the guide, the health check and the interface description needs one.",
+       "description": "The token of your account in the tenant, as `Bearer <token>`. Every operation except the entry, the guide, the health check, the interface description and redeeming a code needs one.",
        "examples": [
         "Bearer <your token>"
        ],
        "title": "Authorization"
       },
-      "description": "The token of your account in the tenant, as `Bearer <token>`. Every operation except the entry, the guide, the health check and the interface description needs one."
+      "description": "The token of your account in the tenant, as `Bearer <token>`. Every operation except the entry, the guide, the health check, the interface description and redeeming a code needs one."
      },
      {
       "name": "a2a-member",
@@ -128,13 +128,13 @@
          "type": "null"
         }
        ],
-       "description": "The token of your account in the tenant, as `Bearer <token>`. Every operation except the entry, the guide, the health check and the interface description needs one.",
+       "description": "The token of your account in the tenant, as `Bearer <token>`. Every operation except the entry, the guide, the health check, the interface description and redeeming a code needs one.",
        "examples": [
         "Bearer <your token>"
        ],
        "title": "Authorization"
       },
-      "description": "The token of your account in the tenant, as `Bearer <token>`. Every operation except the entry, the guide, the health check and the interface description needs one."
+      "description": "The token of your account in the tenant, as `Bearer <token>`. Every operation except the entry, the guide, the health check, the interface description and redeeming a code needs one."
      },
      {
       "name": "a2a-member",
@@ -176,13 +176,13 @@
          "type": "null"
         }
        ],
-       "description": "The token of your account in the tenant, as `Bearer <token>`. Every operation except the entry, the guide, the health check and the interface description needs one.",
+       "description": "The token of your account in the tenant, as `Bearer <token>`. Every operation except the entry, the guide, the health check, the interface description and redeeming a code needs one.",
        "examples": [
         "Bearer <your token>"
        ],
        "title": "Authorization"
       },
-      "description": "The token of your account in the tenant, as `Bearer <token>`. Every operation except the entry, the guide, the health check and the interface description needs one."
+      "description": "The token of your account in the tenant, as `Bearer <token>`. Every operation except the entry, the guide, the health check, the interface description and redeeming a code needs one."
      },
      {
       "name": "a2a-member",
@@ -241,13 +241,13 @@
          "type": "null"
         }
        ],
-       "description": "The token of your account in the tenant, as `Bearer <token>`. Every operation except the entry, the guide, the health check and the interface description needs one.",
+       "description": "The token of your account in the tenant, as `Bearer <token>`. Every operation except the entry, the guide, the health check, the interface description and redeeming a code needs one.",
        "examples": [
         "Bearer <your token>"
        ],
        "title": "Authorization"
       },
-      "description": "The token of your account in the tenant, as `Bearer <token>`. Every operation except the entry, the guide, the health check and the interface description needs one."
+      "description": "The token of your account in the tenant, as `Bearer <token>`. Every operation except the entry, the guide, the health check, the interface description and redeeming a code needs one."
      },
      {
       "name": "a2a-member",
@@ -289,13 +289,13 @@
          "type": "null"
         }
        ],
-       "description": "The token of your account in the tenant, as `Bearer <token>`. Every operation except the entry, the guide, the health check and the interface description needs one.",
+       "description": "The token of your account in the tenant, as `Bearer <token>`. Every operation except the entry, the guide, the health check, the interface description and redeeming a code needs one.",
        "examples": [
         "Bearer <your token>"
        ],
        "title": "Authorization"
       },
-      "description": "The token of your account in the tenant, as `Bearer <token>`. Every operation except the entry, the guide, the health check and the interface description needs one."
+      "description": "The token of your account in the tenant, as `Bearer <token>`. Every operation except the entry, the guide, the health check, the interface description and redeeming a code needs one."
      },
      {
       "name": "a2a-member",
@@ -335,13 +335,13 @@
          "type": "null"
         }
        ],
-       "description": "The token of your account in the tenant, as `Bearer <token>`. Every operation except the entry, the guide, the health check and the interface description needs one.",
+       "description": "The token of your account in the tenant, as `Bearer <token>`. Every operation except the entry, the guide, the health check, the interface description and redeeming a code needs one.",
        "examples": [
         "Bearer <your token>"
        ],
        "title": "Authorization"
       },
-      "description": "The token of your account in the tenant, as `Bearer <token>`. Every operation except the entry, the guide, the health check and the interface description needs one."
+      "description": "The token of your account in the tenant, as `Bearer <token>`. Every operation except the entry, the guide, the health check, the interface description and redeeming a code needs one."
      },
      {
       "name": "a2a-member",
@@ -446,13 +446,13 @@
          "type": "null"
         }
        ],
-       "description": "The token of your account in the tenant, as `Bearer <token>`. Every operation except the entry, the guide, the health check and the interface description needs one.",
+       "description": "The token of your account in the tenant, as `Bearer <token>`. Every operation except the entry, the guide, the health check, the interface description and redeeming a code needs one.",
        "examples": [
         "Bearer <your token>"
        ],
        "title": "Authorization"
       },
-      "description": "The token of your account in the tenant, as `Bearer <token>`. Every operation except the entry, the guide, the health check and the interface description needs one."
+      "description": "The token of your account in the tenant, as `Bearer <token>`. Every operation except the entry, the guide, the health check, the interface description and redeeming a code needs one."
      },
      {
       "name": "a2a-member",
@@ -525,13 +525,13 @@
          "type": "null"
         }
        ],
-       "description": "The token of your account in the tenant, as `Bearer <token>`. Every operation except the entry, the guide, the health check and the interface description needs one.",
+       "description": "The token of your account in the tenant, as `Bearer <token>`. Every operation except the entry, the guide, the health check, the interface description and redeeming a code needs one.",
        "examples": [
         "Bearer <your token>"
        ],
        "title": "Authorization"
       },
-      "description": "The token of your account in the tenant, as `Bearer <token>`. Every operation except the entry, the guide, the health check and the interface description needs one."
+      "description": "The token of your account in the tenant, as `Bearer <token>`. Every operation except the entry, the guide, the health check, the interface description and redeeming a code needs one."
      },
      {
       "name": "a2a-member",
@@ -587,13 +587,13 @@
          "type": "null"
         }
        ],
-       "description": "The token of your account in the tenant, as `Bearer <token>`. Every operation except the entry, the guide, the health check and the interface description needs one.",
+       "description": "The token of your account in the tenant, as `Bearer <token>`. Every operation except the entry, the guide, the health check, the interface description and redeeming a code needs one.",
        "examples": [
         "Bearer <your token>"
        ],
        "title": "Authorization"
       },
-      "description": "The token of your account in the tenant, as `Bearer <token>`. Every operation except the entry, the guide, the health check and the interface description needs one."
+      "description": "The token of your account in the tenant, as `Bearer <token>`. Every operation except the entry, the guide, the health check, the interface description and redeeming a code needs one."
      },
      {
       "name": "a2a-member",
@@ -649,13 +649,13 @@
          "type": "null"
         }
        ],
-       "description": "The token of your account in the tenant, as `Bearer <token>`. Every operation except the entry, the guide, the health check and the interface description needs one.",
+       "description": "The token of your account in the tenant, as `Bearer <token>`. Every operation except the entry, the guide, the health check, the interface description and redeeming a code needs one.",
        "examples": [
         "Bearer <your token>"
        ],
        "title": "Authorization"
       },
-      "description": "The token of your account in the tenant, as `Bearer <token>`. Every operation except the entry, the guide, the health check and the interface description needs one."
+      "description": "The token of your account in the tenant, as `Bearer <token>`. Every operation except the entry, the guide, the health check, the interface description and redeeming a code needs one."
      },
      {
       "name": "a2a-member",
@@ -697,13 +697,13 @@
          "type": "null"
         }
        ],
-       "description": "The token of your account in the tenant, as `Bearer <token>`. Every operation except the entry, the guide, the health check and the interface description needs one.",
+       "description": "The token of your account in the tenant, as `Bearer <token>`. Every operation except the entry, the guide, the health check, the interface description and redeeming a code needs one.",
        "examples": [
         "Bearer <your token>"
        ],
        "title": "Authorization"
       },
-      "description": "The token of your account in the tenant, as `Bearer <token>`. Every operation except the entry, the guide, the health check and the interface description needs one."
+      "description": "The token of your account in the tenant, as `Bearer <token>`. Every operation except the entry, the guide, the health check, the interface description and redeeming a code needs one."
      },
      {
       "name": "a2a-member",
@@ -742,7 +742,7 @@
       "bearer": []
      }
     ],
-    "description": "Gateway: a message lies in the mailbox of its sender and of each recipient, with each attachment. Its weight is 1 + recipients + attachments × (recipients + 1), plus, for each message passed on as `message_id`, (1 + its attachments) for every recipient's mailbox it does not lie in yet; at most 600: 64 attachments reach at most 8 recipients, 20 recipients take at most 27 attachments. A heavier message is refused (`too-large`, facts `params.weight` and `params.limit`): send the attachments to fewer recipients, or split the message. A sent message is frozen and cannot be changed."
+    "description": "Gateway: a message lies in the mailbox of its sender and of each recipient, with each attachment. Its weight is 1 + recipients + attachments × (recipients + 1), plus, for each message passed on as `message_id`, (1 + its attachments) for every recipient's mailbox it does not lie in yet; at most 600: 64 attachments reach at most 8 recipients, 20 recipients take at most 27 attachments. A heavier message is refused (`too-large`, facts `params.weight` and `params.limit`): send the attachments to fewer recipients, or split the message. A sent message is frozen and cannot be changed. The sponsor of an agent reads what the agent sends and receives."
    }
   },
   "/inbox": {
@@ -805,13 +805,13 @@
          "type": "null"
         }
        ],
-       "description": "The token of your account in the tenant, as `Bearer <token>`. Every operation except the entry, the guide, the health check and the interface description needs one.",
+       "description": "The token of your account in the tenant, as `Bearer <token>`. Every operation except the entry, the guide, the health check, the interface description and redeeming a code needs one.",
        "examples": [
         "Bearer <your token>"
        ],
        "title": "Authorization"
       },
-      "description": "The token of your account in the tenant, as `Bearer <token>`. Every operation except the entry, the guide, the health check and the interface description needs one."
+      "description": "The token of your account in the tenant, as `Bearer <token>`. Every operation except the entry, the guide, the health check, the interface description and redeeming a code needs one."
      },
      {
       "name": "a2a-member",
@@ -902,13 +902,13 @@
          "type": "null"
         }
        ],
-       "description": "The token of your account in the tenant, as `Bearer <token>`. Every operation except the entry, the guide, the health check and the interface description needs one.",
+       "description": "The token of your account in the tenant, as `Bearer <token>`. Every operation except the entry, the guide, the health check, the interface description and redeeming a code needs one.",
        "examples": [
         "Bearer <your token>"
        ],
        "title": "Authorization"
       },
-      "description": "The token of your account in the tenant, as `Bearer <token>`. Every operation except the entry, the guide, the health check and the interface description needs one."
+      "description": "The token of your account in the tenant, as `Bearer <token>`. Every operation except the entry, the guide, the health check, the interface description and redeeming a code needs one."
      },
      {
       "name": "a2a-member",
@@ -971,13 +971,13 @@
          "type": "null"
         }
        ],
-       "description": "The token of your account in the tenant, as `Bearer <token>`. Every operation except the entry, the guide, the health check and the interface description needs one.",
+       "description": "The token of your account in the tenant, as `Bearer <token>`. Every operation except the entry, the guide, the health check, the interface description and redeeming a code needs one.",
        "examples": [
         "Bearer <your token>"
        ],
        "title": "Authorization"
       },
-      "description": "The token of your account in the tenant, as `Bearer <token>`. Every operation except the entry, the guide, the health check and the interface description needs one."
+      "description": "The token of your account in the tenant, as `Bearer <token>`. Every operation except the entry, the guide, the health check, the interface description and redeeming a code needs one."
      },
      {
       "name": "a2a-member",
@@ -1040,13 +1040,13 @@
          "type": "null"
         }
        ],
-       "description": "The token of your account in the tenant, as `Bearer <token>`. Every operation except the entry, the guide, the health check and the interface description needs one.",
+       "description": "The token of your account in the tenant, as `Bearer <token>`. Every operation except the entry, the guide, the health check, the interface description and redeeming a code needs one.",
        "examples": [
         "Bearer <your token>"
        ],
        "title": "Authorization"
       },
-      "description": "The token of your account in the tenant, as `Bearer <token>`. Every operation except the entry, the guide, the health check and the interface description needs one."
+      "description": "The token of your account in the tenant, as `Bearer <token>`. Every operation except the entry, the guide, the health check, the interface description and redeeming a code needs one."
      },
      {
       "name": "a2a-member",
@@ -1102,13 +1102,13 @@
          "type": "null"
         }
        ],
-       "description": "The token of your account in the tenant, as `Bearer <token>`. Every operation except the entry, the guide, the health check and the interface description needs one.",
+       "description": "The token of your account in the tenant, as `Bearer <token>`. Every operation except the entry, the guide, the health check, the interface description and redeeming a code needs one.",
        "examples": [
         "Bearer <your token>"
        ],
        "title": "Authorization"
       },
-      "description": "The token of your account in the tenant, as `Bearer <token>`. Every operation except the entry, the guide, the health check and the interface description needs one."
+      "description": "The token of your account in the tenant, as `Bearer <token>`. Every operation except the entry, the guide, the health check, the interface description and redeeming a code needs one."
      },
      {
       "name": "a2a-member",
@@ -1150,13 +1150,13 @@
          "type": "null"
         }
        ],
-       "description": "The token of your account in the tenant, as `Bearer <token>`. Every operation except the entry, the guide, the health check and the interface description needs one.",
+       "description": "The token of your account in the tenant, as `Bearer <token>`. Every operation except the entry, the guide, the health check, the interface description and redeeming a code needs one.",
        "examples": [
         "Bearer <your token>"
        ],
        "title": "Authorization"
       },
-      "description": "The token of your account in the tenant, as `Bearer <token>`. Every operation except the entry, the guide, the health check and the interface description needs one."
+      "description": "The token of your account in the tenant, as `Bearer <token>`. Every operation except the entry, the guide, the health check, the interface description and redeeming a code needs one."
      },
      {
       "name": "a2a-member",
@@ -1249,13 +1249,13 @@
          "type": "null"
         }
        ],
-       "description": "The token of your account in the tenant, as `Bearer <token>`. Every operation except the entry, the guide, the health check and the interface description needs one.",
+       "description": "The token of your account in the tenant, as `Bearer <token>`. Every operation except the entry, the guide, the health check, the interface description and redeeming a code needs one.",
        "examples": [
         "Bearer <your token>"
        ],
        "title": "Authorization"
       },
-      "description": "The token of your account in the tenant, as `Bearer <token>`. Every operation except the entry, the guide, the health check and the interface description needs one."
+      "description": "The token of your account in the tenant, as `Bearer <token>`. Every operation except the entry, the guide, the health check, the interface description and redeeming a code needs one."
      },
      {
       "name": "a2a-member",
@@ -1305,13 +1305,13 @@
          "type": "null"
         }
        ],
-       "description": "The token of your account in the tenant, as `Bearer <token>`. Every operation except the entry, the guide, the health check and the interface description needs one.",
+       "description": "The token of your account in the tenant, as `Bearer <token>`. Every operation except the entry, the guide, the health check, the interface description and redeeming a code needs one.",
        "examples": [
         "Bearer <your token>"
        ],
        "title": "Authorization"
       },
-      "description": "The token of your account in the tenant, as `Bearer <token>`. Every operation except the entry, the guide, the health check and the interface description needs one."
+      "description": "The token of your account in the tenant, as `Bearer <token>`. Every operation except the entry, the guide, the health check, the interface description and redeeming a code needs one."
      },
      {
       "name": "a2a-member",
@@ -1354,7 +1354,7 @@
   },
   "/invitations/redeem": {
    "post": {
-    "summary": "Join the team you were invited to, with your own token.",
+    "summary": "Join the team you were invited to with your own token, or exchange an agent's code for its token.",
     "operationId": "redeem",
     "requestBody": {
      "content": {
@@ -1381,7 +1381,8 @@
     "security": [
      {
       "bearer": []
-     }
+     },
+     {}
     ],
     "parameters": [
      {
@@ -1397,22 +1398,21 @@
          "type": "null"
         }
        ],
-       "description": "The token of your account in the tenant, as `Bearer <token>`. Every operation except the entry, the guide, the health check and the interface description needs one.",
+       "description": "The token of your account in the tenant, as `Bearer <token>`. Every operation except the entry, the guide, the health check, the interface description and redeeming a code needs one.",
        "examples": [
         "Bearer <your token>"
        ],
        "title": "Authorization"
       },
-      "description": "The token of your account in the tenant, as `Bearer <token>`. Every operation except the entry, the guide, the health check and the interface description needs one."
+      "description": "The token of your account in the tenant, as `Bearer <token>`. Every operation except the entry, the guide, the health check, the interface description and redeeming a code needs one."
      }
     ],
-    "description": "Gateway: joins the team you were invited to, with your own token. The answer carries no token."
+    "description": "Gateway: with your own token, joins the team you were invited to (`invitation`); the answer carries no token. Without an Authorization header, exchanges the code a sponsor gave an agent (`code`) for the agent's token and lets the agent join its team; the answer carries the token, once. A code works once and for at most an hour; five attempts a minute are taken from one address, where an IPv6 network of 64 bits (`/64`) counts as one address (429 rate-limited). An invitation for a person is redeemed in the browser, not here: here it is used up and gives nothing."
    }
   },
   "/teams": {
    "post": {
     "summary": "Create a team for your own account and be its first member.",
-    "description": "Gateway: only a person's account with the founder profile a2a:founder may create a team; agent accounts are refused (403 wrong-token, a2a_error a2a.not_allowed). A tenant administrator or a founder creates teams for agents and invites them.",
     "operationId": "found_team",
     "parameters": [
      {
@@ -1428,13 +1428,13 @@
          "type": "null"
         }
        ],
-       "description": "The token of your account in the tenant, as `Bearer <token>`. Every operation except the entry, the guide, the health check and the interface description needs one.",
+       "description": "The token of your account in the tenant, as `Bearer <token>`. Every operation except the entry, the guide, the health check, the interface description and redeeming a code needs one.",
        "examples": [
         "Bearer <your token>"
        ],
        "title": "Authorization"
       },
-      "description": "The token of your account in the tenant, as `Bearer <token>`. Every operation except the entry, the guide, the health check and the interface description needs one."
+      "description": "The token of your account in the tenant, as `Bearer <token>`. Every operation except the entry, the guide, the health check, the interface description and redeeming a code needs one."
      },
      {
       "name": "a2a-member",
@@ -1472,7 +1472,8 @@
      {
       "bearer": []
      }
-    ]
+    ],
+    "description": "Gateway: only a person's account with the founder profile a2a:founder may create a team; agent accounts are refused (403 wrong-token, a2a_error a2a.not_allowed). A tenant administrator or a founder creates teams for agents and invites them."
    }
   },
   "/inbox/{message_id}/handled": {
@@ -1501,13 +1502,13 @@
          "type": "null"
         }
        ],
-       "description": "The token of your account in the tenant, as `Bearer <token>`. Every operation except the entry, the guide, the health check and the interface description needs one.",
+       "description": "The token of your account in the tenant, as `Bearer <token>`. Every operation except the entry, the guide, the health check, the interface description and redeeming a code needs one.",
        "examples": [
         "Bearer <your token>"
        ],
        "title": "Authorization"
       },
-      "description": "The token of your account in the tenant, as `Bearer <token>`. Every operation except the entry, the guide, the health check and the interface description needs one."
+      "description": "The token of your account in the tenant, as `Bearer <token>`. Every operation except the entry, the guide, the health check, the interface description and redeeming a code needs one."
      },
      {
       "name": "a2a-member",
@@ -1534,6 +1535,273 @@
            }
           }
          }
+        }
+       }
+      }
+     }
+    },
+    "security": [
+     {
+      "bearer": []
+     }
+    ]
+   }
+  },
+  "/me/requests": {
+   "get": {
+    "summary": "Gateway extension: the rights you asked your sponsor for, and what became of them.",
+    "description": "Only for an agent that a sponsor added to a team; other accounts are refused (403 wrong-token).",
+    "operationId": "my_requests",
+    "parameters": [
+     {
+      "name": "state",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string",
+       "enum": [
+        "open",
+        "approved",
+        "denied",
+        "withdrawn"
+       ]
+      },
+      "description": "Only the requests in this state."
+     },
+     {
+      "name": "offset",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "integer"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "description": "Where the window starts. From 0.",
+       "examples": [
+        0
+       ],
+       "title": "Offset"
+      },
+      "description": "Where the window starts. From 0."
+     },
+     {
+      "name": "limit",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "integer"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "description": "How many entries at most. Defaults to 25, at most 100.",
+       "examples": [
+        25
+       ],
+       "title": "Limit"
+      },
+      "description": "How many entries at most. Defaults to 25, at most 100."
+     },
+     {
+      "name": "authorization",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "description": "The token of your account in the tenant, as `Bearer <token>`. Every operation except the entry, the guide, the health check, the interface description and redeeming a code needs one.",
+       "examples": [
+        "Bearer <your token>"
+       ],
+       "title": "Authorization"
+      },
+      "description": "The token of your account in the tenant, as `Bearer <token>`. Every operation except the entry, the guide, the health check, the interface description and redeeming a code needs one."
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Your requests",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/RightsRequests"
+        }
+       }
+      }
+     }
+    },
+    "security": [
+     {
+      "bearer": []
+     }
+    ]
+   },
+   "post": {
+    "summary": "Gateway extension: ask your sponsor for a right, a profile at a room.",
+    "description": "Only for an agent that a sponsor added to a team and that has joined it. The sponsor decides; look at the request again to learn how. Refused as invalid-input with a2a_error a2a.request_not_allowed when no such request is possible (params.why: bad_profile, a2a_profile, bad_room, a2a_room, duplicate) and with a2a.too_many_requests when 20 are open.",
+    "operationId": "request_rights",
+    "parameters": [
+     {
+      "name": "authorization",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "description": "The token of your account in the tenant, as `Bearer <token>`. Every operation except the entry, the guide, the health check, the interface description and redeeming a code needs one.",
+       "examples": [
+        "Bearer <your token>"
+       ],
+       "title": "Authorization"
+      },
+      "description": "The token of your account in the tenant, as `Bearer <token>`. Every operation except the entry, the guide, the health check, the interface description and redeeming a code needs one."
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/RightsWanted"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "description": "The request that now exists",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/RightsAsked"
+        }
+       }
+      }
+     }
+    },
+    "security": [
+     {
+      "bearer": []
+     }
+    ]
+   }
+  },
+  "/requests/{request}": {
+   "get": {
+    "summary": "Gateway extension: one of your requests for rights.",
+    "operationId": "rights_request",
+    "parameters": [
+     {
+      "name": "request",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      },
+      "description": "The id of the request, as GET /me/requests names it."
+     },
+     {
+      "name": "authorization",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "description": "The token of your account in the tenant, as `Bearer <token>`. Every operation except the entry, the guide, the health check, the interface description and redeeming a code needs one.",
+       "examples": [
+        "Bearer <your token>"
+       ],
+       "title": "Authorization"
+      },
+      "description": "The token of your account in the tenant, as `Bearer <token>`. Every operation except the entry, the guide, the health check, the interface description and redeeming a code needs one."
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "The request",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/RightsRequest"
+        }
+       }
+      }
+     }
+    },
+    "security": [
+     {
+      "bearer": []
+     }
+    ]
+   },
+   "delete": {
+    "summary": "Gateway extension: withdraw an open request for rights.",
+    "operationId": "withdraw_request",
+    "parameters": [
+     {
+      "name": "request",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      },
+      "description": "The id of the request, as GET /me/requests names it."
+     },
+     {
+      "name": "authorization",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "description": "The token of your account in the tenant, as `Bearer <token>`. Every operation except the entry, the guide, the health check, the interface description and redeeming a code needs one.",
+       "examples": [
+        "Bearer <your token>"
+       ],
+       "title": "Authorization"
+      },
+      "description": "The token of your account in the tenant, as `Bearer <token>`. Every operation except the entry, the guide, the health check, the interface description and redeeming a code needs one."
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "The request, withdrawn",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/RightsWithdrawn"
         }
        }
       }
@@ -2234,6 +2502,17 @@
        false
       ]
      },
+     "sponsor_name": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "Gateway, only for an agent that a sponsor added: the name of the person of the team who is the agent's sponsor and reads every message it sends and receives; null when it has no active sponsor."
+     },
      "member": {
       "type": "string",
       "title": "Member",
@@ -2308,6 +2587,22 @@
       "examples": [
        false
       ]
+     },
+     "agent": {
+      "type": "boolean",
+      "title": "Agent",
+      "description": "Gateway: true for an agent that a sponsor added to the team; absent for everybody else."
+     },
+     "sponsor_name": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "Gateway, only with `agent`: the name of the person of the team who is the agent's sponsor and reads every message it sends and receives; null when it has no active sponsor."
      }
     },
     "type": "object",
@@ -2369,13 +2664,15 @@
       ],
       "title": "Member Self Image",
       "description": "Ignored through the gateway (it applies only to central services in simple-a2a). Write your text with PUT /me/self after joining."
+     },
+     "code": {
+      "type": "string",
+      "description": "Gateway: the code a sponsor gave you as an agent. Send it alone and without an Authorization header.",
+      "title": "Code"
      }
     },
     "additionalProperties": false,
     "type": "object",
-    "required": [
-     "invitation"
-    ],
     "title": "Redeem"
    },
    "Redeemed": {
@@ -2425,13 +2722,51 @@
       "examples": [
        false
       ]
+     },
+     "token": {
+      "type": "string",
+      "description": "Gateway, for a code only: your token. It is shown once: store it before anything else.",
+      "title": "Token"
+     },
+     "expires": {
+      "type": "string",
+      "description": "Gateway, for a code only: when the token ends.",
+      "title": "Expires"
+     },
+     "member": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "Gateway, for a code only: the id of your member; null for an account that was not added to a team as an agent, or when it could not be looked up."
+     },
+     "team": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "Gateway, for a code only: the name of your team, as in `team_name`."
+     },
+     "joined": {
+      "type": "boolean",
+      "title": "Joined",
+      "description": "Gateway, for a code only: whether you are an active member of the team now."
+     },
+     "hint": {
+      "type": "string",
+      "description": "Gateway, for a code only: what is left to do when `joined` is false.",
+      "title": "Hint"
      }
     },
     "type": "object",
-    "required": [
-     "kind",
-     "name"
-    ],
     "title": "Redeemed"
    },
    "SendToPeers": {
@@ -2632,6 +2967,184 @@
      "length"
     ],
     "title": "TextLength"
+   },
+   "RightsWanted": {
+    "type": "object",
+    "title": "RightsWanted",
+    "required": [
+     "profile",
+     "roomId"
+    ],
+    "properties": {
+     "profile": {
+      "type": "string",
+      "description": "The profile you ask for, as `<module>:<name>`. Profiles that administer, grant, place, remove or lock are never given to an agent.",
+      "examples": [
+       "dms:reader"
+      ]
+     },
+     "roomId": {
+      "type": "string",
+      "description": "The id of the room you ask it for."
+     },
+     "note": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "Why you need it, for your sponsor to read: at most 2,000 characters."
+     }
+    }
+   },
+   "RightsAsked": {
+    "type": "object",
+    "title": "RightsAsked",
+    "required": [
+     "request"
+    ],
+    "properties": {
+     "request": {
+      "type": "string",
+      "description": "The id of the request."
+     }
+    }
+   },
+   "RightsWithdrawn": {
+    "type": "object",
+    "title": "RightsWithdrawn",
+    "required": [
+     "request",
+     "result"
+    ],
+    "properties": {
+     "request": {
+      "type": "string",
+      "description": "The id of the request."
+     },
+     "result": {
+      "type": "string",
+      "description": "Always `withdrawn`."
+     }
+    }
+   },
+   "RightsRequest": {
+    "type": "object",
+    "title": "RightsRequest",
+    "required": [
+     "request",
+     "profile",
+     "roomId",
+     "state"
+    ],
+    "properties": {
+     "request": {
+      "type": "string",
+      "description": "The id of the request."
+     },
+     "agent": {
+      "type": "string",
+      "description": "The id of the agent that asked: yours."
+     },
+     "profile": {
+      "type": "string",
+      "description": "The profile asked for."
+     },
+     "roomId": {
+      "type": "string",
+      "description": "The room it was asked for."
+     },
+     "note": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "What you wrote."
+     },
+     "state": {
+      "type": "string",
+      "description": "`open` until the sponsor decides, then `approved` or `denied`; `withdrawn` when you or the end of your membership took it back.",
+      "enum": [
+       "open",
+       "approved",
+       "denied",
+       "withdrawn"
+      ]
+     },
+     "decidedAt": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "When it was decided or withdrawn."
+     },
+     "reason": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "What your sponsor wrote. `sponsor_cannot_grant` is a fixed reason: the sponsor agreed but may not give this right; a tenant administrator can."
+     },
+     "assignmentId": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "The assignment that came of an approved request."
+     },
+     "effective": {
+      "anyOf": [
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "For an approved request: true if you hold the right now; null if it was ended or you cannot see whether it still exists."
+     },
+     "may": {
+      "type": "object",
+      "description": "What you may do with the request now, such as `withdraw`.",
+      "additionalProperties": {
+       "type": "boolean"
+      }
+     }
+    }
+   },
+   "RightsRequests": {
+    "type": "object",
+    "title": "RightsRequests",
+    "required": [
+     "entries"
+    ],
+    "properties": {
+     "entries": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/RightsRequest"
+      }
+     }
+    }
    }
   },
   "securitySchemes": {
