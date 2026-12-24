@@ -409,9 +409,11 @@ impl World {
                     self.objs.get_mut(&id).unwrap().content = Some(t.len() as i64);
                 }
                 "place" | "remove" | "move" => {
-                    // a room of the module may be named only as `room` of `create` and `move`;
-                    // anywhere else the kernel takes the name for a local reference it lacks
-                    let named = |r: &str| r == "a2a" && !local.contains_key(r);
+                    // Stricter than the kernel on purpose. The kernel (0.12.6 to 0.12.8) looks room
+                    // names up only when some `room` of the call is a name; a call with ids in
+                    // every `room` and a name in `from` ends in `order.unknown_ref`. The module
+                    // therefore names its room only in `create` and as the target of `move`.
+                    let named = |r: &str| r == crate::rooms::MODULE_ROOM && !local.contains_key(r);
                     if (s("op") != "move" && named(&s("room")))
                         || op.get("from").and_then(Value::as_str).is_some_and(named)
                     {

@@ -808,6 +808,25 @@ fn a_local_name_holds_for_the_whole_open_order() {
     w.borrow_mut().apply(&room("r")).unwrap();
 }
 
+#[test]
+fn the_module_room_goes_by_id_in_from_and_remove() {
+    let w = RefCell::new(World::new());
+    let a2a = w.borrow().a2a.clone();
+    let mut w = w.borrow_mut();
+    let id = w.add("a2a:Team", json!({ "name": "T", "key": "t" }), &[&a2a]);
+    w.apply(&json!([rooms::room_op("r", "x", &a2a)])).unwrap();
+    for op in [
+        json!({ "op": "move", "id": id, "room": "r", "from": rooms::MODULE_ROOM }),
+        json!({ "op": "place", "id": id, "room": rooms::MODULE_ROOM }),
+        json!({ "op": "remove", "id": id, "room": rooms::MODULE_ROOM }),
+    ] {
+        let e = w.apply(&json!([op])).unwrap_err();
+        assert!(e.contains("order.unknown_ref"), "{op}: {e}");
+    }
+    w.apply(&json!([{ "op": "move", "id": id, "room": "r", "from": a2a }]))
+        .unwrap();
+}
+
 /// A second team of 0.1, with `n` active members, in the room `a2a`.
 fn add_old_team(w: &mut World, name: &str, n: usize) -> (String, Vec<String>, Vec<String>) {
     let a2a = w.a2a.clone();

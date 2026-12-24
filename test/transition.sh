@@ -111,6 +111,14 @@ echo "case 25: the first --apply was killed after $first section(s) of the upgra
 python3 "$here/test/transition.py" cut "$work/check-cut.json" "$work/in-a2a-cut.txt" || exit 1
 "$new" upgrade-012 --apply $stopped > "$work/apply-2.json" 2> "$work/apply-2.log" || { cat "$work/apply-2.log" >&2; exit 1; }
 
+# case 23: the deliveries moved too; the counts are "still in a2a|all"
+deliveries=$(psql_q "$(printf '%s' "$in_a2a_sql" | sed 's/a2a:Message/a2a:Delivery/')")
+case $deliveries in
+  "0|0" | "") echo "FAIL case 23: no delivery found ($deliveries)" >&2; exit 1 ;;
+  "0|"*) echo "ok   case 23: no delivery lies in a2a any more ($deliveries)" ;;
+  *) echo "FAIL case 23: deliveries still lie in a2a ($deliveries)" >&2; exit 1 ;;
+esac
+
 # case 26: the sections of the upgrade hook, from the database, the report and the log
 psql_q "$sections_sql" > "$work/sections.txt"
 grep -h 'tenant it' "$work/apply-1.log" "$work/apply-2.log" || true
