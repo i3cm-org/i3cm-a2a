@@ -1278,9 +1278,17 @@ pub fn mark_handled(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Valu
 
 /// Before-hook on every write to the module's objects: only the module's carrier writes them. No
 /// object of the marker types `a2a:Founding` and `a2a:Hosting` is ever created and no decision is
-/// ever changed or taken off its request, not even by the carrier.
+/// ever changed or taken off its request, not even by the carrier. The carrier's update that writes
+/// nothing (`requests::hold`) passes at a decided request: the kernel runs the hooks before it compares
+/// versions, and the caller is to learn that the request changed. An update of nothing but parts of
+/// other modules passes everywhere (`writes_foreign_parts_only`).
 pub fn guard(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Value, String> {
     let on = param_str(p, "on").unwrap_or_default();
+    let by_carrier = caller.me() == sys.me();
+    // an update runs the hooks of every type of the object, whichever part it writes
+    if on == "update" && writes_foreign_parts_only(p) {
+        return Ok(json!({}));
+    }
     let never = match param_str(p, "type").unwrap_or_default() {
         "a2a:Founding" => Some((
             "no object of a2a:Founding is ever created: create on it only means \"may start a team\"",
@@ -1290,10 +1298,14 @@ pub fn guard(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Value, Stri
             "no object of a2a:Hosting is ever created: create on it only means \"may bring an agent into a team\"",
             "Bring an agent into a team with a2a:addAgent.",
         )),
-        requests::DECISION if on != "create" => Some((
-            "a decision is made once and never changed",
-            "The agent can make a new request; a2a:revokeRights ends a right that was granted.",
-        )),
+        requests::DECISION
+            if on != "create" && !(on == "update" && by_carrier && writes_nothing(p)) =>
+        {
+            Some((
+                "a decision is made once and never changed",
+                "The agent can make a new request; a2a:revokeRights ends a right that was granted.",
+            ))
+        }
         _ => None,
     };
     if let Some((description, hint)) = never {
@@ -1305,8 +1317,7 @@ pub fn guard(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Value, Stri
             json!({ "on": p.get("on"), "type": p.get("type") }),
         ));
     }
-    // an update runs the hooks of every type of the object, whichever part it writes
-    if caller.me() == sys.me() || (on == "update" && writes_the_task_only(p)) {
+    if by_carrier {
         return Ok(json!({}));
     }
     Err(error(
@@ -1318,13 +1329,29 @@ pub fn guard(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Value, Stri
     ))
 }
 
-/// Whether an update of a request names nothing but its task part. That part belongs to the module
-/// `tasks`, whose own hooks decide; refusing its escalation would stop it for the whole tenant.
-fn writes_the_task_only(p: &Value) -> bool {
-    param_str(p, "type") == Some(requests::REQUEST)
-        && p.pointer("/op/types")
-            .and_then(Value::as_object)
-            .is_some_and(|types| !types.is_empty() && types.keys().all(|t| t == requests::TASK))
+/// Whether an update writes attributes of parts that belong to other modules and nothing else, for
+/// example of a task somebody attached to a delivery. It changes no data of this module, and the other
+/// module's hooks decide; refusing the escalation of `tasks` at one object would stop it for the whole
+/// tenant. A part named without attributes does not count: the kernel would give the object a new
+/// version for it without asking for a right.
+fn writes_foreign_parts_only(p: &Value) -> bool {
+    let foreign = |t: &str| {
+        t.split_once(':')
+            .is_some_and(|(module, _)| !matches!(module, "a2a" | "base"))
+    };
+    p.pointer("/op/types")
+        .and_then(Value::as_object)
+        .is_some_and(|types| {
+            !types.is_empty()
+                && types
+                    .iter()
+                    .all(|(t, a)| foreign(t) && a.as_object().is_some_and(|a| !a.is_empty()))
+        })
+}
+
+/// Whether an update names a request alone and no attribute, as `requests::hold` does.
+fn writes_nothing(p: &Value) -> bool {
+    p.pointer("/op/types") == Some(&json!({ requests::REQUEST: {} }))
 }
 
 // ---------------------------------------------------------------------------------------------

@@ -440,26 +440,22 @@ pub fn transfer_sponsor(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<
         // read first: ending a link that is not there refuses the order, and the kernel would
         // make a second link beside an equal one
         let assignees = all_ends(sys, &r.id, "assignees")?;
-        let before = ops.len();
         if let Some(o) = old.as_ref().filter(|o| assignees.contains(o)) {
             ops.push(json!({ "op": "unlink", "id": r.id, "end": "assignees", "target": o }));
         }
         if !assignees.iter().any(|x| x == new) {
             ops.push(json!({ "op": "link", "reference": "tasks:Task.assignees", "from": r.id, "to": new }));
         }
-        if ops.len() > before {
-            ops.insert(before, requests::hold(&r.id));
-        }
     }
     if changes {
         sys.set_sponsor(&a.account, new)?;
     }
     if changes || !ops.is_empty() {
-        // first, so that whatever changed meanwhile answers `version.changed`
-        ops.splice(
-            0..0,
-            [touch(&new_member, ACTIVE), touch(&a.member, &a.state)],
-        );
+        // first, so that whatever changed meanwhile answers `version.changed`; every open request,
+        // so that the old sponsor decides none beside the transfer
+        let mut held = vec![touch(&new_member, ACTIVE), touch(&a.member, &a.state)];
+        held.extend(open.iter().map(|r| requests::hold(&r.id)));
+        ops.splice(0..0, held);
         let mut versions = vec![
             (new_member.as_str(), &m["_version"]),
             (a.member.as_str(), &a.version),

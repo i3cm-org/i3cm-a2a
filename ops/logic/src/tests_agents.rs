@@ -1254,8 +1254,18 @@ fn others_may_write_the_task_part_and_every_decision_still_works() {
         assert!(!h.has(&r, TASK));
         done.push(r);
     }
-    // they neither take the task off nor put a decision on
+    // they neither take the task off nor put a decision on, close it or change its role
     let r = h.request("files:reader", &h.files);
+    for (attributes, error) in [
+        (json!({ "role": null }), "tasks.role_reserved"),
+        (json!({ "role": "a2a:mailbox" }), "tasks.role_reserved"),
+        (json!({ "status": "done" }), "tasks.status_reserved"),
+        (json!({}), "a2a.read_only"),
+    ] {
+        let op = json!({ "op": "update", "id": r, "types": { TASK: attributes } });
+        let e = h.c.w.borrow_mut().apply_as("tasks", &json!([op]));
+        refusal(e, error);
+    }
     for op in [
         json!({ "op": "detach", "id": r, "type": TASK }),
         json!({ "op": "attach", "id": r, "type": DECISION, "values": { "result": "denied" } }),
@@ -1293,7 +1303,8 @@ fn the_guard_keeps_marker_types_empty_and_decisions_unchanged() {
         assert_eq!(guard(&sys, &sys, &p).is_ok(), carrier_may, "{t} {on}");
         refusal(guard(&admin, &sys, &p), "a2a.read_only");
     }
-    // an update runs the hooks of every type of the object: what writes the task part alone passes
+    // an update runs the hooks of every type of the object: what writes parts of other modules alone
+    // passes, whoever writes it
     for (t, types, passes) in [
         (REQUEST, json!({ TASK: { "escalatedAt": "x" } }), true),
         (
@@ -1302,14 +1313,113 @@ fn the_guard_keeps_marker_types_empty_and_decisions_unchanged() {
             false,
         ),
         (REQUEST, json!({ REQUEST: { "note": "x" } }), false),
+        (REQUEST, json!({ TASK: {} }), false),
+        (REQUEST, json!({ REQUEST: {} }), false),
         (REQUEST, json!({ "base:Object": {} }), false),
         (REQUEST, json!({}), false),
         ("a2a:Agent", json!({ TASK: {} }), false),
         (DECISION, json!({ TASK: {} }), false),
+        ("a2a:Team", json!({ TASK: { "due": "x" } }), true),
+        ("a2a:Member", json!({ TASK: { "due": "x" } }), true),
+        ("a2a:Delivery", json!({ TASK: { "due": null } }), true),
+        ("a2a:Agent", json!({ TASK: { "due": "x" } }), true),
+        (DECISION, json!({ TASK: { "due": "x" } }), true),
+        (
+            "a2a:Delivery",
+            json!({ TASK: { "due": "x" }, "tasks:Deadline": { "basis": "x" } }),
+            true,
+        ),
+        (
+            "a2a:Delivery",
+            json!({ TASK: { "due": "x" }, "tasks:Deadline": {} }),
+            false,
+        ),
+        (
+            "a2a:Member",
+            json!({ TASK: { "due": "x" }, "a2a:Member": { "state": "left" } }),
+            false,
+        ),
+        (
+            "a2a:Member",
+            json!({ TASK: { "due": "x" }, "a2a:Member": {} }),
+            false,
+        ),
+        (
+            "a2a:Team",
+            json!({ TASK: { "due": "x" }, "base:Object": { "x": 1 } }),
+            false,
+        ),
+        ("a2a:Team", json!({ "base:Object": { "x": 1 } }), false),
+        ("a2a:Team", json!({ "a2a:Team": { "name": "x" } }), false),
+        ("a2a:Team", json!({ "Task": { "due": "x" } }), false),
+        ("a2a:Team", json!({ TASK: null }), false),
     ] {
         let p = json!({ "on": "update", "type": t, "op": { "op": "update", "types": types } });
         assert_eq!(guard(&admin, &sys, &p).is_ok(), passes, "{t} {types}");
+        // the same parts open no other kind of write
+        for on in ["create", "delete", "attach"] {
+            let p = json!({ "on": on, "type": t, "op": { "op": on, "types": types } });
+            refusal(guard(&admin, &sys, &p), "a2a.read_only");
+        }
     }
+    // at a decided request the carrier may only hold it: an update of the request without attributes
+    for (on, types, passes) in [
+        ("update", json!({ REQUEST: {} }), true),
+        ("update", json!({ REQUEST: { "note": "x" } }), false),
+        ("update", json!({ REQUEST: {}, DECISION: {} }), false),
+        ("update", json!({ REQUEST: {}, TASK: {} }), false),
+        ("update", json!({ DECISION: {} }), false),
+        ("update", json!({ DECISION: { "reason": "x" } }), false),
+        ("update", json!({}), false),
+        ("delete", json!({ REQUEST: {} }), false),
+    ] {
+        let p = json!({ "on": on, "type": DECISION, "op": { "op": "update", "types": types } });
+        assert_eq!(guard(&sys, &sys, &p).is_ok(), passes, "{on} {types}");
+        refusal(guard(&admin, &sys, &p), "a2a.read_only");
+    }
+}
+
+#[test]
+fn a_task_somebody_attached_to_an_object_of_the_module_can_be_written() {
+    let h = hosted().joined();
+    let w = &h.c.w;
+    let p = json!({ "member": h.c.m_alice, "to": ["helper"], "subject": "s" });
+    h.ok(&h.c.alice, send, p);
+    let bot = Handle {
+        w,
+        me: h.account.clone(),
+    };
+    let listed = inbox(&bot, &json!({ "member": h.member })).unwrap();
+    let delivery = listed["entries"][0]["delivery"].as_str().unwrap();
+    for (id, t, attributes) in [
+        (delivery, "a2a:Delivery", json!({ "handledAt": "x" })),
+        (&h.member, "a2a:Member", json!({ "state": "left" })),
+        (&h.c.team, "a2a:Team", json!({ "name": "x" })),
+    ] {
+        let by_worker = |ops: Value| w.borrow_mut().apply_as("tasks", &ops);
+        by_worker(json!([
+            { "op": "attach", "id": id, "type": TASK, "values": { "subject": "late", "status": "open", "due": "2020-01-01T00:00:00Z" } },
+            { "op": "link", "reference": "tasks:Task.assignees", "from": id, "to": h.c.bob },
+        ]))
+        .unwrap();
+        finish(w).unwrap();
+        by_worker(json!([{ "op": "update", "id": id, "types": { TASK: { "escalatedAt": "x" } } }]))
+            .unwrap();
+        finish(w).unwrap();
+        assert_eq!(h.attr(id, "escalatedAt"), "x", "{t}");
+        for types in [
+            json!({ t: attributes }),
+            json!({ TASK: { "due": "x" }, t: attributes }),
+            json!({ TASK: {} }),
+        ] {
+            let op = json!({ "op": "update", "id": id, "types": types });
+            refusal(by_worker(json!([op])), "a2a.read_only");
+        }
+    }
+    // the module works on as before
+    let p = json!({ "member": h.member, "id": delivery });
+    h.ok(&h.account, mark_handled, p);
+    h.remove(&h.c.alice);
 }
 
 /// Applies operations as the carrier, past the operations' own checks, and ends the order.
@@ -1965,17 +2075,65 @@ fn an_open_request_of_a_removed_agent_is_only_withdrawn() {
 
 #[test]
 fn a_request_is_decided_once_when_two_calls_race() {
+    // whoever comes second learns that the request changed, whatever it wanted to do
+    for (result, second) in [("withdrawn", "approved"), ("withdrawn", "denied")] {
+        let h = hosted().joined();
+        let r = h.request("files:reader", &h.files);
+        let p = json!({ "request": r, "result": second });
+        let e = overtaken(&h.c.w, &h.c.alice, decide, p.clone(), &|| {
+            h.ok(&h.account, withdraw, json!({ "request": r }));
+        });
+        refusal(e, "version.changed");
+        assert_eq!(h.attr(&r, "result"), result);
+        assert_eq!(h.attr(&r, "assignmentId"), Value::Null);
+        assert!(!h.rights().contains(&"files:reader".to_string()));
+        h.no(&h.c.alice, decide, p, "a2a.request_closed");
+    }
+    let denied = |h: &Hosted, r: &str| {
+        let p = json!({ "request": r, "result": "denied" });
+        h.ok(&h.c.alice, decide, p);
+    };
     let h = hosted().joined();
     let r = h.request("files:reader", &h.files);
-    let p = json!({ "request": r, "result": "approved" });
-    let e = overtaken(&h.c.w, &h.c.alice, decide, p, &|| {
-        h.ok(&h.account, withdraw, json!({ "request": r }));
-    });
-    // the task is gone already, or the version is another one: either way the order is refused
-    assert!(e.is_err());
-    assert_eq!(h.attr(&r, "result"), "withdrawn");
-    assert_eq!(h.attr(&r, "assignmentId"), Value::Null);
-    assert!(!h.rights().contains(&"files:reader".to_string()));
+    let p = json!({ "request": r });
+    let e = overtaken(&h.c.w, &h.account, withdraw, p, &|| denied(&h, &r));
+    refusal(e, "version.changed");
+    assert_eq!(h.attr(&r, "result"), "denied");
+    // the agent is removed: it stays until the call is repeated
+    let p = json!({ "agent": h.agent });
+    let r = h.request("files:reader", &h.files);
+    let e = overtaken(&h.c.w, &h.c.alice, remove_agent, p, &|| denied(&h, &r));
+    refusal(e, "version.changed");
+    assert_eq!(h.attr(&r, "result"), "denied");
+    assert!(h.c.w.borrow().active(&h.account));
+    h.remove(&h.c.alice);
+    assert_eq!(h.attr(&r, "result"), "denied");
+}
+
+#[test]
+fn a_transfer_holds_every_open_request() {
+    // one request the transfer passes on, and one that names the new sponsor alone already
+    for passed_on in [true, false] {
+        let h = hosted().joined();
+        let r = h.request("files:reader", &h.files);
+        if !passed_on {
+            let ops = json!([
+                { "op": "unlink", "id": r, "end": "assignees", "target": h.c.alice },
+                { "op": "link", "reference": "tasks:Task.assignees", "from": r, "to": h.c.carol },
+            ]);
+            h.c.w.borrow_mut().apply_as("tasks", &ops).unwrap();
+            finish(&h.c.w).unwrap();
+        }
+        let p = json!({ "agent": h.agent, "sponsor": h.c.carol });
+        let e = overtaken(&h.c.w, &h.admin, transfer_sponsor, p, &|| {
+            let p = json!({ "request": r, "result": "denied" });
+            h.ok(&h.c.alice, decide, p);
+        });
+        refusal(e, "version.changed");
+        assert_eq!(h.attr(&r, "result"), "denied");
+        assert_eq!(h.c.w.borrow().sponsor(&h.account), Some(h.c.alice.clone()));
+        h.transfer(&h.c.carol);
+    }
 }
 
 #[test]

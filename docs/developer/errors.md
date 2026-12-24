@@ -28,17 +28,18 @@ With agents and their requests also:
 | `agent.module_limit` | the kernel's own limit on agent accounts of a module |
 | `rights.denied`, reason `guardian` | `transferSponsor` by an administrator without the guardian role |
 | `tasks.status_reserved` | the task of an open request was to be closed in the module `tasks`; decide the request instead |
-| `version.changed` | what the operation had read changed before it wrote; nothing was written, repeat the call |
+| `tasks.role_reserved` | somebody wrote the `role` of the task of an open request; it is the module's |
+| `version.changed` | what the operation had read changed before it wrote, for example a request that somebody else decided at the same moment; nothing was written, repeat the call |
 | `invitation.used`, `invitation.expired`, `invitation.inactive`, `invitation.rate_limited` | a code was redeemed before, is older than its hour, belongs to a switched-off account or was revoked, or too many attempts came from one address |
 
 ## Errors of the module
 
 | Status | `error_id` | When |
 |---|---|---|
-| 400 | `a2a.bad_parameters` | the request body is neither a JSON object nor `null`; of `addAgent`, `requestRights` and `decide` also a bad `name`, `note`, `reason`, `result` or `refused` (`params.field`) |
+| 400 | `a2a.bad_parameters` | the request body is neither a JSON object nor `null`; of `addAgent`, `requestRights` and `decide` also a bad `name`, `result` or `refused`, or a `note` or `reason` with control or invisible formatting characters (`params.field`) |
 | 400 | `a2a.missing_parameter` | a required parameter is absent, empty or not a string (`params.name`) |
 | 400 | `a2a.bad_name` | a team or member name breaks the name rule |
-| 400 | `a2a.too_long` | mission or self-image over 16 KiB; a text from an upload over its limit |
+| 400 | `a2a.too_long` | mission or self-image over 16 KiB; `note` or `reason` over 2,000 characters; a text from an upload over its limit |
 | 400 | `a2a.bad_text` | mission, self-image or body holds a NUL character or is not a string; a text given both inline and as an upload; an upload that is not UTF-8 |
 | 400 | `a2a.subject_too_long` | the subject is longer than 256 characters |
 | 400 | `a2a.bad_subject` | the subject holds control or invisible formatting characters |

@@ -106,6 +106,8 @@ pub struct World {
     /// The number of the running operation; every object it writes gets it as version.
     pub txn: u64,
     pub changed: BTreeMap<String, Change>,
+    /// The objects the running operation has given a new version.
+    pub locked: BTreeSet<String>,
 }
 
 /// The opposite end of a reference, seen from its target.
@@ -504,15 +506,23 @@ impl World {
         let mut created = BTreeMap::new();
         let mut written = BTreeSet::new();
         let expected = expected.unwrap_or_default();
+        // like the kernel: what an earlier order of the operation wrote is compared at once
+        let differs = |(id, v): (&String, &Value)| versions.get(id).copied() != v.as_u64();
+        if expected
+            .iter()
+            .any(|(id, v)| self.locked.contains(id) && differs((id, v)))
+        {
+            return Err(err("version.changed"));
+        }
         let mut r = Ok(());
         for op in ops.as_array().into_iter().flatten() {
             r = self.apply_ops(by, &json!([op]), &mut local, &mut created, &mut written);
             // like the kernel: only the versions of objects this order writes are compared, each
-            // by the first operation that writes the object
-            let stale = |(id, v): (&String, &Value)| {
-                written.contains(id) && versions.get(id).copied() != v.as_u64()
-            };
-            if r.is_ok() && expected.iter().any(stale) {
+            // by the first operation that locks the object, before that operation can fail at it
+            if expected
+                .iter()
+                .any(|(id, v)| written.contains(id) && differs((id, v)))
+            {
                 r = Err(err("version.changed"));
             }
             if r.is_err() {
@@ -526,15 +536,26 @@ impl World {
         ))
     }
 
-    /// Records a change for the transaction hook and gives the object a new version.
-    fn wrote(&mut self, by: &str, id: &str, kind: &'static str, written: &mut BTreeSet<String>) {
+    /// Records a change for the transaction hook.
+    fn note(&mut self, by: &str, id: &str, kind: &'static str) {
         let c = self.changed.entry(id.to_string()).or_default();
         c.kinds.insert(kind);
         c.by.insert(by.to_string());
+    }
+
+    /// Locks an object and gives it a new version.
+    fn lock(&mut self, id: &str, written: &mut BTreeSet<String>) {
         written.insert(id.to_string());
+        self.locked.insert(id.to_string());
         if let Some(o) = self.objs.get_mut(id) {
             o.version = self.txn;
         }
+    }
+
+    /// Both, for a change of the object's own data.
+    fn wrote(&mut self, by: &str, id: &str, kind: &'static str, written: &mut BTreeSet<String>) {
+        self.note(by, id, kind);
+        self.lock(id, written);
     }
 
     /// Whether an account may give or end an assignment at a room.
@@ -559,6 +580,23 @@ impl World {
                 && (self.is(id, "a2a:Agent") || self.is(id, "a2a:RightsRequest")));
         if never || (of_module && by != self.carrier) {
             return Err(err("a2a.read_only"));
+        }
+        Ok(())
+    }
+
+    /// What the module `tasks` refuses at the task of another module's object: anybody else writing
+    /// its role, and closing it while it has one.
+    fn refuse_task(&self, by: &str, op: &Value, id: &str) -> Result<(), String> {
+        let written = &op["types"]["tasks:Task"];
+        if written.get("role").is_some() && by != self.carrier {
+            return Err(err("tasks.role_reserved"));
+        }
+        let has_role = self
+            .objs
+            .get(id)
+            .is_some_and(|o| o.attrs.contains_key("role"));
+        if has_role && matches!(written["status"].as_str(), Some("done" | "cancelled")) {
+            return Err(err("tasks.status_reserved"));
         }
         Ok(())
     }
@@ -630,10 +668,13 @@ impl World {
                     // like the kernel: an update runs the hooks of every type of the object
                     let types = self.objs.get(&id).map(|o| o.types.clone());
                     for t in types.unwrap_or_default() {
-                        if !crate::writes_the_task_only(&json!({ "type": t, "op": op })) {
+                        let p = json!({ "type": t, "op": op });
+                        let holds = by == self.carrier && crate::writes_nothing(&p);
+                        if !holds && !crate::writes_foreign_parts_only(&p) {
                             self.refuse(by, "update", &t, &id)?;
                         }
                     }
+                    self.refuse_task(by, op, &id)?;
                     for (t, attrs) in op["types"].as_object().unwrap() {
                         self.refuse(by, "update", t, &id)?;
                         let attrs = attrs.as_object().unwrap();
@@ -778,7 +819,9 @@ impl World {
                         return Err(e.clone());
                     }
                     self.link(&reference, &from, &to);
+                    // the hook hears of both ends; the link is data of the holder alone
                     self.wrote(by, &from, "link", written);
+                    self.note(by, &to, "link");
                 }
                 "unlink" => {
                     let id = self.resolve(local, &s("id"));
@@ -801,12 +844,17 @@ impl World {
                         let t = l.reference.split('.').next().unwrap_or_default();
                         self.refuse(by, "unlink", t, &id)?;
                     }
-                    let n = self.links.len();
-                    self.links.retain(|l| !ends(l));
-                    if n > self.links.len() {
-                        self.wrote(by, &id, "unlink", written);
-                    } else if target.is_some() {
+                    // locked also when there is nothing to end
+                    self.lock(&id, written);
+                    let (ended, kept) = std::mem::take(&mut self.links).into_iter().partition(ends);
+                    self.links = kept;
+                    let ended: Vec<Link> = ended;
+                    if ended.is_empty() && target.is_some() {
                         return Err(err("reference.not_found"));
+                    }
+                    for l in &ended {
+                        self.note(by, &id, "unlink");
+                        self.note(by, &l.to, "unlink");
                     }
                 }
                 "delete" => {
@@ -910,6 +958,7 @@ impl World {
     pub fn commit(&mut self) {
         self.local.clear();
         self.changed.clear();
+        self.locked.clear();
         self.txn += 1;
         for id in std::mem::take(&mut self.to_freeze) {
             if let Some(o) = self.objs.get_mut(&id) {
