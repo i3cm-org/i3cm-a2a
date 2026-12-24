@@ -466,7 +466,7 @@ for who, token in (("a worker", WES), ("an administrator", ADMIN)):
         refused(call("PATCH", f"/v1/objects/{req}", token, {"types": {"tasks:Task": {"status": state}}}), "tasks.status_reserved", f"case 54: nor sets it {state}")
 # the role is the module's: with another one, or none, the request would leave the sponsor's open tasks
 for who, token, role in (("a worker", WES, None), ("an administrator", ADMIN, None), ("an administrator", ADMIN, "a2a:mailbox")):
-    refused(call("PATCH", f"/v1/objects/{req}", token, {"types": {"tasks:Task": {"role": role}}}), "tasks.role_reserved", f"case 54: {who} does not set its role to {role}")
+    refused(call("PATCH", f"/v1/objects/{req}", token, {"types": {"tasks:Task": {"role": role}}}), "a2a.read_only", f"case 54: {who} does not set its role to {role}")
 ok(types_of(req)["tasks:Task"]["role"] == "a2a:sponsor", "case 54: the role stands")
 s, r = call("POST", "/v1/modules/tasks/ops/complete", PIA, {"id": req})
 ok(s >= 400, "case 54: nor does the sponsor", r)

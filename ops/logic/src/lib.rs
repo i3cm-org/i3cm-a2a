@@ -1529,7 +1529,9 @@ pub fn guard(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Value, Stri
 /// tenant. A part named without attributes does not count: the kernel would give the object a new
 /// version for it without asking for a right. Nor does an attribute named like one of the hooked type:
 /// the kernel writes it to the supertype that defines it, so a type of another module that extends the
-/// hooked one would write this module's data. The hooks run for every type the object carries.
+/// hooked one would write this module's data. The hooks run for every type the object carries. Nor does
+/// the `role` of a task: this module finds its own tasks by it, and `tasks` protects it only from
+/// writers who may read the part of this module.
 fn writes_foreign_parts_only(p: &Value) -> bool {
     let foreign = |t: &str| {
         t.split_once(':')
@@ -1538,8 +1540,10 @@ fn writes_foreign_parts_only(p: &Value) -> bool {
     let Some(own) = param_str(p, "type").and_then(own_attributes) else {
         return false;
     };
-    let leaves_own = |a: &serde_json::Map<String, Value>| {
-        !a.is_empty() && a.keys().all(|k| !own.contains(&k.as_str()))
+    let leaves_own = |t: &str, a: &serde_json::Map<String, Value>| {
+        !a.is_empty()
+            && a.keys().all(|k| !own.contains(&k.as_str()))
+            && !(t == requests::TASK && a.contains_key("role"))
     };
     p.pointer("/op/types")
         .and_then(Value::as_object)
@@ -1547,7 +1551,7 @@ fn writes_foreign_parts_only(p: &Value) -> bool {
             !types.is_empty()
                 && types
                     .iter()
-                    .all(|(t, a)| foreign(t) && a.as_object().is_some_and(leaves_own))
+                    .all(|(t, a)| foreign(t) && a.as_object().is_some_and(|a| leaves_own(t, a)))
         })
 }
 

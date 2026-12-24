@@ -25,7 +25,8 @@ of the `tasks:Task` of a request or a card, or of one somebody attached to a mem
 runs the hooks of every type of the object; this one changes no data of this module, and the other
 module's own hooks decide. An update that names a type of `a2a` or `base`, or a part without any
 attribute, is refused. So is one that names an attribute called like one of the hooked type: a type of
-another module that extends a type of `a2a` would write this module's data that way.
+another module that extends a type of `a2a` would write this module's data that way. And so is one that
+names the `role` of a `tasks:Task`: the module finds the tasks of its requests by it.
 
 | Type | Hooks |
 |---|---|
@@ -97,8 +98,7 @@ sections ([operations.md](operations.md#migrate-upgrade-hook)).
   module `tasks` writes there, and a refusal would stop it for the whole tenant. So whoever holds
   `tasks:worker` at the root room can take the sponsor off the assignees. That changes only where the
   request is shown: nobody closes the task there (`tasks.status_reserved`) or changes its role
-  (`tasks.role_reserved`), and the sponsor still finds
-  the request on the page "My agents" and decides it.
+  (`a2a.read_only`), and the sponsor still finds the request on the page "My agents" and decides it.
 - **Rights are not the module's.** An assignment that an approval gave is an ordinary assignment: a
   tenant administrator can end it at any time.
 

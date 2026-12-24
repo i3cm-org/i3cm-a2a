@@ -1287,8 +1287,11 @@ fn others_may_write_the_task_part_and_every_decision_still_works() {
     // they neither take the task off nor put a decision on, close it or change its role
     let r = h.request("files:reader", &h.files);
     for (attributes, error) in [
-        (json!({ "role": null }), "tasks.role_reserved"),
-        (json!({ "role": "a2a:mailbox" }), "tasks.role_reserved"),
+        (json!({ "role": null }), "a2a.read_only"),
+        (
+            json!({ "role": "a2a:mailbox", "subject": "x" }),
+            "a2a.read_only",
+        ),
         (json!({ "status": "done" }), "tasks.status_reserved"),
         (json!({}), "a2a.read_only"),
     ] {
