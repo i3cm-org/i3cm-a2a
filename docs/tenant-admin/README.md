@@ -246,8 +246,8 @@ id. Release works only for an account that is switched off.
 3. Release the account, on the page "Agent accounts" or with
    `i3cm op a2a releaseAccount --param account=<id or login>`.
 4. See what the kernel would delete: `DELETE /v1/objects/<account id>?dry_run=true`. Then delete it: the same call
-   without `dry_run`. The page links to the account once it is released. Rights the agent was granted end with
-   the account.
+   without `dry_run`. The page links to the account once it is released; there you see it, but the kernel's page
+   has no button to delete it. Rights the agent was granted end with the account.
 
 **A person**
 
