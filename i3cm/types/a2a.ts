@@ -32,7 +32,7 @@ export class Member {
   /** Name of the team, set by the module: invited and former members do not read the team. */
   teamName!: string;
   team!: Ref<Team, "members">;
-  /** The account behind the member. Gone once the account was released or deleted. */
+  /** The account behind the member. Gone once the account was released. */
   account?: Ref<Account, "a2aMembers">;
 }
 
@@ -164,7 +164,7 @@ export class Hosting {}
 @ns("a2a") @notClonable
 export class Agent {
   member!: Ref<Member, "agent", "0..1">;
-  /** Gone once the account of the removed agent was released or deleted. */
+  /** Gone once the account of the removed agent was released. */
   account?: Ref<AgentAccount, "a2aAgent", "0..1">;
 }
 

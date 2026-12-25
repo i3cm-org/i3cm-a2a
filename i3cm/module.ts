@@ -119,8 +119,8 @@ export const operations: OperationDef[] = [
 
 /** `inbox`: deliveries not yet handled. Subscribers get events only for deliveries they may read,
  * that is those in their own mailboxes: `GET /v1/filters/a2a:inbox/events`. `decisions`: requests
- * the sponsor decided, for the agent that waits. `unbound` and `released` serve the module itself: members
- * that have not left and agents, both without an account. Only a named filter may ask for a reference that
+ * the sponsor decided, for the agent that waits. `released` serves the module itself: agents without an
+ * account. `unbound` serves administrators: members that have not left and have none. Only a named filter may ask for a reference that
  * is not there; everybody sees through them what they read anyway. */
 export const filters: Record<string, FilterDef> = {
   inbox: { type: "a2a:Delivery", where: "state = 'open'" },
@@ -151,8 +151,8 @@ export const pages: PageDef[] = [
  * tasks module writes there. Placing, removing and moving run no hook (see the documentation).
  *
  * `check` runs at the end of every order that changed such an object, whoever wrote it, and
- * refuses the whole order when the objects do not fit together. At an account it runs when somebody deletes
- * one: a member that has not left keeps its account. */
+ * refuses the whole order when the objects do not fit together. That nobody deletes an account a member or an
+ * agent still points at is the kernel's own rule (`object.referenced`). */
 export const hooks: HookDef[] = [
   { type: "a2a:Team", on: "create", phase: "before", op: "guard" },
   { type: "a2a:Team", on: "update", phase: "before", op: "guard" },
@@ -240,6 +240,5 @@ export const hooks: HookDef[] = [
   { type: "a2a:Message", on: ["create"], phase: "transaction", op: "check" },
   { type: "a2a:Answer", on: ["create"], phase: "transaction", op: "check" },
   { type: "a2a:Delivery", on: ["attach", "detach"], phase: "transaction", op: "check" },
-  { type: "base:Account", on: ["delete"], phase: "transaction", op: "check" },
   { on: "upgrade", op: "migrate" },
 ];

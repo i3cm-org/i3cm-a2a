@@ -423,10 +423,11 @@ fn unknown_account(given: &str) -> String {
     )
 }
 
-/// The error of an operation about an account: `a2a.unknown_account` when the kernel missed an object and
-/// somebody deleted the account meanwhile, else what it was.
+/// The error of an operation about an account: `a2a.unknown_account` when the kernel missed an object, or
+/// refused a link to a deleted one, and somebody deleted the account meanwhile, else what it was.
 fn unless_gone(sys: &dyn Host, given: &str, e: String) -> String {
-    if kernel_error_id(&e).as_deref() != Some("object.not_found") {
+    let id = kernel_error_id(&e);
+    if !matches!(id.as_deref(), Some("object.not_found" | "object.deleted")) {
         return e;
     }
     let unknown = unknown_account(given);
@@ -1179,7 +1180,7 @@ impl<'a> Draft<'a> {
         rooms::check_weight(self.to.len(), parts, forwarded)?;
         let body_size = self.body.len() as i64;
         let names: Vec<&str> = self.to.iter().map(|m| m.name.as_str()).collect();
-        // recorded now: later the account may be released or deleted
+        // recorded now: later the account may be released and deleted
         let kind = if cards::is_person(&sys.get(&caller.me())?) {
             PERSON
         } else {
@@ -1606,11 +1607,17 @@ pub fn guard(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Value, Stri
     if by_carrier || (on == "detach" && takes_foreign_part_off_delivery(sys, p)?) {
         return Ok(json!({}));
     }
+    // the kernel, asked to delete an account, names the members and agents that point at it
+    let hint = if on == "unlink" && param_str(p, "end") == Some("account") {
+        "To delete an account, switch it off and let a tenant administrator release it with a2a:releaseAccount; then delete it."
+    } else {
+        "Use the module's operations; a2a:me, a2a:agents and a2a:requests say what you may do."
+    };
     Err(error(
         "a2a.read_only",
         422,
         "objects of the a2a module are written only by its operations",
-        "Use the module's operations; a2a:me, a2a:agents and a2a:requests say what you may do.",
+        hint,
         json!({ "on": p.get("on"), "type": p.get("type"), "id": p.get("id") }),
     ))
 }

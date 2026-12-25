@@ -10,7 +10,7 @@ use crate::agents::*;
 use crate::cards::{answer, card, send_card};
 use crate::release::release_account;
 use crate::requests::{TASK, decide, request_rights, requests, revoke_rights};
-use crate::sim::{World, err, finish};
+use crate::sim::{Handle, World, err, finish};
 use crate::tests_agents::{
     Hosted, forced, hosted, overtaken, overtaken_anywhere, overtaken_at, refusal, snapshot, text,
 };
@@ -31,7 +31,7 @@ fn delete(w: &RefCell<World>, by: &str, id: &str) -> Result<(), String> {
     r
 }
 
-/// The kernel ends a link past every hook, as through one of the gaps the documentation names.
+/// A member without its account, as an operator who purges the account leaves it.
 fn lose_account(w: &RefCell<World>, member: &str) {
     w.borrow_mut()
         .links
@@ -45,20 +45,14 @@ fn asking(h: &Hosted, member: &str, to: &str) -> Value {
 }
 
 #[test]
-fn an_account_in_use_is_not_deleted() {
+fn an_account_a_member_points_at_is_not_deleted() {
     let h = hosted().joined();
     let w = &h.c.w;
     let bound = |id: &str| {
-        let e: Value = serde_json::from_str(&delete(w, &h.admin, id).unwrap_err()).unwrap();
-        assert_eq!(e["error_id"], "a2a.account_bound");
-        // nobody is named: who deletes the account may not know of the team
-        // the kernel passes an error of a module on only when it carries all of this
-        assert_eq!((&e["params"], &e["status"]), (&json!({}), &json!(409)));
-        assert!(e["description"].is_string());
-        assert!(!e.to_string().contains("Crew") && !e.to_string().contains(id));
-        // on a command line this error is all there is to see: it names both ways out
-        let hint = e["hint"].as_str().unwrap();
-        assert!(hint.contains("off instead of deleting it") && hint.contains("a2a:releaseAccount"));
+        refusal(
+            delete(w, &h.admin, id).map(|_| json!({})),
+            "object.referenced",
+        );
     };
     // an active person, an active agent of the module, an invited account
     for id in [&h.c.carol, &h.account, &h.c.bob] {
@@ -72,14 +66,67 @@ fn an_account_in_use_is_not_deleted() {
     drop(world);
     delete(w, &h.admin, &nobody).unwrap();
     delete(w, &h.admin, &station).unwrap();
-    // those that left go, and leave their names
+    // those that left go once they are released, and leave their names
     h.ok(&h.c.carol, leave, json!({ "member": h.c.m_carol }));
     h.remove(&h.c.alice);
+    off(&h, &h.c.carol);
     for (id, member) in [(&h.c.carol, &h.c.m_carol), (&h.account, &h.member)] {
+        bound(id);
+        assert_eq!(&h.targets(member, "account")[0], id);
+        release(&h, id);
         delete(w, &h.admin, id).unwrap();
         assert!(h.targets(member, "account").is_empty());
         assert_eq!(h.attr(member, "state"), "left");
     }
+}
+
+#[test]
+fn whoever_takes_an_account_off_a_member_learns_how_it_is_done() {
+    let h = hosted().joined();
+    let refused = |on: &str, t: &str, end: &str| -> Value {
+        let as_ = |me: &str| Handle {
+            w: &h.c.w,
+            me: me.into(),
+        };
+        let (caller, sys) = (as_(&h.admin), as_(&h.c.w.borrow().carrier));
+        let p = json!({ "on": on, "type": t, "end": end, "id": "x" });
+        serde_json::from_str(&guard(&caller, &sys, &p).unwrap_err()).unwrap()
+    };
+    for t in ["a2a:Member", "a2a:Agent"] {
+        let e = refused("unlink", t, "account");
+        assert_eq!(e["error_id"], "a2a.read_only");
+        assert!(e["hint"].as_str().unwrap().contains("a2a:releaseAccount"));
+    }
+    let e = refused("unlink", "a2a:Member", "team");
+    assert!(!e["hint"].as_str().unwrap().contains("a2a:releaseAccount"));
+}
+
+#[test]
+fn an_agent_outlives_the_account_of_its_sponsor() {
+    let h = hosted().joined();
+    let w = &h.c.w;
+    let asked = text(
+        &h.ok(&h.account, send_card, asking(&h, &h.member, "carol")),
+        "message_id",
+    );
+    h.remove(&h.c.alice);
+    h.ok(&h.c.alice, leave, json!({ "member": h.c.m_alice }));
+    off(&h, &h.c.alice);
+    release(&h, &h.c.alice);
+    delete(w, &h.admin, &h.c.alice).unwrap();
+    // the kernel goes on naming the sponsor
+    assert_eq!(w.borrow().sponsor(&h.account), Some(h.c.alice.clone()));
+    let e = h.ok(&h.admin, agents, json!({}))["entries"][0].clone();
+    assert_eq!(
+        (&e["agent"], &e["released"], &e["sponsor"]),
+        (&json!(h.agent), &json!(false), &Value::Null)
+    );
+    assert_eq!(e["may"]["releaseAccount"], json!(true));
+    let c = h.ok(&h.c.carol, card, json!({ "id": asked }));
+    assert_eq!(c["sponsor_reads"], json!({ "none": true }));
+    h.ok(&h.admin, requests, json!({}));
+    release(&h, &h.account);
+    delete(w, &h.admin, &h.account).unwrap();
 }
 
 #[test]
@@ -129,6 +176,7 @@ fn leaving_ends_all_reading_along_also_when_the_agent_has_no_account() {
         "message_id",
     );
     h.remove(&h.c.alice);
+    release(&h, &h.account);
     delete(w, &h.admin, &h.account).unwrap();
     // the last sponsor still sees the agent, reads its mail, and is named
     let mine = h.ok(&h.c.alice, agents, json!({}));
@@ -189,12 +237,12 @@ fn a_member_that_lost_its_account_stops_nobody_else() {
         "a2a.card_recipient",
     );
     assert_eq!(params["why"], "not_a_person");
-    // it stops the deletion of its own account no more, nor that of one in no team
+    // it stops no deletion of another account: one in no team goes, one in a team is kept by its own member
     let nobody = w.borrow_mut().person("nobody");
     delete(w, &h.admin, &nobody).unwrap();
     refusal(
         delete(w, &h.admin, &h.c.alice).map(|_| json!({})),
-        "a2a.account_bound",
+        "object.referenced",
     );
 }
 
@@ -642,7 +690,7 @@ fn a_release_overtaken_by_another_call_says_that_something_changed() {
             assert_eq!(bound, [new]);
             refusal(
                 delete(&h.c.w, &h.admin, &h.c.carol).map(|_| json!({})),
-                "a2a.account_bound",
+                "object.referenced",
             );
         }
         Some(())
@@ -658,14 +706,18 @@ fn a_deleted_account_is_unknown_to_a_release_and_a_switched_off_one_no_sponsor()
     h.no(&h.admin, transfer_sponsor, p, "a2a.bad_sponsor");
     h.remove(&h.c.alice);
     let p = json!({ "account": h.account });
+    release(&h, &h.account);
     delete(&h.c.w, &h.admin, &h.account).unwrap();
     h.no(&h.admin, release_account, p, "a2a.unknown_account");
-    // also when it goes while the release runs, unless a member shows it first
+    // also when somebody else releases and deletes it while the release runs, unless a member shows it first
     let n = overtaken_anywhere(|n| {
         let h = hosted().joined();
         h.remove(&h.c.alice);
         let p = json!({ "account": h.account });
-        let gone = || delete(&h.c.w, &h.admin, &h.account).unwrap();
+        let gone = || {
+            release(&h, &h.account);
+            delete(&h.c.w, &h.admin, &h.account).unwrap();
+        };
         let r = overtaken_at(&h.c.w, &h.admin, release_account, p, &gone, Some(n))?;
         if let Err(e) = r {
             let id = kernel_error_id(&e).unwrap_or(e);
@@ -768,7 +820,7 @@ fn an_account_that_goes_during_a_call_is_unknown() {
             .all(|id| ["a2a.unknown_account", "a2a.not_allowed"].contains(&id.as_str())),
         "{ids:?}"
     );
-    // the account of a sponsor goes only past every hook, for it has a member in the team
+    // the account of a sponsor goes only when the operator purges it, for it has a member in the team
     let lost = |h: &Hosted, id: &str| {
         let mut w = h.c.w.borrow_mut();
         w.objs.remove(id);

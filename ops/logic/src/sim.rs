@@ -59,6 +59,8 @@ pub struct Link {
 pub struct World {
     pub objs: BTreeMap<String, Obj>,
     pub links: Vec<Link>,
+    /// Deleted objects. Links to them stay, as in the kernel; nobody reads through them.
+    pub gone: BTreeSet<String>,
     pub next: u64,
     pub carrier: String,
     pub a2a: String,
@@ -341,7 +343,7 @@ impl World {
 
     pub fn targets(&self, id: &str, end: &str) -> Vec<String> {
         let mut out = Vec::new();
-        for l in &self.links {
+        for l in self.links.iter().filter(|l| !self.gone.contains(&l.to)) {
             if l.from == id && forward(&l.reference) == end {
                 out.push(l.to.clone());
             }
@@ -471,7 +473,7 @@ impl World {
         if self.is(id, "base:Room") && !o.rooms.is_empty() {
             references.insert("parent".into(), json!(o.rooms));
         }
-        for l in &self.links {
+        for l in self.links.iter().filter(|l| !self.gone.contains(&l.to)) {
             let (end, other) = if l.from == id {
                 (forward(&l.reference).to_string(), &l.to)
             } else if l.to == id {
@@ -970,6 +972,9 @@ impl World {
                     let to = self.resolve(local, &s("to"));
                     let reference = s("reference");
                     self.found(by, &from, local)?;
+                    if self.gone.contains(&to) {
+                        return Err(err("object.deleted"));
+                    }
                     // not at the account an assignment is for
                     if reference != "base:Assignment.holder" {
                         self.found(by, &to, local)?;
@@ -1060,16 +1065,20 @@ impl World {
                         .collect();
                     for p in &parts {
                         self.objs.remove(p);
-                        self.links.retain(|l| l.from != *p && l.to != *p);
+                        self.gone.insert(p.clone());
+                        self.links.retain(|l| l.from != *p);
                     }
                     self.wrote(by, &id, "delete", written);
                     let types = self.objs.remove(&id).unwrap().types;
                     let c = self.changed.get_mut(&id).unwrap();
                     c.deleted = true;
                     c.carried = types;
-                    // like the kernel before it counts references: the links end at both ends, and no
-                    // hook hears of them at the other one
-                    self.links.retain(|l| l.from != id && l.to != id);
+                    // like the kernel: the links to it stay, only the records of rights end with it, and no
+                    // hook hears of it at the other ends
+                    self.links.retain(|l| {
+                        l.from != id && !(l.to == id && ends_with_target(&l.reference))
+                    });
+                    self.gone.insert(id);
                 }
                 "freeze" => {
                     let id = self.resolve(local, &s("id"));
@@ -1118,6 +1127,16 @@ impl World {
     fn fails(&mut self, e: String) -> String {
         self.failed.get_or_insert(e.clone());
         e
+    }
+
+    /// Whether a live object still points at a deleted one. A frozen one does not count, nor does the
+    /// sponsor of an agent account, whom the kernel goes on naming.
+    fn referenced(&self) -> bool {
+        self.links.iter().any(|l| {
+            self.gone.contains(&l.to)
+                && l.reference != "base:AgentAccount.sponsor"
+                && self.objs.get(&l.from).is_some_and(|o| !o.frozen)
+        })
     }
 
     pub fn sponsor(&self, account: &str) -> Option<String> {
@@ -1219,6 +1238,14 @@ fn is_account(of: &str, t: &str) -> bool {
     t == "base:Account" && of.starts_with("base:") && of.ends_with("Account")
 }
 
+/// The references of the kernel's records of rights, which end with the account or group.
+fn ends_with_target(reference: &str) -> bool {
+    matches!(
+        reference,
+        "base:Assignment.holder" | "base:GroupMembership.group" | "base:GroupMembership.member"
+    )
+}
+
 /// Whether the module's before-hook runs at a type.
 fn hooked(t: &str, on: &str) -> bool {
     hooks("before").any(|h| h.of == t && h.on.iter().any(|o| o == on))
@@ -1226,7 +1253,8 @@ fn hooked(t: &str, on: &str) -> bool {
 
 /// Ends an operation as the kernel does: an error of an order or host function the module caught
 /// still refuses it, then the transaction hook checks the end state, then it is committed. The
-/// types and kinds are those `module.ts` declares.
+/// types and kinds are those `module.ts` declares. After the transaction hooks the kernel refuses an order that
+/// deleted what a live object still points at.
 ///
 /// Before that, the hooks of the phase `commit` run, and other than the transaction hooks they run as the
 /// account that called the operation, whoever wrote the object. `tasks` before 0.8 has one that reads each
@@ -1284,6 +1312,9 @@ pub fn finish(w: &RefCell<World>) -> Result<(), String> {
                 &json!({ "phase": "transaction", "type": t, "changed": part, "page": page + 1, "pages": pages }),
             )?;
         }
+    }
+    if w.borrow().referenced() {
+        return Err(err("object.referenced"));
     }
     w.borrow_mut().commit();
     Ok(())
