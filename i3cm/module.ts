@@ -131,9 +131,9 @@ export const filters: Record<string, FilterDef> = {
 
 /** Pages of the module, per level; within a level they appear in the order declared here. */
 export const pages: PageDef[] = [
-  { name: "main", level: "work", title: "Mailbox and teams", titleKey: "a2a-page-main",
+  { name: "main", level: "work", title: "Mailbox and teams", titleKey: "a2a-page-main", icon: "mailbox.svg",
     requires: { profiles: ["a2a:mailbox", "a2a:teamReader", "a2a:founder"] } },
-  { name: "agents", level: "work", title: "My agents", titleKey: "a2a-page-agents",
+  { name: "agents", level: "work", title: "My agents", titleKey: "a2a-page-agents", icon: "agents.svg",
     requires: { profiles: ["a2a:sponsor", "a2a:agentHost"] } },
   { name: "accounts", level: "moduleadmin", title: "Agent accounts", titleKey: "a2a-page-accounts",
     requires: { tenantAdmin: true } },
