@@ -53,6 +53,9 @@ fn an_account_in_use_is_not_deleted() {
         // nobody is named: who deletes the account may not know of the team
         assert_eq!(e["params"], json!({}));
         assert!(!e.to_string().contains("Crew") && !e.to_string().contains(id));
+        // on a command line this error is all there is to see: it names both ways out
+        let hint = e["hint"].as_str().unwrap();
+        assert!(hint.contains("off instead of deleting it") && hint.contains("a2a:releaseAccount"));
     };
     // an active person, an active agent of the module, an invited account
     for id in [&h.c.carol, &h.account, &h.c.bob] {

@@ -83,7 +83,7 @@ fn accounts_gone(sys: &dyn Host, p: &Value) -> Result<Value, String> {
                 "a2a.account_bound",
                 409,
                 "this account is a member of a team, or invited to one",
-                "Switch the account off and end its memberships with a2a:releaseAccount, then delete it.",
+                "Switch the account off instead of deleting it, or switch it off, let a tenant administrator release it with a2a:releaseAccount, and then delete it.",
                 json!({}),
             ));
         }
