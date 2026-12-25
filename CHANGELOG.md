@@ -8,8 +8,8 @@ For the kernel 0.13.0-alpha.3. No object changes with the upgrade.
 
 - **Nobody deletes a sent message.** Since 0.13.0-alpha.2 the kernel deletes a frozen object as a whole, for whoever
   holds `delete`; before, it refused. A message with deliveries stays all the same, because each delivery needs it
-  (`integrity.violated`), and so do cards. But with an earlier version of this module a tenant administrator can
-  delete a message that reached nobody there. A before-hook refuses all of it now, also for attachments
+  (`integrity.violated`), and a card has had its own hook since 0.4.0. But with an earlier version of this module a
+  tenant administrator can delete a message that reached nobody there. A before-hook refuses all of it now, also for attachments
   (`422 a2a.read_only`).
 - **The name of a member stays taken** if the member is deleted past the module's hooks: since 0.13.0-alpha.2 the
   kernel frees the unique values of deleted objects. `Member.key` is `@identifying`; `invite`, `addAgent` and
