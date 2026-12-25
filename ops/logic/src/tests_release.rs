@@ -2,6 +2,7 @@
 //! and what refuses the deletion of an account in use, on the simulated tenant.
 
 use std::cell::RefCell;
+use std::collections::BTreeSet;
 
 use serde_json::{Value, json};
 
@@ -9,11 +10,11 @@ use crate::agents::*;
 use crate::cards::{answer, card, send_card};
 use crate::release::release_account;
 use crate::requests::{TASK, decide, request_rights, requests, revoke_rights};
-use crate::sim::{World, finish};
+use crate::sim::{World, err, finish};
 use crate::tests_agents::{
     Hosted, forced, hosted, overtaken, overtaken_anywhere, overtaken_at, refusal, snapshot, text,
 };
-use crate::tests_rooms::run;
+use crate::tests_rooms::{Op, run};
 use crate::*;
 
 /// Deletes an object as an order of its own; nothing is written when a hook refuses.
@@ -435,6 +436,104 @@ fn a_released_sponsor_reads_no_mail_of_removed_agents() {
     assert!(!h.c.w.borrow().holds(&h.c.alice, "a2a:sponsorReader"));
 }
 
+/// A removed agent whose request alice denied; answers the request.
+fn asked_and_removed() -> (Hosted, String) {
+    let h = hosted().joined();
+    let p = json!({ "profile": "files:reader", "roomId": h.files });
+    let r = text(&h.ok(&h.account, request_rights, p), "request");
+    h.ok(
+        &h.c.alice,
+        decide,
+        json!({ "request": r, "result": "denied" }),
+    );
+    h.remove(&h.c.alice);
+    (h, r)
+}
+
+/// The profiles a person holds as a sponsor, with the room of each.
+fn as_sponsor(h: &Hosted, who: &str) -> Vec<(String, String)> {
+    let w = h.c.w.borrow();
+    let mut out: Vec<(String, String)> = w
+        .targets(who, "assignments")
+        .iter()
+        .map(|a| (w.profile_of(a), w.objs[a].rooms[0].clone()))
+        .filter(|(p, _)| p.starts_with("a2a:sponsor"))
+        .collect();
+    out.sort();
+    out
+}
+
+#[test]
+fn who_leaves_reads_no_requests_of_removed_agents() {
+    // with the account of the agent, and with it gone
+    for deleted in [false, true] {
+        let (h, r) = asked_and_removed();
+        let w = &h.c.w;
+        if deleted {
+            off(&h, &h.account);
+            release(&h, &h.account);
+            delete(w, &h.admin, &h.account).unwrap();
+        }
+        // the last sponsor goes on reading while in the team
+        assert!(w.borrow().reads(&h.c.alice, &r));
+        assert_eq!(as_sponsor(&h, &h.c.alice).len(), 2);
+        h.ok(&h.c.alice, leave, json!({ "member": h.c.m_alice }));
+        assert!(!w.borrow().reads(&h.c.alice, &r));
+        assert_eq!(as_sponsor(&h, &h.c.alice), []);
+        // the agent keeps what it holds at its room
+        assert!(deleted || w.borrow().holds(&h.account, "a2a:agentSelf"));
+    }
+}
+
+#[test]
+fn a_released_sponsor_reads_no_requests_of_removed_agents() {
+    // released while in the team
+    let (h, r) = asked_and_removed();
+    off(&h, &h.c.alice);
+    release(&h, &h.c.alice);
+    assert_eq!(as_sponsor(&h, &h.c.alice), []);
+    h.c.w.borrow_mut().switch(&h.c.alice, true, "");
+    assert!(!h.c.w.borrow().reads(&h.c.alice, &r));
+    // and after leaving under a version that left the assignment
+    let (h, r) = asked_and_removed();
+    let kept = as_sponsor(&h, &h.c.alice);
+    h.ok(&h.c.alice, leave, json!({ "member": h.c.m_alice }));
+    let mut w = h.c.w.borrow_mut();
+    for (profile, room) in kept.iter().filter(|(p, _)| p == "a2a:sponsor") {
+        let a = w.add(
+            "base:Assignment",
+            json!({ "profile": profile }),
+            &[room.as_str()],
+        );
+        w.link("base:Assignment.holder", &a, &h.c.alice);
+    }
+    assert!(w.reads(&h.c.alice, &r));
+    drop(w);
+    off(&h, &h.c.alice);
+    release(&h, &h.c.alice);
+    assert_eq!(as_sponsor(&h, &h.c.alice), []);
+}
+
+#[test]
+fn leaving_one_team_ends_nothing_at_the_agents_of_another() {
+    let (h, _) = asked_and_removed();
+    let p = json!({ "name": "Other", "memberName": "alice" });
+    let other = text(&h.ok(&h.c.alice, create_team, p), "member");
+    let p = json!({ "member": other, "name": "second", "mission": "m" });
+    let second = h.ok(&h.c.alice, add_agent, p);
+    let p = json!({ "agent": second["agent"] });
+    h.ok(&h.c.alice, remove_agent, p);
+    let all = as_sponsor(&h, &h.c.alice);
+    assert_eq!(all.len(), 4);
+    h.ok(&h.c.alice, leave, json!({ "member": h.c.m_alice }));
+    let left = as_sponsor(&h, &h.c.alice);
+    let room = h.c.w.borrow().objs[&text(&second, "agent")].rooms[0].clone();
+    assert_eq!(left.len(), 2);
+    assert!(left.contains(&("a2a:sponsor".into(), room)));
+    h.ok(&h.c.alice, leave, json!({ "member": other }));
+    assert_eq!(as_sponsor(&h, &h.c.alice), []);
+}
+
 #[test]
 fn an_agent_account_made_by_hand_is_released_and_invited_again() {
     let h = hosted();
@@ -578,6 +677,130 @@ fn a_deleted_account_is_unknown_to_a_release_and_a_switched_off_one_no_sponsor()
         Some(())
     });
     assert!(n > 5, "{n}");
+}
+
+#[test]
+fn an_account_switched_on_during_its_release_is_not_released() {
+    let p = |h: &Hosted, id: &str| {
+        assert!(!h.targets(id, "a2aMembers").is_empty());
+        json!({ "account": id })
+    };
+    // before the first write: a member that has not left, one that has, and a removed agent
+    for case in 0..3 {
+        let h = hosted().joined();
+        let id = match case {
+            0 => h.c.carol.clone(),
+            1 => {
+                h.ok(&h.c.carol, leave, json!({ "member": h.c.m_carol }));
+                h.c.carol.clone()
+            }
+            _ => {
+                h.remove(&h.c.alice);
+                h.account.clone()
+            }
+        };
+        off(&h, &id);
+        let on = || h.c.w.borrow_mut().switch(&id, true, "");
+        let r = overtaken(&h.c.w, &h.admin, release_account, p(&h, &id), &on);
+        assert_eq!(refusal(r, "a2a.account_active"), json!({ "account": id }));
+        assert!(!h.targets(&id, "a2aMembers").is_empty(), "{case}");
+    }
+    // and after any read
+    let n = overtaken_anywhere(|n| {
+        let h = hosted().joined();
+        off(&h, &h.c.carol);
+        let on = || h.c.w.borrow_mut().switch(&h.c.carol, true, "");
+        let p = p(&h, &h.c.carol);
+        let r = overtaken_at(&h.c.w, &h.admin, release_account, p, &on, Some(n))?;
+        refusal(r, "a2a.account_active");
+        assert_eq!(h.attr(&h.c.m_carol, "state"), "active");
+        Some(())
+    });
+    assert!(n > 5, "{n}");
+}
+
+/// The errors an operation about an account answers when the account goes at any moment of it.
+fn gone_during(
+    make: &dyn Fn() -> (Hosted, String, String, Value),
+    op: Op,
+    go: &dyn Fn(&Hosted, &str),
+) -> BTreeSet<String> {
+    let run = |n: Option<usize>| {
+        let (h, who, account, p) = make();
+        let r = overtaken_at(&h.c.w, &who, op, p, &|| go(&h, &account), n)?;
+        Some(kernel_error_id(&r.unwrap_err()).unwrap())
+    };
+    let mut ids: BTreeSet<String> = (1..).map_while(|n| run(Some(n))).collect();
+    ids.insert(run(None).expect("the operation wrote nothing"));
+    ids
+}
+
+#[test]
+fn an_account_that_goes_during_a_call_is_unknown() {
+    let deleted = |h: &Hosted, id: &str| delete(&h.c.w, &h.admin, id).unwrap();
+    // an invitation, by login and by id
+    for by_login in [true, false] {
+        let make = || {
+            let h = hosted();
+            let dora = h.c.w.borrow_mut().person("dora");
+            let given = if by_login { "dora" } else { dora.as_str() };
+            let p =
+                json!({ "member": h.c.m_alice, "account": given, "name": "dora", "mission": "m" });
+            let who = h.c.alice.clone();
+            (h, who, dora, p)
+        };
+        let ids = gone_during(&make, invite, &deleted);
+        assert_eq!(ids, BTreeSet::from(["a2a.unknown_account".into()]));
+    }
+    // a team for another account: before the caller's right at it is asked, the answer is the usual one
+    let other = || {
+        let h = hosted();
+        let dora = h.c.w.borrow_mut().person("dora");
+        h.c.w.borrow_mut().assign("a2a:founder", &h.admin);
+        let p = json!({ "name": "Other", "memberName": "dora", "account": "dora" });
+        let who = h.admin.clone();
+        (h, who, dora, p)
+    };
+    let ids = gone_during(&other, create_team, &deleted);
+    assert!(ids.contains("a2a.unknown_account"), "{ids:?}");
+    assert!(
+        ids.iter()
+            .all(|id| ["a2a.unknown_account", "a2a.not_allowed"].contains(&id.as_str())),
+        "{ids:?}"
+    );
+    // the account of a sponsor goes only past every hook, for it has a member in the team
+    let lost = |h: &Hosted, id: &str| {
+        let mut w = h.c.w.borrow_mut();
+        w.objs.remove(id);
+        w.links.retain(|l| l.from != id && l.to != id);
+    };
+    let h = hosted();
+    let p = json!({ "member": h.c.m_alice, "name": "second", "mission": "m" });
+    let r = overtaken(&h.c.w, &h.c.alice, add_agent, p, &|| lost(&h, &h.c.alice));
+    assert_eq!(
+        refusal(r, "a2a.unknown_account"),
+        json!({ "account": h.c.alice })
+    );
+}
+
+#[test]
+fn whatever_else_the_kernel_misses_stays_its_own_answer() {
+    let h = hosted();
+    let dora = h.c.w.borrow_mut().person("dora");
+    h.c.w.borrow_mut().assign("a2a:founder", &h.admin);
+    let p = json!({ "member": h.c.m_alice, "account": dora, "name": "dora", "mission": "m" });
+    let team = json!({ "name": "Other", "memberName": "dora", "account": "dora" });
+    let agent = json!({ "member": h.c.m_alice, "name": "second", "mission": "m" });
+    for (who, op, p) in [
+        (&h.c.alice, invite as Op, p),
+        (&h.admin, create_team, team),
+        (&h.c.alice, add_agent, agent),
+    ] {
+        let next = h.c.w.borrow().orders + 1;
+        h.c.w.borrow_mut().crash_at = Some(next);
+        h.c.w.borrow_mut().crash_with = Some(err("object.not_found"));
+        h.no(who, op, p, "object.not_found");
+    }
 }
 
 #[test]

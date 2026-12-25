@@ -9,7 +9,7 @@ use crate::check::inconsistent;
 use crate::rooms::{self, MAILBOX};
 use crate::{
     Host, LEFT, Me, account, agents, all_ends, end_membership, error, expecting, first_ref,
-    kernel_error_id, param_str, requests, required, settled, team_room, unknown_account,
+    param_str, requests, required, settled, unknown_account, unless_gone,
 };
 
 fn unlink_account(id: &str) -> Value {
@@ -19,19 +19,11 @@ fn unlink_account(id: &str) -> Value {
 /// Releases a switched-off account for good, for a tenant administrator: all its members and its agent
 /// lose it in one order, or none. Who is switched off cannot leave any more: a member that has not left does
 /// so in the same order, with the steps of `leave`; an agent is removed first. The rights at the mailboxes of
-/// these members end, those of the account itself and those by which it read along with agents in their
-/// teams. Repeating it writes nothing.
+/// these members end, those of the account itself and those it held as the sponsor of agents in their teams.
+/// Repeating it writes nothing.
 pub fn release_account(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Value, String> {
     let given = required(p, "account")?;
-    release(caller, sys, given).map_err(|e| {
-        // somebody deleted the account meanwhile
-        let missing = kernel_error_id(&e).as_deref() == Some("object.not_found");
-        if missing && account(sys, given).is_err() {
-            unknown_account(given)
-        } else {
-            e
-        }
-    })
+    release(caller, sys, given).map_err(|e| unless_gone(sys, given, e))
 }
 
 fn release(caller: &dyn Host, sys: &dyn Host, given: &str) -> Result<Value, String> {
@@ -42,14 +34,17 @@ fn release(caller: &dyn Host, sys: &dyn Host, given: &str) -> Result<Value, Stri
     let (found, _) = account(sys, given)?;
     let held = sys.get(&found).map_err(|_| unknown_account(given))?;
     let id = param_str(&held, "id").unwrap_or(&found).to_string();
-    if !agents::switched_off(&held) {
-        return Err(error(
+    let switched_on = || {
+        error(
             "a2a.account_active",
             409,
             "this account is switched on",
             "Switch the account off first. Releasing it cannot be undone.",
             json!({ "account": id }),
-        ));
+        )
+    };
+    if !agents::switched_off(&held) {
+        return Err(switched_on());
     }
 
     let mut members = Vec::new();
@@ -135,15 +130,20 @@ fn release(caller: &dyn Host, sys: &dyn Host, given: &str) -> Result<Value, Stri
                 ends.insert(a.id);
             }
         }
-        let mut teams = Vec::new();
-        for (m, _) in &members {
-            teams.push(team_room(sys, &m.team)?);
-        }
-        ends.extend(rooms::reading_along(sys, &id, &teams)?);
+        let mut teams: Vec<&str> = members.iter().map(|(m, _)| m.team.as_str()).collect();
+        teams.sort();
+        teams.dedup();
+        ends.extend(rooms::sponsoring(sys, &id, &teams)?);
     }
     ops.extend(ends.iter().map(|a| json!({ "op": "delete", "id": a })));
     if !ops.is_empty() {
         sys.order(&expecting(ops, &versions))?;
+        // `expectVersions` says nothing of the account, which the order does not write. But the kernel holds the
+        // target of a link it ends until the operation is over: nobody switches the account on from here on,
+        // and whoever did so since it was read shows now
+        if !agents::switched_off(&sys.get(&id)?) {
+            return Err(switched_on());
+        }
     }
     let released: Vec<Value> = members
         .iter()
