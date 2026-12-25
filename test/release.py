@@ -381,13 +381,18 @@ switch(helper["account"], False)
 ok(versions(before) == before, "case 101: nothing was written")
 
 # --- case 103: deleting without releasing
+BOUND = "this account is a member of a team, or invited to one"
+WAYS_OUT = ("Switch the account off instead of deleting it, or switch it off, let a tenant administrator release it "
+            "with a2a:releaseAccount, and then delete it.")
 x_acc, X = person("xeno")
 y_acc, Y = person("yuri")
 xeno = bring("xeno", X)
 invited = done(KAY, "invite", {"member": kay, "name": "yuri", "mission": "m", "account": "yuri"}, "yuri is invited")["member"]
 for acc, what in ((x_acc, "a member"), (y_acc, "somebody invited"), (helper["account"], "an agent")):
-    r = refused(delete(acc), "a2a.account_bound", f"case 103: the account of {what} is not deleted")
-    ok(r.get("params", {}) == {} and "Offers" not in json.dumps(r), "case 103: the refusal names nobody", r)
+    s, r = delete(acc)
+    ok(s == 409 and r["error_id"] == "a2a.account_bound", f"case 103: the account of {what} is not deleted (409 a2a.account_bound)", {"status": s, "answer": r})
+    ok(r["description"] == BOUND and r["hint"] == WAYS_OUT, "case 103: the refusal arrives whole and names both ways out", r)
+    ok(r["params"] == {} and "Offers" not in json.dumps(r), "case 103: and nobody", r)
     s, r = delete(acc, X if acc != x_acc else Y)
     ok(s >= 400 and not r["error_id"].startswith("a2a."), f"case 103: who may not delete it learns nothing of the team ({r['error_id']})", r)
 ok([ends(m, "account") for m in (xeno, invited, helper["member"], helper["agent"])] == [[x_acc], [y_acc], [helper["account"]], [helper["account"]]],

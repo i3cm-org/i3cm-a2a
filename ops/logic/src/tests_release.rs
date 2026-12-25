@@ -51,7 +51,9 @@ fn an_account_in_use_is_not_deleted() {
         let e: Value = serde_json::from_str(&delete(w, &h.admin, id).unwrap_err()).unwrap();
         assert_eq!(e["error_id"], "a2a.account_bound");
         // nobody is named: who deletes the account may not know of the team
-        assert_eq!(e["params"], json!({}));
+        // the kernel passes an error of a module on only when it carries all of this
+        assert_eq!((&e["params"], &e["status"]), (&json!({}), &json!(409)));
+        assert!(e["description"].is_string());
         assert!(!e.to_string().contains("Crew") && !e.to_string().contains(id));
         // on a command line this error is all there is to see: it names both ways out
         let hint = e["hint"].as_str().unwrap();
