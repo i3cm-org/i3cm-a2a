@@ -1,4 +1,4 @@
-"""The move of a tenant to the module 0.5 (kernel 0.13): cases 23 to 27, 62, 76, 77, 96, 97 and 108
+"""The move of a tenant to the module 0.5 (kernel 0.13): cases 23 to 27, 62, 76, 77, 96, 97, 108 and 112
 (test/CASES.md).
 
 Usage:
@@ -16,9 +16,11 @@ Usage:
   transition.py cards BASE_URL TENANT_JSON STATE_JSON     that stock on 0.5
   transition.py parted BASE_URL TENANT_JSON STATE_JSON    stock with the module 0.4, on kernel 0.13
   transition.py release BASE_URL TENANT_JSON STATE_JSON   that stock on 0.5
+  transition.py sponsored BASE_URL TENANT_JSON STATE_JSON stock with the module 0.5.1, on kernel 0.13
+  transition.py reading BASE_URL TENANT_JSON STATE_JSON   that stock on 0.5.2
 
 `prepare` writes STATE_JSON: accounts with their tokens, the objects, and what each account
-reads. `verify` reads the same objects again with the same tokens. `stock`, `agents` and `parted` write the objects as
+reads. `verify` reads the same objects again with the same tokens. `stock`, `agents`, `parted` and `sponsored` write the objects as
 an administrator reads them, with their versions, and the assignments. Standard library only; exits
 1 at the first failed check.
 """
@@ -181,9 +183,9 @@ def new_account(root, login, person=False):
     return acc, tok
 
 
-def switch_off(acc):
-    s, r = call("PATCH", f"/v1/objects/{acc}", ADMIN, {"types": {"base:Account": {"deactivated": True}}})
-    ok(s == 200, "an account is switched off", r)
+def switch_off(acc, off=True):
+    s, r = call("PATCH", f"/v1/objects/{acc}", ADMIN, {"types": {"base:Account": {"deactivated": off}}})
+    ok(s == 200, f"an account is switched {'off' if off else 'on'}", r)
 
 
 def assigned():
@@ -615,10 +617,10 @@ if MODE == "cards":
     agent, members = st["agent"], st["members"]
     token = lambda login: st["accounts"][login]["token"]
     detach = [{"op": "detach", "id": st["delivery"], "type": "tasks:Task"}]
-    # since 0.7.0-alpha.12 `tasks` lets only whoever may write the whole object take its task off; it looks at
-    # the object without the task as the worker, who reads nothing else of a delivery
+    # since 0.7.0-alpha.12 `tasks` lets only whoever may write the whole object take its task off; since
+    # 0.8.0-alpha.2 it says so also to a worker, who reads nothing else of a delivery (before: object.not_found)
     s, r = call("POST", "/v1/orders", token("wes"), {"ops": detach})
-    ok(s >= 400 and r.get("error_id") == "object.not_found", "case 96: a worker does not take the task of 0.3 off the delivery (object.not_found)", r)
+    ok(s >= 400 and r.get("error_id") == "tasks.part_reserved", "case 96: a worker does not take the task of 0.3 off the delivery (tasks.part_reserved)", r)
     s, r = call("POST", "/v1/orders", ADMIN, {"ops": detach})
     ok(s == 200, "case 96: an administrator does", r)
     s, r = op(token("pat"), "requests", {"state": "open"})
@@ -722,6 +724,66 @@ if MODE == "release":
     ok(s == 200, "case 97: the one that stays passes to sue", r)
     s, r = op(token("pat"), "leave", {"member": members["pat"]})
     ok(s == 200 and along() == [], "case 97: and pat, who leaves, reads along no more", r)
+    print(f"\n{checks} checks passed")
+    sys.exit(0)
+
+if MODE == "sponsored":
+    s, r = call("POST", "/v1/modules/a2a/activate", ADMIN, {})
+    ok(s == 200, "module 0.5.1 activated", r)
+    root = rooms_by_name()["root"]
+    accounts = {login: dict(zip(("id", "token"), new_account(root, login, True))) for login in ("pat", "sue")}
+    token = lambda login: accounts[login]["token"]
+    s, r = op(ADMIN, "createTeam", {"name": "Crew", "memberName": "pat", "account": "pat"})
+    ok(s == 200, "team Crew for pat", r)
+    team, members = r["team"], {"pat": r["member"]}
+    s, r = op(token("pat"), "join", {"member": members["pat"]})
+    ok(s == 200, "pat joins", r)
+    s, r = op(token("pat"), "invite", {"member": members["pat"], "name": "sue", "mission": "m", "account": "sue"})
+    ok(s == 200, "pat invites sue", r)
+    members["sue"] = r["member"]
+    s, r = op(token("sue"), "join", {"member": members["sue"]})
+    ok(s == 200, "sue joins", r)
+    agents, requests = {}, {}
+    for login in ("pat", "sue"):
+        a = agents[login] = an_agent_comes("on 0.5.1", accounts[login]["id"], token(login), members[login], f"{login}s-agent")
+        s, r = op(a["token"], "requestRights", {"profile": "tasks:reader", "roomId": root})
+        ok(s == 200, "it asks for a right", r)
+        requests[login] = r["request"]
+        s, r = op(token(login), "decide", {"request": requests[login], "result": "denied"})
+        ok(s == 200, f"{login} denies it", r)
+        s, r = op(token(login), "removeAgent", {"agent": a["agent"]})
+        ok(s == 200, f"{login} removes the agent", r)
+    s, r = op(token("pat"), "leave", {"member": members["pat"]})
+    ok(s == 200, "pat leaves", r)
+    for login in ("pat", "sue"):
+        ok(readable(token(login), [requests[login]]) == [requests[login]], f"0.5.1: {login} reads the request of the removed agent")
+    objects = {}
+    for i in [team, *members.values(), *requests.values(), *(a[k] for a in agents.values() for k in ("agent", "member"))]:
+        s, objects[i] = call("GET", f"/v1/objects/{i}", ADMIN)
+        ok(s == 200, "an object of the stock read", objects[i])
+    json.dump({"accounts": accounts, "members": members, "objects": objects, "assignments": assigned(), "requests": requests},
+              open(STATE, "w"), indent=1)
+    print(f"\n{checks} checks passed")
+    sys.exit(0)
+
+if MODE == "reading":
+    st = json.load(open(STATE))
+    unchanged(st, "case 112")
+    accounts, members, requests = st["accounts"], st["members"], st["requests"]
+    reads = lambda login: readable(accounts[login]["token"], [requests[login]]) == [requests[login]]
+    as_sponsor = lambda login: sorted(a["profile"] for a in assigned().values() if a["profile"].startswith("a2a:sponsor")
+                                      and (a.get("carrier") or a.get("holder")) == accounts[login]["id"])
+    # the upgrade ends no right by itself: who left before it goes on reading until an administrator releases the account
+    ok(as_sponsor("pat") == ["a2a:sponsor"] and reads("pat"), "case 112: pat, who left under 0.5.1, still reads the request", as_sponsor("pat"))
+    pat = accounts["pat"]["id"]
+    switch_off(pat)
+    s, r = op(ADMIN, "releaseAccount", {"account": pat})
+    ok(s == 200 and [m["member"] for m in r["members"]] == [members["pat"]], "case 112: the account is released", r)
+    switch_off(pat, False)
+    ok(as_sponsor("pat") == [] and not reads("pat"), "case 112: switched on again, it reads the request no more", as_sponsor("pat"))
+    ok(as_sponsor("sue") == ["a2a:sponsor", "a2a:sponsorReader"] and reads("sue"), "case 112: sue, who is still there, reads the other one", as_sponsor("sue"))
+    s, r = op(accounts["sue"]["token"], "leave", {"member": members["sue"]})
+    ok(s == 200 and as_sponsor("sue") == [] and not reads("sue"), "case 112: until sue leaves as well", r)
     print(f"\n{checks} checks passed")
     sys.exit(0)
 

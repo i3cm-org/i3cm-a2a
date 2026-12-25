@@ -2,7 +2,7 @@
 # The move of a tenant to the module 0.5 on kernel 0.13, with prebuilt programs only
 # (test/prebuild.sh): nothing is compiled here. The cases are listed in test/CASES.md.
 #
-#   PREBUILT=<dir> sh test/transition.sh [direct | interrupted | from-0.2 | from-0.3 | from-0.4]
+#   PREBUILT=<dir> sh test/transition.sh [direct | interrupted | from-0.2 | from-0.3 | from-0.4 | from-0.5]
 #
 # direct (the default; cases 23 to 27, 62 and 108): from the module 0.1 on kernel 0.11.
 # 1. starts the old kernel (old/i3cm-server, kernel 0.11.3) with the module 0.1.0 in a fresh
@@ -36,11 +36,17 @@
 # 2. the module 0.5 and tasks 0.8 on the same kernel: nothing of the stock has changed, the request is
 #    decided, and the members there send and answer cards (test/transition.py cards).
 #
-# from-0.4 (case 97): a tenant that runs the module 0.4.0 on kernel 0.13 with tasks 0.8, with an agent, a removed
+# from-0.4 (case 97): a tenant that runs the module 0.4.0 on kernel 0.13 with tasks 0.8.0-alpha.1, with an agent, a removed
 # agent and somebody who left.
 # 1. the stock with the module 0.4.0 (test/transition.py parted; needs OUT/prev4 of prebuild.sh);
 # 2. the module 0.5 on the same kernel: nothing of the stock has changed, and the accounts of those who are gone
 #    are released and deleted (test/transition.py release).
+#
+# from-0.5 (case 112): a tenant that runs the module 0.5.1 on kernel 0.13 with tasks 0.8.0-alpha.1, with two removed
+# agents, whose sponsors are one who left and one who is still there.
+# 1. the stock with the module 0.5.1 (test/transition.py sponsored; needs OUT/prev5 of prebuild.sh);
+# 2. the module 0.5.2 on the same kernel: nothing of the stock has changed, and what each sponsor still reads of
+#    the agents ends with a release and by leaving (test/transition.py reading).
 #
 # Each run needs a database of its own. Needs python3, curl and, for direct and interrupted, psql (see
 # test/lib.sh), and docker unless DATABASE_URL names an empty database for this test.
@@ -54,7 +60,7 @@ set -eu
 
 here=$(cd "$(dirname "$0")/.." && pwd)
 way=${1:-direct}
-case $way in direct | interrupted | from-0.2 | from-0.3 | from-0.4) ;; *) echo "unknown way $way" >&2; exit 2 ;; esac
+case $way in direct | interrupted | from-0.2 | from-0.3 | from-0.4 | from-0.5) ;; *) echo "unknown way $way" >&2; exit 2 ;; esac
 [ -n "${PREBUILT:-}" ] || { echo "PREBUILT names the output of test/prebuild.sh" >&2; exit 2; }
 pre=$(cd "$PREBUILT" && pwd)
 port=${PORT:-18814}
@@ -93,6 +99,7 @@ case $way in from-*)
   case $way in
     from-0.3) prev=$pre/prev stock=agents next=cards ;;
     from-0.4) prev=$pre/prev4 stock=parted next=release ;;
+    from-0.5) prev=$pre/prev5 stock=sponsored next=reading ;;
     *) prev= ;;
   esac
   if [ -n "$prev" ]; then
