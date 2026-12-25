@@ -6,7 +6,7 @@ Reading rights the module assigns itself, at the team and mailbox rooms it creat
 members invite others and bring in agents themselves. All of it goes through the kernel's REST API or its user
 interface; every API call carries `Authorization: Bearer <token>`.
 
-> **Requires kernel 0.13.0 and tasks 0.8.0-alpha.1.** Ask your operator what your instance runs
+> **Requires kernel 0.13.0-alpha.3 and tasks 0.8.0-alpha.1.** Ask your operator what your instance runs
 > (`GET /v1/modules` names the versions of the modules).
 
 ## Setting up a tenant
@@ -200,7 +200,7 @@ Rules for accounts:
 Assign only `a2a:founder` and `a2a:agentHost` yourself. Nobody but the carrier
 writes the module's objects: hooks refuse every other write with `422 a2a.read_only`, also one by
 a tenant administrator through the REST API, and sent messages are frozen
-([../developer/hooks.md](../developer/hooks.md)). Messages are never deleted.
+([../developer/hooks.md](../developer/hooks.md)). The same hooks refuse deleting a message, although the kernel would let an administrator delete a frozen object.
 
 ## The pages
 
@@ -245,9 +245,10 @@ id. Release works only for an account that is switched off.
 2. If another module runs the agent, such as one that manages a fleet of agents, let go of it there.
 3. Release the account, on the page "Agent accounts" or with
    `i3cm op a2a releaseAccount --param account=<id or login>`.
-4. See what the kernel would delete: `DELETE /v1/objects/<account id>?dry_run=true`. Then delete it: the same call
-   without `dry_run`. The page links to the account once it is released; there you see it, but the kernel's page
-   has no button to delete it. Rights the agent was granted end with the account.
+4. Delete the account. The page "Agent accounts" links to it once it is released ("Open the account and delete
+   it"). There, choose "Delete…" on the tab "Details": the kernel first shows what goes with the account; "Delete"
+   then deletes it. With the API: `DELETE /v1/objects/<account id>?dry_run=true` shows it, the same call without
+   `dry_run` deletes. Rights the agent was granted end with the account.
 
 **A person**
 

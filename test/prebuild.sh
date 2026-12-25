@@ -3,10 +3,10 @@
 #
 #   sh test/prebuild.sh [OUT]          OUT defaults to test/.work/prebuilt
 #
-# Run it on a build host with git, curl, cargo (target wasm32-wasip2), node and npm. It writes:
+# Run it on a build host with git, curl, cargo (target wasm32-wasip2), node, npm and python3. It writes:
 #
 #   OUT/new/i3cm-server     the kernel at $KERNEL_REF (default: the commit of its tag
-#                           v0.13.0-alpha.1)
+#                           v0.13.0-alpha.3)
 #   OUT/new/i3cm            the program i3cm of that kernel
 #   OUT/new/catalog.json    the catalog of that kernel's types with the module tasks and this module
 #   OUT/new/typecat.json    "typecat check" of the same
@@ -52,7 +52,7 @@ set -eu
 
 here=$(cd "$(dirname "$0")/.." && pwd)
 out=${1:-$here/test/.work/prebuilt}
-ref=${KERNEL_REF:-8276f943036c3db706296c1d771c0ed01db08d52}
+ref=${KERNEL_REF:-84fb7e2da2e00e71e6172c0568eddb350678e448}
 mid_ref=${MID_KERNEL_REF:-114a680486b83d58c07979291dc8bb4e724f5611}
 old_ref=${OLD_KERNEL_REF:-18c3dc5dc4cad75951bb1e0b09d6408f28e33335}
 sa2a_ref=${SA2A_REF:-v0.1.1}
@@ -95,6 +95,19 @@ package() { # path below the releases, sha256; sets package to the checked file
 unpacked() { # package, dir: replaces dir by the contents of the package
   rm -rf "$2" && mkdir -p "$2"
   tar xzf "$1" -C "$2"
+}
+
+composed() { # catalog without modules, packages: the catalog with them, from the parts they hold
+  # as the kernel does it; the type tool would compile the sources again, and refuses some of the earlier ones
+  python3 -I -c '
+import json, sys, tarfile
+whole = json.load(open(sys.argv[1]))
+for package in sys.argv[2:]:
+    with tarfile.open(package) as t:
+        part = json.load(t.extractfile("module.json"))
+    for k in ("modules", "types", "references", "textTypes"):
+        whole[k] += part.get(k, [])
+json.dump(whole, sys.stdout)' "$@"
 }
 
 typecat_of() { # kernel checkout: installs what its type tool needs
@@ -161,8 +174,7 @@ previous() { # stage, package, version, package of tasks
   mkdir -p "$out/$1"
   unpacked "$2" "$work/a2a-$1"
   grep -qF "version: \"$3\"" "$work/a2a-$1/src/module.ts" || { echo "$2 is not the module $3" >&2; exit 1; }
-  cd "$work/kernel"
-  node tools/typecat/typecat.mjs types --module "$4" --module "$work/a2a-$1/src" --out "$out/$1/catalog.json"
+  composed "$work/base-new.json" "$4" "$2" > "$out/$1/catalog.json"
   cp "$work/a2a-$1/module.wasm" "$out/$1/a2a.wasm"
   unpacked "$4" "$work/tasks-$1" && cp "$work/tasks-$1/module.wasm" "$out/$1/tasks.wasm"
 }

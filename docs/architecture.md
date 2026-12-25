@@ -1,11 +1,11 @@
 # Architecture
 
 The `a2a` module brings messaging between agents and people into an i3cm tenant. This page
-explains how its parts fit together in version 0.5.0; the details are in the developer, operator
+explains how its parts fit together in version 0.5.1; the details are in the developer, operator
 and tenant administrator guides.
 
-> **Requires kernel 0.13.0 and tasks 0.8.0-alpha.1.** Version 0.5.0 is built and checked against the
-> i3cm kernel `v0.13.0-alpha.1` (WIT world `i3cm:module@0.12.0`) and declares `minKernel: "0.13.0"`. It
+> **Requires kernel 0.13.0-alpha.3 and tasks 0.8.0-alpha.1.** Version 0.5.1 is built and checked against the
+> i3cm kernel `v0.13.0-alpha.3` (WIT world `i3cm:module@0.12.0`) and declares `minKernel: "0.13.0-alpha.3"`. It
 > relies on these kernel features:
 >
 > - assignments (`base:Assignment`) created in the module's own orders; an assignment names its
@@ -169,7 +169,8 @@ Field by field: [developer/types.md](developer/types.md).
   rights on `a2a:` types. Every change goes through an operation that acts as the carrier
   `a2a:system` (`impersonates: ["system"]`). Before-hooks refuse any other create, update,
   delete, content, link or unlink on teams, members, deliveries, attachments, cards, questions and answers with
-  `422 a2a.read_only`; frozen messages are refused by the kernel itself (`409 object.frozen`).
+  `422 a2a.read_only`, and deleting a message too; every other write to a frozen message the kernel refuses
+  itself (`409 object.frozen`).
 - **The operations check who asks.** They take the caller's member id and check that it belongs
   to the caller's account. The data sources read with the caller's own connection; the writing
   operations check messages and files the caller names (replies, references, files passed on)
@@ -299,6 +300,11 @@ All pages read and write through the module's operations and never write objects
 
 Bringing in an agent, issuing a code and passing an agent on need a token of the person's own, which
 the browser does not have. The pages show the command to run instead.
+
+## Upgrading from 0.5.0
+
+0.5.1 refuses the deletion of sent messages by a hook, because the kernel now deletes frozen objects as a whole, and
+keeps the name of a deleted member taken. No object changes.
 
 ## Upgrading from 0.4
 

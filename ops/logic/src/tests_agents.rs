@@ -1459,13 +1459,15 @@ fn a_task_somebody_attached_to_an_object_of_the_module_can_be_written() {
         let attach = json!([{ "op": "attach", "id": id, "type": TASK, "values": late }]);
         if id == delivery {
             // nobody puts anything on a delivery any more; before version 0.4 it was possible
-            refusal(by_worker(attach), "a2a.read_only");
+            refusal(w.borrow_mut().apply_as(&h.admin, &attach), "a2a.read_only");
+            // a worker reads nothing there, so the kernel tells it nothing
+            refusal(by_worker(attach), "object.not_found");
             let mut w = w.borrow_mut();
             let o = w.objs.get_mut(id).unwrap();
             o.types.push(TASK.into());
             o.attrs.extend(late.as_object().unwrap().clone());
         } else {
-            by_worker(attach).unwrap();
+            w.borrow_mut().apply_as(&h.admin, &attach).unwrap();
         }
         by_worker(json!([
             { "op": "link", "reference": "tasks:Task.assignees", "from": id, "to": h.c.bob },
@@ -1566,11 +1568,11 @@ fn the_guard_knows_the_attributes_of_the_hooked_types() {
 fn a_task_at_a_removed_agent_whose_account_is_on_again_can_be_written() {
     let h = hosted().joined();
     let w = &h.c.w;
-    let by_worker = |ops: Value| {
-        w.borrow_mut().apply_as("tasks", &ops).unwrap();
+    let by = |who: &str, ops: Value| {
+        w.borrow_mut().apply_as(who, &ops).unwrap();
         finish(w)
     };
-    by_worker(json!([
+    by(&h.admin, json!([
         { "op": "attach", "id": h.member, "type": TASK, "values": { "subject": "late", "status": "open" } },
         { "op": "link", "reference": "tasks:Task.assignees", "from": h.member, "to": h.c.bob },
     ]))
@@ -1584,7 +1586,7 @@ fn a_task_at_a_removed_agent_whose_account_is_on_again_can_be_written() {
         .insert("deactivated".into(), json!(false));
     let escalated =
         json!([{ "op": "update", "id": h.member, "types": { TASK: { "escalatedAt": "x" } } }]);
-    by_worker(escalated).unwrap();
+    by("tasks", escalated).unwrap();
     assert_eq!(h.attr(&h.member, "escalatedAt"), "x");
     // what the module itself writes there is checked as before
     forced(

@@ -1,4 +1,4 @@
-import { ns, indexed, unique, texts, hasContent, partOf, inheritsRights, autoFreeze, requires, Ref, DateTime, Enum, Int } from "@i3cm/lib";
+import { ns, indexed, unique, identifying, texts, hasContent, partOf, inheritsRights, autoFreeze, requires, Ref, DateTime, Enum, Int } from "@i3cm/lib";
 import { Account, AgentAccount } from "@i3cm/base";
 
 /** A team: members that write to each other. Member names are unique per team. */
@@ -17,8 +17,9 @@ export class Team {
 @ns("a2a")
 export class Member {
   @indexed name!: string;
-  /** `<team key>/<name key>`, unique in the tenant. Set by the module. */
-  @unique key!: string;
+  /** `<team key>/<name key>`, unique in the tenant. Set by the module. A name stays taken for good, also
+   * when somebody deletes the member past the hooks of the module. */
+  @unique @identifying key!: string;
   /** `invited` until the account joins, `active` while it takes part, `left` afterwards. */
   @indexed state!: Enum<"invited" | "active" | "left">;
   /** Unique in the tenant: `agent:<account>` for the active member of an agent account (so a

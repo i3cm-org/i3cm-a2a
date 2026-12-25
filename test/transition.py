@@ -596,9 +596,10 @@ if MODE == "agents":
     s, r = op(token("sue"), "inbox", {"member": members["sue"], "limit": 1})
     ok(s == 200 and len(r["entries"]) == 1, "sue has the message", r)
     delivery = r["entries"][0]["delivery"]
-    s, r = call("POST", "/v1/orders", token("wes"), {"ops": [
+    # an administrator: since 0.13.0-alpha.2 the kernel lets nobody attach where they do not read, as a worker here
+    s, r = call("POST", "/v1/orders", ADMIN, {"ops": [
         {"op": "attach", "id": delivery, "type": "tasks:Task", "values": {"subject": "late", "status": "open"}}]})
-    ok(s == 200, "0.3: a worker puts a task on the delivery", r)
+    ok(s == 200, "0.3: an administrator puts a task on the delivery", r)
     objects = {}
     for i in [*ids, hello, delivery]:
         s, objects[i] = call("GET", f"/v1/objects/{i}", ADMIN)
@@ -624,9 +625,10 @@ if MODE == "cards":
     ok(s == 200 and len(r["entries"]) == 1, "case 96: the request of 0.3 waits for its sponsor", r)
     s, r = op(token("pat"), "decide", {"request": r["entries"][0]["request"], "result": "denied"})
     ok(s == 200, "case 96: who decides it", r)
-    s, r = call("POST", "/v1/orders", token("wes"), {"ops": [
-        {"op": "attach", "id": st["delivery"], "type": "tasks:Task", "values": {"subject": "late", "status": "open"}}]})
-    ok(s >= 400 and r.get("error_id") == "a2a.read_only", "case 96: and puts none there any more", r)
+    for t, why in ((ADMIN, "a2a.read_only"), (token("wes"), "object.not_found")):
+        s, r = call("POST", "/v1/orders", t, {"ops": [
+            {"op": "attach", "id": st["delivery"], "type": "tasks:Task", "values": {"subject": "late", "status": "open"}}]})
+        ok(s >= 400 and r.get("error_id") == why, f"case 96: and nobody puts one there any more ({why})", r)
     s, card = op(agent["token"], "sendCard", {"member": agent["member"], "to": "sue", "subject": "First", "key": "C-1", "kind": "question", "questions": [
         {"question": "Go?", "background": "All is ready.", "example": "As last week.", "options": ["yes", "no"], "recommendation": "yes"}]})
     ok(s == 200, "case 96: the agent of 0.3 sends a card with its old token", card)

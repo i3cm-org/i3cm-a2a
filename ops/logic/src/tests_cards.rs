@@ -1415,6 +1415,8 @@ fn nobody_writes_past_the_operations() {
         json!({ "op": "create", "ref": "x", "room": "a2a", "types": { QUESTION: {} } }),
         json!({ "op": "create", "ref": "x", "room": "a2a", "types": { ANSWER: {} } }),
         json!({ "op": "attach", "id": plain["message_id"], "type": CARD, "values": {} }),
+        json!({ "op": "delete", "id": id }),
+        json!({ "op": "delete", "id": plain["message_id"] }),
     ] {
         let before = w.borrow().clone();
         for who in [&h.c.alice, &h.admin] {
@@ -1422,6 +1424,19 @@ fn nobody_writes_past_the_operations() {
             refusal(r, "a2a.read_only");
         }
         *w.borrow_mut() = before;
+    }
+    // who does not read an object learns nothing of it: the kernel looks at that first
+    let nobody = w.borrow_mut().person("nobody");
+    for op in [
+        json!({ "op": "update", "id": d, "types": { DELIVERY: { "state": "handled" } } }),
+        json!({ "op": "detach", "id": d, "type": TASK }),
+        json!({ "op": "attach", "id": d, "type": "tasks:Deadline", "values": {} }),
+        json!({ "op": "unlink", "id": d, "end": "recipient" }),
+        json!({ "op": "freeze", "id": d }),
+        json!({ "op": "delete", "id": id }),
+    ] {
+        let r = w.borrow_mut().apply_as(&nobody, &json!([op]));
+        refusal(r, "object.not_found");
     }
     // the module's own account cannot make a sent message a card, nor add a question to one
     let attach = json!([{ "op": "attach", "id": plain["message_id"], "type": CARD, "values": {} }]);
@@ -1520,6 +1535,9 @@ fn the_module_declares_the_hooks_of_cards() {
         before(DELIVERY, on, None);
     }
     before("a2a:Member", "freeze", None);
+    // the kernel deletes a frozen object as a whole
+    before("a2a:Message", "delete", None);
+    before("a2a:Attachment", "delete", None);
     // every reference of these types
     for t in [CARD, QUESTION, ANSWER, DELIVERY, "a2a:Message"] {
         let class = format!("export class {} {{", t.strip_prefix("a2a:").unwrap());

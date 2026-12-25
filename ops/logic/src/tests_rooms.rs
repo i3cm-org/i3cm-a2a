@@ -421,6 +421,21 @@ fn other_refusals_of_the_kernel_stay_what_they_are() {
 }
 
 #[test]
+fn a_name_a_deleted_member_holds_stays_taken() {
+    let (c, _, _) = with_dora("{}");
+    let taken = json!({ "error_id": "value.not_unique", "params": { "attribute": "key", "deleted": true } });
+    let held = json!({ "error_id": "value.not_unique", "params": { "constraint": "slot" } });
+    for (kernel, id) in [(taken, "a2a.name_taken"), (held, "a2a.already_in_team")] {
+        let next = c.w.borrow().orders + 1;
+        c.w.borrow_mut().crash_at = Some(next);
+        c.w.borrow_mut().crash_with = Some(kernel.to_string());
+        let p = json!({ "member": c.m_alice, "account": "dora", "name": "gone", "mission": "m" });
+        let e = run(&c.w, &c.alice, invite, p).unwrap_err();
+        assert!(e.contains(id), "{e}");
+    }
+}
+
+#[test]
 fn a_delegated_founder_gets_no_team_and_nothing_stays() {
     for id in ["grant.reserved", "rights.denied"] {
         let mut world = World::new();

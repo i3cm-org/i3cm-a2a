@@ -637,6 +637,25 @@ impl World {
                 .contains(&(account.to_string(), room.to_string()))
     }
 
+    /// Like the kernel, before rights, hooks and the state of an object: who does not read it gets the
+    /// answer for an unknown id. An administrator reads everything, whoever may end an assignment may
+    /// name it, an object made in the same order is the caller's, and the account of `tasks` its tasks, and a
+    /// worker, of the module's objects, what carries a task.
+    fn found(&self, by: &str, id: &str, local: &BTreeMap<String, String>) -> Result<(), String> {
+        let grants = |id: &str| {
+            self.is(id, "base:Assignment") && self.may_grant(by, &self.objs[id].rooms[0])
+        };
+        let all = by == self.carrier || by == TASKS || self.admins.contains(by);
+        let ours = |o: &Obj| o.types.iter().any(|t| t.starts_with("a2a:"));
+        let task = by == WORKER && (self.is(id, TASK) || !self.objs.get(id).is_some_and(ours));
+        let named =
+            all || task || local.values().any(|x| x == id) || grants(id) || self.reads(by, id);
+        if !self.objs.contains_key(id) || !named {
+            return Err(err("object.not_found"));
+        }
+        Ok(())
+    }
+
     /// What the module's before-hook and the kernel's rights refuse at the module's types and at
     /// assignments; the task part of a request is open to others.
     fn refuse(&self, by: &str, op: &str, t: &str, id: &str) -> Result<(), String> {
@@ -800,6 +819,7 @@ impl World {
                 }
                 "update" => {
                     let id = self.resolve(local, &s("id"));
+                    self.found(by, &id, local)?;
                     self.frozen_check(&id)?;
                     // like the kernel: an update runs the hooks of every type of the object
                     let types = self.objs.get(&id).map(|o| o.types.clone());
@@ -829,6 +849,7 @@ impl World {
                 "attach" => {
                     let id = self.resolve(local, &s("id"));
                     let t = s("type");
+                    self.found(by, &id, local)?;
                     self.refuse(by, "attach", &t, &id)?;
                     self.frozen_check(&id)?;
                     let o = self
@@ -849,6 +870,7 @@ impl World {
                 "detach" => {
                     let id = self.resolve(local, &s("id"));
                     let t = s("type");
+                    self.found(by, &id, local)?;
                     self.refuse(by, "detach", &t, &id)?;
                     self.frozen_check(&id)?;
                     // like the kernel: a type whose ends still hold links does not come off
@@ -877,11 +899,13 @@ impl World {
                 }
                 "text" => {
                     let id = self.resolve(local, &s("id"));
+                    self.found(by, &id, local)?;
                     self.frozen_check(&id)?;
                     self.objs.get_mut(&id).unwrap().text = Some(s("content"));
                 }
                 "content" => {
                     let id = self.resolve(local, &s("id"));
+                    self.found(by, &id, local)?;
                     self.frozen_check(&id)?;
                     let t = s("ticket");
                     if !t.starts_with("tk_") || self.used_tickets.contains(&t) {
@@ -902,6 +926,7 @@ impl World {
                         return Err(err("order.unknown_ref"));
                     }
                     let id = self.resolve(local, &s("id"));
+                    self.found(by, &id, local)?;
                     let room = self.resolve(local, &s("room"));
                     let from = op
                         .get("from")
@@ -944,6 +969,11 @@ impl World {
                     let from = self.resolve(local, &s("from"));
                     let to = self.resolve(local, &s("to"));
                     let reference = s("reference");
+                    self.found(by, &from, local)?;
+                    // not at the account an assignment is for
+                    if reference != "base:Assignment.holder" {
+                        self.found(by, &to, local)?;
+                    }
                     if reference.starts_with("a2a:") {
                         self.frozen_check(&from)?;
                     }
@@ -973,6 +1003,7 @@ impl World {
                 }
                 "unlink" => {
                     let id = self.resolve(local, &s("id"));
+                    self.found(by, &id, local)?;
                     self.frozen_check(&id)?;
                     let end = s("end");
                     let o = self.objs.get(&id).ok_or_else(|| err("object.not_found"))?;
@@ -1007,19 +1038,29 @@ impl World {
                 }
                 "delete" => {
                     let id = self.resolve(local, &s("id"));
-                    self.frozen_check(&id)?;
-                    let o = self.objs.get(&id).ok_or_else(|| err("object.not_found"))?;
+                    self.found(by, &id, local)?;
+                    let o = &self.objs[&id];
                     if self.is(&id, "base:Assignment") && !self.may_grant(by, &o.rooms[0]) {
-                        // a refusal at an object the caller does not read tells nothing of it
-                        let reads = self.reads(by, &id);
-                        return Err(err(if reads {
-                            "rights.denied"
-                        } else {
-                            "object.not_found"
-                        }));
+                        return Err(err("rights.denied"));
                     }
                     for t in o.types.clone() {
                         self.refuse(by, "delete", &t, &id)?;
+                    }
+                    // like the kernel: a frozen object goes as a whole with its parts, a part of a
+                    // frozen whole not on its own
+                    if self.is_part(&id) {
+                        self.frozen_check(&id)?;
+                    }
+                    let parts: Vec<String> = self
+                        .links
+                        .iter()
+                        .filter(|l| l.to == id && self.is_part(&l.from))
+                        .filter(|l| forward(&l.reference) == "message")
+                        .map(|l| l.from.clone())
+                        .collect();
+                    for p in &parts {
+                        self.objs.remove(p);
+                        self.links.retain(|l| l.from != *p && l.to != *p);
                     }
                     self.wrote(by, &id, "delete", written);
                     let types = self.objs.remove(&id).unwrap().types;
@@ -1032,7 +1073,8 @@ impl World {
                 }
                 "freeze" => {
                     let id = self.resolve(local, &s("id"));
-                    let o = self.objs.get(&id).ok_or_else(|| err("object.not_found"))?;
+                    self.found(by, &id, local)?;
+                    let o = &self.objs[&id];
                     for t in &o.types {
                         self.refuse(by, "freeze", t, &id)?;
                     }

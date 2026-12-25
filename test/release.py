@@ -627,6 +627,8 @@ contest(107, "two joins", two_joins)
 contest(107, "a request and the removal of the agent", request_and_removal)
 contest(107, "a transfer and the leaving of the new sponsor", transfer_and_leaving)
 contest(107, "a new code and the transfer of the agent", code_and_transfer)
+s, r = call("GET", "/v1/types/a2a:Member/objects?where=@a2a:unbound&limit=500", ADMIN)
+ok(s == 200 and r == [], "case 110: after all of it no member that has not left is without an account", r)
 
 # --- case 99, continued: the last sponsor leaves
 done(ADMIN, "transferSponsor", {"agent": robot["agent"], "sponsor": sue_acc}, "robot passes to sue")

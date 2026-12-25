@@ -489,14 +489,16 @@ ok(s == 200, "another late task of the tenant", r)
 late = r["created"]["t"]
 # an administrator may put a task on other objects of the module too: one of them would stop the run for the
 # tenant. Not on a delivery: a card's task belongs there (test/cards.py). Since 0.7.0-alpha.12 `tasks` refuses
-# whoever may not write the whole object
-refused(order(WES, [{"op": "attach", "id": delivery, "type": "tasks:Task", "values": {"subject": "late", "status": "open"}}]), "a2a.read_only",
-        "case 69: nobody puts a task on a delivery")
+# whoever may not write the whole object, and since 0.13.0-alpha.2 the kernel answers a worker, who reads only what
+# carries a task, before any hook runs
+for who, token, why in (("a worker", WES, "object.not_found"), ("an administrator", ADMIN, "a2a.read_only")):
+    refused(order(token, [{"op": "attach", "id": delivery, "type": "tasks:Task", "values": {"subject": "late", "status": "open"}}]), why,
+            f"case 69: {who} puts no task on a delivery")
 carrying = {"a member": bot["member"], "a team": team}
 for what, oid in carrying.items():
     attach = [{"op": "attach", "id": oid, "type": "tasks:Task", "values": {"subject": "late", "status": "open", "due": "2020-01-01T00:00:00Z"}},
               {"op": "link", "reference": "tasks:Task.assignees", "from": oid, "to": wes_acc}]
-    refused(order(WES, attach), "tasks.part_reserved", f"case 69: a worker attaches none to {what}")
+    refused(order(WES, attach), "object.not_found", f"case 69: a worker attaches none to {what}")
     s, r = order(ADMIN, attach)
     ok(s == 200, f"case 69: an administrator attaches a late task to {what}", r)
 s, r = call("POST", "/v1/modules/tasks/schedules/escalate/run", ADMIN, {})

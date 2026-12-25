@@ -1,5 +1,41 @@
 # Changelog
 
+## 0.5.1 (2026-12-25)
+
+For the kernel 0.13.0-alpha.3. No object changes with the upgrade.
+
+### Fixed
+
+- **Nobody deletes a sent message.** Since 0.13.0-alpha.2 the kernel deletes a frozen object as a whole, for whoever
+  holds `delete`; before, it refused. A message with deliveries stays all the same, because each delivery needs it
+  (`integrity.violated`), and a card has had its own hook since 0.4.0. But with an earlier version of this module a
+  tenant administrator can delete a message that reached nobody there. A before-hook refuses all of it now, also for attachments
+  (`422 a2a.read_only`).
+- **The name of a member stays taken** if the member is deleted past the module's hooks: since 0.13.0-alpha.2 the
+  kernel frees the unique values of deleted objects. `Member.key` is `@identifying`; `invite`, `addAgent` and
+  `createTeam` answer `a2a.name_taken`.
+
+### Changed
+
+- **Requires the kernel 0.13.0-alpha.3** (`minKernel: "0.13.0-alpha.3"`). The WIT world and the `tasks` needed stay the
+  same. An older kernel (0.12, 0.13.0-alpha.1) does not load the package (`module.bad_part`), and the earlier package,
+  which it has replaced, does not run there any more either.
+- Deleting a sent message answers `422 a2a.read_only` instead of `409 object.frozen`; changing one still answers
+  `409 object.frozen`.
+- "Mailbox and teams" and "My agents" have icons, which the kernel's type tool requires of work pages.
+- "Agent accounts": the link at a released agent says "Open the account and delete it" again, because the kernel's
+  page of an object can delete it now.
+
+### Notes
+
+- **For tests only.** The kernel 0.13.0-alpha.3 has the security fixes of 0.12.10 that 0.13.0-alpha.1 lacked, which
+  the notes of 0.3.0 to 0.5.0 warned of. It is still a pre-release: in production stay with 0.2.0 on the kernel 0.12.
+- The released packages 0.3.0 to 0.5.0 load on the kernel 0.13.0-alpha.3. Upgrade the kernel first, then this module
+  soon after.
+- Who does not read an object gets the kernel's `object.not_found` for a write to it, where the hooks of this module
+  used to answer `a2a.read_only`.
+- The image of the kernel `v0.13.0-alpha.3` still brings `tasks` 0.6.0: install 0.8.0-alpha.1 or later with it.
+
 ## 0.5.0 (2026-12-25)
 
 Accounts can be released and then deleted. On the same kernel and with the same `tasks` as 0.4.0.
