@@ -22,7 +22,7 @@ clients are to reach the tenants. Tenants activate the module themselves
 
 > **Requires kernel 0.13.0-alpha.3.** Module 0.5.1 is built and checked against the kernel `v0.13.0-alpha.3`. It
 > relies on agent accounts that a module makes for a person, on operations only for people and on
-> transaction hooks, and refuses the deletion of frozen messages, which kernels since 0.13.0-alpha.2 would allow.
+> transaction hooks, and is built for how the kernel deletes objects since 0.13.0-alpha.2.
 > An older kernel does not load the package: `GET /v1/modules` on the kernel 0.12 or 0.13.0-alpha.1 shows
 > `a2a` with `loaded: false` and the error `module.bad_part`. The package has replaced the one before it,
 > so the earlier module does not run there any more either, and tenants are without `a2a`; their data stays.
@@ -99,9 +99,9 @@ entry too ([gateway.md](gateway.md#redeeming-agents-codes)). Codes and tokens ar
 1. Upgrade the kernel to 0.13.0-alpha.3 or later and follow its own upgrade notes. The modules 0.3.0, 0.4.0 and 0.5.0
    load on it. The package 0.5.1 does not load on an older kernel, so install it together with the
    kernel or after it, not before.
-2. Install the module package 0.5.1 soon: from the kernel 0.13.0-alpha.2 on, whoever holds `delete`, such as a
-   tenant administrator, can delete sent messages as long as an earlier version of the module runs. The module
-   sync adds two hooks and an index; no object of your tenants changes.
+2. Install the module package 0.5.1. With an earlier version of the module a tenant administrator can delete a
+   message that reached nobody on this kernel. The module sync adds two hooks and an index; no object of your
+   tenants changes.
 3. Upgrade the gateway to 0.5.1. Only its version changes.
 
 ## Upgrading from 0.4

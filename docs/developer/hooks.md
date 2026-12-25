@@ -13,7 +13,10 @@ holds, with `409 object.frozen` — also for a tenant administrator. No hook of 
 involved. Deliveries are not frozen.
 
 Deleting is different: the kernel deletes a frozen object as a whole, with its parts, for whoever holds `delete`,
-as a tenant administrator does. The before-hook refuses that with `422 a2a.read_only`, also in a dry run.
+as a tenant administrator does. A delivery needs its message and would stop that, but a message that reached nobody
+has none. The before-hook refuses it for every message with `422 a2a.read_only`, also in a dry run.
+
+Whoever does not read an object learns nothing of it: the kernel answers `404 object.not_found` before any hook runs.
 
 ## Before-hooks
 

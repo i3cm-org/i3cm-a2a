@@ -639,14 +639,17 @@ impl World {
 
     /// Like the kernel, before rights, hooks and the state of an object: who does not read it gets the
     /// answer for an unknown id. An administrator reads everything, whoever may end an assignment may
-    /// name it, an object made in the same order is the caller's, and what `tasks` and a worker name
-    /// are tasks, which they read.
+    /// name it, an object made in the same order is the caller's, and the account of `tasks` its tasks, and a
+    /// worker, of the module's objects, what carries a task.
     fn found(&self, by: &str, id: &str, local: &BTreeMap<String, String>) -> Result<(), String> {
         let grants = |id: &str| {
             self.is(id, "base:Assignment") && self.may_grant(by, &self.objs[id].rooms[0])
         };
-        let all = by == self.carrier || by == TASKS || by == WORKER || self.admins.contains(by);
-        let named = all || local.values().any(|x| x == id) || grants(id) || self.reads(by, id);
+        let all = by == self.carrier || by == TASKS || self.admins.contains(by);
+        let ours = |o: &Obj| o.types.iter().any(|t| t.starts_with("a2a:"));
+        let task = by == WORKER && (self.is(id, TASK) || !self.objs.get(id).is_some_and(ours));
+        let named =
+            all || task || local.values().any(|x| x == id) || grants(id) || self.reads(by, id);
         if !self.objs.contains_key(id) || !named {
             return Err(err("object.not_found"));
         }

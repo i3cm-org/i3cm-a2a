@@ -396,7 +396,9 @@ late = {"subject": "late", "status": "open", "due": "2020-01-01T00:00:00Z"}
 for who, token in (("a worker", WES), ("an administrator", ADMIN)):
     refused(call("POST", "/v1/modules/tasks/ops/complete", token, {"id": delivery}), "tasks.status_reserved", f"case 90: {who} does not complete the task")
     refused(call("DELETE", f"/v1/objects/{delivery}/types/tasks:Task", token), "a2a.read_only", f"case 90: {who} does not take it off")
-    refused(order(token, [{"op": "attach", "id": plain, "type": "tasks:Task", "values": late}]), "a2a.read_only", f"case 90: {who} puts none on a delivery")
+    # a worker reads only what carries a task: the kernel says so before the module's hook runs
+    refused(order(token, [{"op": "attach", "id": plain, "type": "tasks:Task", "values": late}]), "object.not_found" if token == WES else "a2a.read_only",
+            f"case 90: {who} puts none on a delivery")
     # with the role the module finds its tasks: without it the card would leave the open ones
     for role in (None, "a2a:sponsor"):
         refused(call("PATCH", f"/v1/objects/{delivery}", token, {"types": {"tasks:Task": {"role": role}}}), "a2a.read_only", f"case 90: {who} does not set its role to {role}")
