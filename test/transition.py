@@ -1,4 +1,4 @@
-"""The move of a tenant to the module 0.4 (kernel 0.13): cases 23 to 27, 62, 76, 77 and 96
+"""The move of a tenant to the module 0.5 (kernel 0.13): cases 23 to 27, 62, 76, 77, 96, 97 and 108
 (test/CASES.md).
 
 Usage:
@@ -7,16 +7,18 @@ Usage:
   transition.py cut CHECK_JSON IN_A2A                     after the first "--apply" was killed
   transition.py sections SECTIONS FIRST APPLY_JSON        the sections of the upgrade hook
   transition.py after CHECK_JSON                          "upgrade-012" after "--apply"
-  transition.py verify BASE_URL TENANT_JSON STATE_JSON    the tenant on kernel 0.13 with 0.4
-  transition.py refused BASE_URL TENANT_JSON              kernel 0.12 with the module 0.4 in place
+  transition.py verify BASE_URL TENANT_JSON STATE_JSON    the tenant on kernel 0.13 with 0.5
+  transition.py refused BASE_URL TENANT_JSON              kernel 0.12 with the module 0.5 in place
   transition.py stock BASE_URL TENANT_JSON STATE_JSON     stock with the module 0.2, on kernel 0.12
-  transition.py old-tasks BASE_URL TENANT_JSON STATE_JSON that stock on 0.4, with tasks 0.6.0
-  transition.py finished BASE_URL TENANT_JSON STATE_JSON  the same with the tasks module 0.4 needs
+  transition.py old-tasks BASE_URL TENANT_JSON STATE_JSON that stock on 0.5, with tasks 0.6.0
+  transition.py finished BASE_URL TENANT_JSON STATE_JSON  the same with the tasks module 0.5 needs
   transition.py agents BASE_URL TENANT_JSON STATE_JSON    stock with the module 0.3, on kernel 0.13
-  transition.py cards BASE_URL TENANT_JSON STATE_JSON     that stock on 0.4
+  transition.py cards BASE_URL TENANT_JSON STATE_JSON     that stock on 0.5
+  transition.py parted BASE_URL TENANT_JSON STATE_JSON    stock with the module 0.4, on kernel 0.13
+  transition.py release BASE_URL TENANT_JSON STATE_JSON   that stock on 0.5
 
 `prepare` writes STATE_JSON: accounts with their tokens, the objects, and what each account
-reads. `verify` reads the same objects again with the same tokens. `stock` and `agents` write the objects as
+reads. `verify` reads the same objects again with the same tokens. `stock`, `agents` and `parted` write the objects as
 an administrator reads them, with their versions, and the assignments. Standard library only; exits
 1 at the first failed check.
 """
@@ -177,6 +179,11 @@ def new_account(root, login, person=False):
     tok = r.get("token", {}).get("token") if isinstance(r.get("token"), dict) else r.get("token")
     ok(tok is not None, f"token for {login}", None)
     return acc, tok
+
+
+def switch_off(acc):
+    s, r = call("PATCH", f"/v1/objects/{acc}", ADMIN, {"types": {"base:Account": {"deactivated": True}}})
+    ok(s == 200, "an account is switched off", r)
 
 
 def assigned():
@@ -414,7 +421,7 @@ if MODE == "verify":
     ok(readable(acc["dave"]["token"], [st["teams"]["Crew"]]) == [], "case 23: the invited dave no longer reads the team")
     ok(readable(acc["eve"]["token"], [st["teams"]["Crew"]]) == [], "case 23: eve, who left, no longer reads the team")
     ok(readable(acc["dave"]["token"], [st["members"]["dave"]]) == [st["members"]["dave"]], "case 23: dave reads his own member")
-    expect_reads(st, "0.4")
+    expect_reads(st, "0.5")
 
     def obj(i, token=ADMIN):
         s, o = call("GET", f"/v1/objects/{i}", token)
@@ -466,7 +473,7 @@ if MODE == "verify":
     ok(s == 200 and "next" in r, "case 27: bob takes a new head", r)
     head = r["next"]
     s, r = op(acc["alice"]["token"], "send", {"member": st["members"]["alice"], "to": ["bob"], "subject": "after", "body": "x"})
-    ok(s == 200, "alice sends with her old token on 0.4", r)
+    ok(s == 200, "alice sends with her old token on 0.5", r)
     s, r = call("GET", f"/v1/filters/a2a:inbox/events?after={head}&wait=10", acc["bob"]["token"])
     ok(s == 200 and any(e["kind"] == "enter" for e in r.get("events", [])), "case 27: bob is woken from the new head", r)
     s, r = op(acc["gus"]["token"], "message", {"id": st["messages"]["big"]})
@@ -476,6 +483,17 @@ if MODE == "verify":
     agent = an_agent_comes("after 0.1", acc["pat"]["id"], acc["pat"]["token"], st["members"]["pat"], "pats-agent")
     s, r = op(agent["token"], "requestRights", {"profile": "tasks:reader", "roomId": rooms["root"]})
     ok(s == 200, "case 76: its request for rights goes", r)
+
+    # case 108: 0.1 bound messages and deliveries to accounts; the upgrade left none of these links
+    eve = acc["eve"]["id"]
+    switch_off(eve)
+    s, r = op(ADMIN, "releaseAccount", {"account": eve})
+    ok(s == 200 and [m["member"] for m in r["members"]] == [st["members"]["eve"]], "case 108: an account that left under 0.1 is released", r)
+    ok(r["old_links"] == 0 and r["held_by_frozen"] == 0, "case 108: 0.1 left no link of a message or a delivery to it", r)
+    s, r = call("DELETE", f"/v1/objects/{eve}", ADMIN)
+    ok(s == 200, "case 108: and it is deleted", r)
+    s, r = op(acc["carol"]["token"], "message", {"id": st["messages"]["eve to all"]})
+    ok(s == 200 and r["sender_name"] == "eve", "case 108: its mail stays readable, with the name", r)
     print(f"\n{checks} checks passed")
     sys.exit(0)
 
@@ -489,7 +507,7 @@ if MODE == "refused":
     e = (m or {}).get("loadError") or {}
     ok(m is not None and m.get("loaded") is False and m.get("active") is False and e.get("error_id") == "module.bad_part"
        and "a version of the module made for kernel 0.12.6" in e.get("hint", ""),
-       "case 77: a kernel 0.12 leaves the module 0.4 out, as made for a later kernel (module.bad_part)", m or r)
+       "case 77: a kernel 0.12 leaves the module 0.5 out, as made for a later kernel (module.bad_part)", m or r)
     print(f"\n{checks} checks passed")
     sys.exit(0)
 
@@ -622,6 +640,86 @@ if MODE == "cards":
     ok(s == 200 and any(p["type"] == "tasks:Task" for p in o["parts"]), "case 96: sue reads the task at it with the right of 0.3", o)
     s, r = op(token("sue"), "answer", {"card": card["message_id"], "answers": [{"question": "1", "choice": "yes"}]})
     ok(s == 200 and r["state"] == "answered", "case 96: and answers", r)
+    print(f"\n{checks} checks passed")
+    sys.exit(0)
+
+if MODE == "parted":
+    s, r = call("POST", "/v1/modules/a2a/activate", ADMIN, {})
+    ok(s == 200, "module 0.4 activated", r)
+    root = rooms_by_name()["root"]
+    accounts = {login: dict(zip(("id", "token"), new_account(root, login, True))) for login in ("pat", "sue", "dan")}
+    token = lambda login: accounts[login]["token"]
+    s, r = op(ADMIN, "createTeam", {"name": "Crew", "memberName": "pat", "account": "pat"})
+    ok(s == 200, "team Crew for pat", r)
+    team, members = r["team"], {"pat": r["member"]}
+    for login in ("pat", "sue", "dan"):
+        if login != "pat":
+            s, r = op(token("pat"), "invite", {"member": members["pat"], "name": login, "mission": "m", "account": login})
+            ok(s == 200, f"pat invites {login}", r)
+            members[login] = r["member"]
+        s, r = op(token(login), "join", {"member": members[login]})
+        ok(s == 200, f"{login} joins", r)
+    gone = an_agent_comes("on 0.4", accounts["pat"]["id"], token("pat"), members["pat"], "gone")
+    s, stays = op(token("pat"), "addAgent", {"member": members["pat"], "name": "stays"})
+    ok(s == 200, "pat brings a second agent", None if s == 200 else stays)
+    s, r = call("POST", "/v1/invitations/redeem", None, {"secret": stays.pop("code")}, headers={"X-I3cm-Request": "1"})
+    ok(s == 200 and r.get("token"), "it redeems its code", None if s == 200 else r)
+    stays["token"] = r["token"]
+    s, r = op(stays["token"], "join", {"member": stays["member"]})
+    ok(s == 200, "it joins", r)
+    card = {"to": "sue", "subject": "First", "key": "C-1", "kind": "question", "questions": [
+        {"question": "Go?", "background": "All is ready.", "example": "As last week.", "options": ["yes", "no"], "recommendation": "yes"}]}
+    cards = {}
+    for name, tok, m in (("gone", gone["token"], gone["member"]), ("stays", stays["token"], stays["member"]), ("dan", token("dan"), members["dan"])):
+        s, r = op(tok, "sendCard", {"member": m, **card})
+        ok(s == 200, f"{name} asks sue", r)
+        cards[name] = r["message_id"]
+    ids = [team, gone["agent"], gone["member"], stays["agent"], stays["member"], *members.values(), *cards.values()]
+    for c in cards.values():
+        s, r = op(token("sue"), "card", {"id": c})
+        ok(s == 200, "sue reads the card", r)
+        ids.append(r["delivery"]["id"])
+    s, r = op(token("pat"), "removeAgent", {"agent": gone["agent"]})
+    ok(s == 200, "pat removes an agent", r)
+    s, r = op(token("dan"), "leave", {"member": members["dan"]})
+    ok(s == 200, "dan leaves", r)
+    objects = {}
+    for i in ids:
+        s, objects[i] = call("GET", f"/v1/objects/{i}", ADMIN)
+        ok(s == 200, "an object of the stock read", objects[i])
+    json.dump({"accounts": accounts, "members": members, "objects": objects, "assignments": assigned(), "cards": cards,
+               "gone": gone, "stays": stays}, open(STATE, "w"), indent=1)
+    print(f"\n{checks} checks passed")
+    sys.exit(0)
+
+if MODE == "release":
+    st = json.load(open(STATE))
+    unchanged(st, "case 97")
+    gone, stays, members, cards = st["gone"], st["stays"], st["members"], st["cards"]
+    token = lambda login: st["accounts"][login]["token"]
+    dan = st["accounts"]["dan"]["id"]
+    switch_off(dan)
+    for acc, member, agent in ((gone["account"], gone["member"], gone["agent"]), (dan, members["dan"], None)):
+        s, r = op(ADMIN, "releaseAccount", {"account": acc})
+        ok(s == 200 and [m["member"] for m in r["members"]] == [member] and r["agent"] == agent, "case 97: an account that is gone since 0.4 is released", r)
+        s, r = call("DELETE", f"/v1/objects/{acc}", ADMIN)
+        ok(s == 200, "case 97: and deleted", r)
+    for name in ("gone", "dan"):
+        s, r = op(token("sue"), "answer", {"card": cards[name], "answers": [{"question": "1", "choice": "yes"}]})
+        ok(s == 200 and [w["warning_id"] for w in r["warnings"]] == ["a2a.asker_left"], f"case 97: the card of {name} is answered, though nobody hears of it", r)
+    s, r = op(token("sue"), "answer", {"card": cards["stays"], "answers": [{"question": "1", "choice": "yes"}]})
+    ok(s == 200 and r["warnings"] == [], "case 97: the agent of 0.4 that stays gets its answer", r)
+    s, r = op(stays["token"], "inbox", {"member": stays["member"], "limit": 10})
+    ok(s == 200 and len(r["entries"]) == 1, "case 97: with its old token", r)
+    s, r = op(token("pat"), "agents", {})
+    ok(s == 200 and {e["name"]: e["released"] for e in r["entries"]} == {"gone": True, "stays": False}, "case 97: the sponsor still sees both agents", r)
+    along = lambda: [a for a in assigned().values() if a["profile"] == "a2a:sponsorReader"
+                     and (a.get("carrier") or a.get("holder")) == st["accounts"]["pat"]["id"]]
+    ok(len(along()) == 2, "case 97: and reads along with both", along())
+    s, r = op(ADMIN, "transferSponsor", {"agent": stays["agent"], "sponsor": st["accounts"]["sue"]["id"]})
+    ok(s == 200, "case 97: the one that stays passes to sue", r)
+    s, r = op(token("pat"), "leave", {"member": members["pat"]})
+    ok(s == 200 and along() == [], "case 97: and pat, who leaves, reads along no more", r)
     print(f"\n{checks} checks passed")
     sys.exit(0)
 
