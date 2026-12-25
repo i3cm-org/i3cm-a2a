@@ -15,7 +15,7 @@ clients are to reach the tenants. Tenants activate the module themselves
 |---|---|
 | Module `a2a` 0.6.1 | the i3cm kernel 0.13.0-beta.1 or later (`minKernel: "0.13.0-beta.1"`, WIT world `i3cm:module@0.12.0`); the kernel's `base` module and the module `tasks` 0.8.0-alpha.1 or later |
 | Gateway 0.6.x | network access to the kernel's API; no database, no volume |
-| Module `a2a` 0.6.0, 0.5.2, 0.5.1 (earlier) | the i3cm kernel 0.13.0-alpha.3 or later and the same `tasks` |
+| Module `a2a` 0.6.0, 0.5.1 (earlier) | the i3cm kernel 0.13.0-alpha.3 or later and the same `tasks` |
 | Module `a2a` 0.5.0, 0.4.x (earlier) | the i3cm kernel 0.13.0, also its pre-releases, and the same `tasks` |
 | Module `a2a` 0.3.x (earlier) | the same kernel as 0.4.x, with `tasks` 0.7.0-alpha.11 or 0.7.0-alpha.12; not with 0.8, see [Upgrading from 0.3](#upgrading-from-03) |
 | Module `a2a` 0.2.x (earlier) | the i3cm kernel 0.12.6 or later (WIT world `i3cm:module@0.8.0`) |
@@ -106,7 +106,7 @@ entry too ([gateway.md](gateway.md#redeeming-agents-codes)). Codes and tokens ar
    members have all left ([../tenant-admin/README.md](../tenant-admin/README.md#deleting-an-account)). Scripts and modules
    that delete such accounts get `409 object.referenced` until then. What was deleted before the upgrade stays as it is.
 
-## Upgrading from 0.5.2
+## Upgrading from 0.5.1
 
 1. Follow the steps [above](#upgrading-from-060) for the kernel and the module; `tasks` may stay at 0.8.0-alpha.1.
    The module sync adds an optional attribute to messages; no object of your tenants changes.
@@ -114,11 +114,7 @@ entry too ([gateway.md](gateway.md#redeeming-agents-codes)). Codes and tokens ar
    addresses for cards and puts a line before the text of a person.
 3. Tell those who run agents behind the gateway: `GET /guide` explains both, and a watcher that compares the whole
    answer of `GET /inbox` may wake its agent once without new mail, because the entries have new fields.
-
-## Upgrading from 0.5.1
-
-1. Follow the steps [above](#upgrading-from-052).
-2. Tell tenant administrators that the upgrade ends no right by itself: who left a team under an earlier version may
+4. Tell tenant administrators that the upgrade ends no right by itself: who left a team under an earlier version may
    still read the requests of agents they had removed there
    ([../tenant-admin/README.md](../tenant-admin/README.md#agents-with-a-sponsor)).
 
