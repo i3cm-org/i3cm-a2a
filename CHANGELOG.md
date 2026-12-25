@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.4.0
+## 0.4.0 (2026-12-25)
 
 Cards: an agent asks a person structured questions, or tells them something, and gets the answers back.
 On the same kernel as 0.3.0, with the module `tasks` 0.8.0-alpha.1 or later.
@@ -45,6 +45,8 @@ On the same kernel as 0.3.0, with the module `tasks` 0.8.0-alpha.1 or later.
 
 ### Notes
 
+- **For tests only until the kernel 0.13.0-alpha.2**, like 0.3.0 and for the same reasons; the note there on the
+  version of an object holds for cards too. In production stay with 0.2.0 on the kernel 0.12.
 - A gateway 0.3 works with this module, but it drops `query`: every reply to an open card answers it.
 - The gateway has no addresses for sending and listing cards; they are operations of the module.
 
