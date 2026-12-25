@@ -1,8 +1,8 @@
 # CI of the a2a module (i3cm/ declarative part, ops/ WASM component); the gateway has its own
 # workflow (gateway.yml), so that the two runs do not share a concurrency group. Checks every push on GitHub-hosted runners;
 # on a tag v<x.y.z> packs the module (unsigned) in the build, then signs it on a GitHub-hosted
-# runner and publishes it. Built against kernel 0.13.0-alpha.3, pinned to the commit of the tag
-# v0.13.0-alpha.3 of i3cm-org/i3cm-base (agent accounts of a module, transaction hooks, WIT
+# runner and publishes it. Built against kernel 0.13.0-alpha.4, pinned to the commit of the tag
+# v0.13.0-alpha.4 of i3cm-org/i3cm-base (agent accounts of a module, transaction hooks, WIT
 # i3cm:module@0.12.0), with the package of the module tasks this module requires; move the pins on
 # purpose, never to a moving branch.
 name: ci
@@ -25,8 +25,8 @@ jobs:
       tag-runner: github
       rust-toolchain: stable
       typecat: true
-      kernel-ref: 84fb7e2da2e00e71e6172c0568eddb350678e448        # v0.13.0-alpha.3
-      module-deps: https://github.com/i3cm-org/i3cm-tasks/releases/download/v0.8.0-alpha.1/tasks-0.8.0-alpha.1.tar.gz a38512af2339568d29496038d4fa9569c7531e0040eedc3911ab0d8071331908
+      kernel-ref: 1af1628f38b4e9085e711ab5187ccf94bbf1e083        # v0.13.0-alpha.4
+      module-deps: https://github.com/i3cm-org/i3cm-tasks/releases/download/v0.8.0-alpha.2/tasks-0.8.0-alpha.2.tar.gz b8b578abcbd9aa1134cab1617df3bdf40904d55dcb7efeb850779e733907ccd4
       test-command: cargo test --locked -p a2a-logic
       clippy-args: -p a2a-logic --all-targets -- -D warnings
 
