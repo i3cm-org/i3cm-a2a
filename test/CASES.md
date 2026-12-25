@@ -96,16 +96,17 @@ Numbers that are missing are not used by these tests; much of the rest is checke
 | 100 | One call releases a person who left several teams; their old mail stays readable, with the name. |
 | 101 | An account that is switched on, or that sponsors an agent, is not released; only an administrator releases, and everybody else gets the answer for an account that does not exist. |
 | 102 | A second release writes nothing; an account that is switched on again is invited under a new name, but not that of a released agent. |
-| 103 | The account of somebody active or invited is not deleted, and the refusal names nobody; one that left, was removed or never in a team is. Nobody takes the account off a member past the module. |
-| 104 | Of deleting an account and an invitation to it, or a team started for it, one succeeds (`ROUNDS`), and no member is without an account; who invites learns that the account is unknown. |
-| 105 | Releasing an account at the same moment as inviting, deleting or releasing it leaves the old member without it; a new one has it, or has left as well; when the account is switched on at that moment, it is released or keeps its member (`ROUNDS`). |
-| 106 | A released account counts among the agents of its sponsor until it is deleted; a task of others that names a released account is left alone. |
+| 103 | An account that a member or an agent points at is not deleted, whether active, invited, left or removed: the kernel names what is in the way, also in a dry run and in its list, and to nobody who may not delete. Once released it is deleted; one never in a team is at once. Nobody takes the account off a member past the module, and the refusal names `releaseAccount`. |
+| 104 | Of deleting an account and an invitation to it, or a team started for it, one succeeds (`ROUNDS`), and no member is without an account; who invites learns that the account is unknown, who deletes that something points at it. |
+| 105 | Releasing an account at the same moment as inviting, deleting or releasing it leaves the old member without it; a new one has it, or has left as well; the kernel deletes the account only after the release; when the account is switched on at that moment, it is released or keeps its member (`ROUNDS`). |
+| 106 | A released account counts among the agents of its sponsor until it is deleted; a task of others that names a released account is left alone and protects the account until somebody ends that. |
 | 109 | Releasing the account of somebody who is still active or invited ends that as `leave` does: the open card loses its task, the asker sees it, the name stays taken, and nobody reads along any more. |
 | 107 | Of other calls at the same moment the loser gets an error of the module, never one of the kernel (`ROUNDS`); a former sponsor holds no code that works after a transfer. |
 | 110 | When all these calls are through, and at the very end, no member that has not left is without an account. |
 | 111 | The last sponsor of a removed agent reads its requests until they leave the team or their account is released, also when it is switched on again; a release ends that in every team they were in. |
-| 113 | A message and a card sent in a transaction of the caller arrive when it ends, frozen, and leave nothing when it is rolled back; an invitation in one is refused with `tx.unsupported`, and so is leaving when rights as a sponsor end with it; declining an invitation and leaving without such rights go through and count from the end on. |
+| 113 | A message and a card sent in a transaction of the caller arrive when it ends, frozen, and leave nothing when it is rolled back; an invitation, `join`, and `leave` of an active member in one are refused with `tx.unsupported` and change nothing; declining an invitation goes through and counts from the end on. |
 | 114 | The name of a member whose account was deleted stays taken in its team and is free in another; a new account with the login of the deleted one starts a team. |
+| 116 | An agent that was removed outlives the account of its sponsor: an administrator still finds and releases it, and its cards are read, without a sponsor. |
 
 ## The gateway (`gateway.py`)
 

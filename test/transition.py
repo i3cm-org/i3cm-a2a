@@ -17,7 +17,7 @@ Usage:
   transition.py parted BASE_URL TENANT_JSON STATE_JSON    stock with the module 0.4, on kernel 0.13
   transition.py release BASE_URL TENANT_JSON STATE_JSON   that stock on 0.6
   transition.py sponsored BASE_URL TENANT_JSON STATE_JSON stock with the module 0.5.1, on kernel 0.13
-  transition.py reading BASE_URL TENANT_JSON STATE_JSON   that stock on 0.6.0
+  transition.py reading BASE_URL TENANT_JSON STATE_JSON   that stock on 0.6
 
 `prepare` writes STATE_JSON: accounts with their tokens, the objects, and what each account
 reads. `verify` reads the same objects again with the same tokens. `stock`, `agents`, `parted` and `sponsored` write the objects as
