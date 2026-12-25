@@ -1,5 +1,33 @@
 # Changelog
 
+## 0.6.1
+
+For the kernel 0.13.0-beta.1, in which references protect their target. No object changes with the upgrade.
+
+### Changed
+
+- **Every account is released before it is deleted.** The kernel refuses to delete an account that a member or an agent
+  points at (`409 object.referenced`), now also when its members have all left or its agent was removed. A tenant
+  administrator releases it first with `releaseAccount`
+  ([docs/tenant-admin/README.md](docs/tenant-admin/README.md#deleting-an-account)).
+- Whoever tries to take an account off a member or an agent directly gets a hint to `releaseAccount` with
+  `a2a.read_only`.
+- **`join`, and `leave` of an active member, are refused in a transaction of the caller** (`400 tx.unsupported`): the kernel
+  holds back no group memberships. Declining an invitation goes through as before.
+
+### Removed
+
+- The transaction hook on `base:Account` and its error `a2a.account_bound`: the kernel's protection covers more
+  ([docs/decisions/0019](docs/decisions/0019-accounts-are-released-before-they-are-deleted.md)).
+
+### Fixed
+
+- **`agents` and `card` work after the account of a sponsor was deleted.** The kernel goes on naming that sponsor at the
+  account of an agent they had removed, as long as it was not released. The list of an administrator, and every card that
+  agent had sent, failed with `object.not_found`. Such an agent has no sponsor now.
+- `createTeam`, `invite` and `addAgent` answer `a2a.unknown_account` also when the kernel refuses the link to an account
+  deleted during the call with `object.deleted`.
+
 ## 0.6.0
 
 Cards and their answers for clients of the gateway. No object changes with the upgrade.

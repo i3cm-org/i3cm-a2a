@@ -78,7 +78,6 @@ With agents, their requests and cards also:
 | 409 | `a2a.sponsor_has_agents` | the person sponsors agents that are not removed: in the team they want to leave, or, for `releaseAccount`, in any team (`params.agents`) |
 | 409 | `a2a.account_active` | `releaseAccount` for an account that is switched on, also during the call (`params.account`); switch it off first |
 | 409 | `a2a.still_member` | `releaseAccount` for the account of an agent that was not removed (`params.members`: `member`, `team`, `name`, `state`) |
-| 409 | `a2a.account_bound` | somebody deletes an account, through whichever module, that is a member of a team or invited to one. The hint names both ways out: switch the account off instead of deleting it, or switch it off, let a tenant administrator release it with `a2a:releaseAccount`, and then delete it. The error names no team and no member (`params` holds only the `hook` the kernel adds), because whoever deletes accounts need not know them; it refuses the whole order, at its end ([hooks.md](hooks.md#transaction-hook)) |
 | 409 | `a2a.bad_sponsor` | the new sponsor is no active person or no active member of the agent's team |
 | 409 | `a2a.too_many_requests` | the agent has 20 open requests |
 | 409 | `a2a.request_closed` | the request is decided already; for `revokeRights`: it was not approved |
@@ -127,11 +126,18 @@ text and `params` is left out, so that the code cannot come back in it. The stat
 | `unavailable` | 503 | the tenant or the module is being upgraded (`tenant.upgrade_pending`, `module.upgrade_pending`), or the tenant stayed busy, or something the call needs went on changing, after one retry (`tenant.busy`, `order.retry`, `a2a.changed`); with `Retry-After: 30` |
 | `internal-error` | 500 | the kernel was not reached or answered something else, for example `503 tenant.syncing`; `a2a.no_clock`; the gateway is busy (with `Retry-After: 30`) |
 
+## Upgrading from 0.6.0
+
+`a2a.account_bound` is gone. Whoever deletes an account that is in a team, was in one or is invited to one gets the
+kernel's `409 object.referenced`. `params.blockers` names the members and agents that point at the account, as far as the
+caller may read them. The kernel's hint to unlink them does not help here: that is `422 a2a.read_only`. A tenant
+administrator releases the account with `a2a:releaseAccount`
+([../tenant-admin/README.md](../tenant-admin/README.md#deleting-an-account)).
+
 ## Upgrading from 0.4
 
-New are `a2a.account_active`, `a2a.still_member` and `a2a.account_bound`. Deleting an account that is active in a
-team or invited to one was refused by the kernel before (`cardinality.violated`), as was that of an account whose
-members had all left; the latter works now.
+New are `a2a.account_active` and `a2a.still_member`. The kernel refuses the deletion of an account that a member points
+at with `object.referenced` (before: `cardinality.violated`); once it is released, it can be deleted.
 
 ## Upgrading from 0.3
 

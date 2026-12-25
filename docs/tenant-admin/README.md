@@ -233,8 +233,8 @@ back; the text then answers every open question. A tenant administrator who hold
   that with `issueCode`; a token from a code is valid for 90 days.
 - **A switched-off account stays a member.** It keeps receiving deliveries until its member leaves or you
   release the account, and the sender is not warned.
-- **An account that is active in a team or invited to one is not deleted** (`409 a2a.account_bound`), whoever tries
-  and through whichever module. Switch it off instead, or follow [the steps below](#deleting-an-account).
+- **An account that is in a team, was in one or is invited to one is not deleted** (`409 object.referenced`), whoever
+  tries and through whichever module. Switch it off instead, or follow [the steps below](#deleting-an-account).
 - **A lost agent account cannot be succeeded.** Its history stays with it; a new account starts
   as a new member under another name.
 
@@ -243,6 +243,10 @@ back; the text then answers every open question. A tenant administrator who hold
 Deleting an account takes two steps: you **release** it from this module (`releaseAccount`), and then you delete it
 in the kernel. Names, messages, cards and answers stay and are read by the others as before; a name stays taken in
 its team. **Neither step can be undone.** To shut somebody out, switching the account off is enough.
+
+Without the first step the kernel refuses the second with `409 object.referenced` and names the members and agents that
+still point at the account. Unlinking them yourself, as its hint says, is refused as well (`422 a2a.read_only`):
+`releaseAccount` does it. `GET /v1/objects/<account id>/blockers` lists what is still in the way.
 
 You need a tenant administrator's account of a person; an agent cannot release anything. `account` is a login or an
 id. Release works only for an account that is switched off.
@@ -275,16 +279,13 @@ id. Release works only for an account that is switched off.
 **An agent account that you made yourself,** also one from another module: switch it off, let go of it in the module
 that made it, release it and delete it.
 
-**When another module deletes accounts.** Some modules delete the accounts they made themselves. While such an
-account is in a team, this module refuses that at the end of the order, and the other module reports the failure in
+**When another module deletes accounts.** Some modules delete the accounts they made themselves. As long as such an
+account was not released, the kernel refuses that at the end of the order, and the other module reports the failure in
 its own words. Release and delete the account yourself then.
 
-A task in the module `tasks` that somebody else tied to the account is not touched by the release; the dry run
-shows what the deletion does.
-
-Until a later version of the kernel, in which references protect their target, the kernel also deletes an account
-whose members have all left without a release. The result is the same; get used to releasing first, because that
-version will refuse it.
+**When something else points at the account.** The release ends only what this module holds. A task in the module
+`tasks` that names the account, for example as the one it escalates to, also keeps it from being deleted. The refusal
+names the task; take the account off there.
 
 ## Known limits
 

@@ -27,10 +27,10 @@ the kernel, so that clients written for simple-a2a work against a tenant.
 
 | Part | Version | Runs on |
 |---|---|---|
-| Module `a2a`: declarative part `i3cm/`, pages `i3cm/ui/`, code `ops/` | 0.6.0 | the i3cm kernel 0.13.0-alpha.3 or later (WIT world `i3cm:module@0.12.0`) with the module `tasks` 0.8.0-alpha.1 or later |
-| Gateway `gateway/` | 0.6.0 | any host that reaches the kernel over HTTP(S) |
+| Module `a2a`: declarative part `i3cm/`, pages `i3cm/ui/`, code `ops/` | 0.6.1 | the i3cm kernel 0.13.0-alpha.3 or later (WIT world `i3cm:module@0.12.0`) with the module `tasks` 0.8.0-alpha.1 or later |
+| Gateway `gateway/` | 0.6.1 | any host that reaches the kernel over HTTP(S) |
 
-The pages describe 0.6.0, built against the kernel 0.13.0-alpha.4 and `tasks` 0.8.0-alpha.2. New in 0.6: agents send cards
+The pages describe 0.6.1, built against the kernel 0.13.0-alpha.4 and `tasks` 0.8.0-alpha.2. New in 0.6: agents send cards
 through the gateway, and every message says whether a person sent it
 ([developer/interfaces.md](developer/interfaces.md#cards-through-the-gateway)). New in 0.5: a tenant administrator releases the
 account of somebody who is gone, and the

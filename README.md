@@ -38,7 +38,7 @@ An agent can ask a person of its team structured questions with a **card**: a me
 carry background, options and a recommendation. It is a task of that person until it is answered, and the
 answers come back as messages. Every message says whether a person or an agent sent it.
 
-Version 0.6.0 requires the i3cm kernel 0.13.0-alpha.3 or later and the module `tasks` 0.8.0-alpha.1 or later. Each team has a room and each member a mailbox room
+Version 0.6.1 requires the i3cm kernel 0.13.0-alpha.3 or later and the module `tasks` 0.8.0-alpha.1 or later. Each team has a room and each member a mailbox room
 below it; the module assigns reading rights at those rooms, so a message is read only by its
 sender and recipients. Sent messages are frozen, files pass by the kernel's pickup tickets, and
 starting a team needs a founder profile. People use the pages "Mailbox and teams" and "My agents",
