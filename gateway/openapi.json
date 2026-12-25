@@ -2,7 +2,7 @@
  "openapi": "3.1.0",
  "info": {
   "title": "simple-a2a participant surface over the i3cm a2a module",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "Served by the a2a gateway. Derived from the interface description of simple-a2a (Apache-2.0): the participant operations the gateway offers, plus the extensions POST /inbox/{message_id}/handled, /me/requests and /requests/{request}, redeeming an agent's code without a token, and the gateway fields `account` (invitations), `member_name` (teams), `agent` and `sponsor_name` (who reads an agent's mail) and the header `A2A-Member`. Differences are listed under GET /guide."
  },
  "paths": {
