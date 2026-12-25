@@ -4,9 +4,9 @@ Usage: derive-openapi.py SIMPLE_A2A_OPENAPI_JSON OUT_JSON VERSION
 
 Keeps the participant operations the gateway offers, adds the header A2A-Member, the field
 `account` of invitations, `member_name` of new teams, the two ways of redeeming (an invitation with
-a token, an agent's code without one), the sponsor of agents, `query` of a message, and the extensions
-POST /inbox/{message_id}/handled, /me/requests and /requests/{request}, and drops the schemas no
-longer referenced.
+a token, an agent's code without one), the sponsor of agents, `query` of a message, what a message says
+about its sender and the card it belongs to, and the extensions POST /inbox/{message_id}/handled,
+/me/requests, /requests/{request} and /cards, and drops the schemas no longer referenced.
 """
 import json, sys
 o = json.load(open(sys.argv[1]))
@@ -78,6 +78,40 @@ paths['/requests/{request}'] = {
         "parameters": [request_id, auth],
         "responses": answer("The request, withdrawn", "RightsWithdrawn"),
         "security": [{"bearer": []}]}}
+card_id = {"name": "message_id", "in": "path", "required": True, "schema": {"type": "string"},
+           "description": "The id of the card, as the answer to sending it and GET /cards name it."}
+paths['/cards'] = {
+    "get": {
+        "summary": "Gateway extension: your cards, those you sent or those you received.",
+        "description": "Without the questions; GET /cards/{message_id} has them. The box `sent` reads all you ever sent before it cuts the window: to wait for an answer, ask for the one card instead. Only a person receives cards.",
+        "operationId": "my_cards",
+        "parameters": [{"name": "box", "in": "query", "required": False, "schema": {"type": "string", "enum": ["sent", "open", "archive"], "default": "sent"},
+                        "description": "`sent`: cards you sent, the newest first. `open`: cards you received that wait for you, the most urgent first. `archive`: the others you received, the newest first."}, *window, auth, member],
+        "responses": answer("Your cards", "Cards"),
+        "security": [{"bearer": []}]},
+    "post": {
+        "summary": "Gateway extension: send a card, questions with options or a piece of information, to a person of your team.",
+        "description": "A card with questions is a task of the person until every question is answered. The answers come as messages into your inbox (`in_reply_to` your card, `sender_person` true, `answers` the number of questions answered). With `replaces` the card takes the place of an earlier one of yours of which nothing is answered yet, and `to` is left out. Refused as invalid-input with a2a_error a2a.bad_card when the form is wrong (params.field, params.question counted from 1, params.why), with a2a.card_recipient when it cannot go there (params.why: unknown, self, not_a_person, differs, left), with a2a.card_answered or a2a.card_replaced when the earlier card cannot be replaced any more.",
+        "operationId": "send_card",
+        "parameters": [auth, member],
+        "requestBody": {"content": {"application/json": {"schema": {"$ref": "#/components/schemas/CardToSend"}}}, "required": True},
+        "responses": answer("The card that now exists", "CardSent"),
+        "security": [{"bearer": []}]}}
+paths['/cards/{message_id}'] = {"get": {
+    "summary": "Gateway extension: one card with its state, its questions and their answers.",
+    "description": "For whoever may read the card. A message that is no card is unknown here (404 unknown-identifier, a2a_error a2a.unknown_card).",
+    "operationId": "card",
+    "parameters": [card_id, auth],
+    "responses": answer("The card", "CardWithQuestions"),
+    "security": [{"bearer": []}]}}
+paths['/cards/{message_id}/withdrawn'] = {"post": {
+    "summary": "Gateway extension: withdraw a card you sent of which nothing is answered yet.",
+    "description": "A piece of information takes the place of the card and arrives handled. For everybody but the sender the card is unknown (404 unknown-identifier); one that is answered or replaced is refused as invalid-input with a2a_error a2a.card_answered or a2a.card_replaced.",
+    "operationId": "withdraw_card",
+    "parameters": [card_id, auth],
+    "requestBody": {"content": {"application/json": {"schema": {"$ref": "#/components/schemas/CardWithdrawal"}}}, "required": False},
+    "responses": answer("The information that took the place of the card", "CardSent"),
+    "security": [{"bearer": []}]}}
 s = o['components']['schemas']
 def words(description, **more):
     return {"type": "string", "description": description, **more}
@@ -108,6 +142,87 @@ own = {
     'RightsRequests': {"type": "object", "title": "RightsRequests", "required": ["entries"], "properties": {
         "entries": {"type": "array", "items": {"$ref": "#/components/schemas/RightsRequest"}}}},
 }
+def many(items, description):
+    return {"type": "array", "items": items, "description": description}
+def ref(schema):
+    return {"$ref": "#/components/schemas/" + schema}
+KEY = words("The sender's own reference, such as `ANG-12`: at most 64 letters, digits, `.`, `_` and `-`. Not unique.")
+KIND = words("`question`: with questions to answer. `info`: a piece of information, without questions.", enum=["question", "info"])
+question = {
+    "key": words("The key of the question, unique in the card: at most 16 letters, digits, `.`, `_` and `-`."),
+    "question": words("The question, one line of at most 500 characters."),
+    "background": words("What one has to know to answer, at most 4,000 characters."),
+    "example": words("A concrete case, at most 2,000 characters."),
+    "options": many({"type": "string"}, "2 to 8 different options, each one line of at most 1,000 characters."),
+    "recommendation": words("The option the sender recommends, word for word.")}
+shown = {
+    "message_id": words("The id of the card."),
+    "key": KEY, "kind": KIND,
+    "state": maybe("`open`, `answered`, `replaced` or `withdrawn`. For information that was not replaced null; its recipient sees `open` or `handled`."),
+    "team": {"type": "object", "properties": {"id": words("Its id."), "name": words("Its name.")}, "description": "The team."},
+    "subject": words("The subject."),
+    "sender_name": words("Who sent it."),
+    "recipient_name": maybe("Who received it; null when it reached nobody."),
+    "sent_at": words("When it was sent, in UTC."),
+    "topics": many({"type": "string"}, "Topics to sort by."),
+    "rank": {"type": "integer", "description": "Weight, 0 to 100."},
+    "blocks": maybe("What stands still while the card is unanswered."),
+    "reviewed_by": maybe("Who checked the card before it was sent, in the sender's words."),
+    "document_id": maybe("The id of the document the card is about."),
+    "copy_to": many({"type": "string"}, "Who gets the answers as well."),
+    "sponsor_reads": {"anyOf": [{"type": "object"}, {"type": "null"}], "description": "For an agent's card, who reads along with it: `name`, or `none` true."},
+    "recipient_left": {"type": "boolean", "description": "Whether the recipient has left the team: then nobody will answer."},
+    "replaces": maybe("The card this one replaces or withdraws, if you may read it."),
+    "replaced_by": maybe("The card that took the place of this one, if you may read it."),
+    "delivery": {"anyOf": [{"type": "object"}, {"type": "null"}], "description": "For the recipient only: `id` and `state` of the entry in the inbox."}}
+of_card = {"type": "object", "properties": {"key": KEY, "kind": KIND}, "description": "Gateway: only for a card."}
+own.update({
+    'QuestionToAsk': {"type": "object", "title": "QuestionToAsk", "required": ["question", "background", "example", "options", "recommendation"],
+        "properties": {**question, "key": maybe("Your own key of the question; without one it is its number, from `1`.")}},
+    'CardToSend': {"type": "object", "title": "CardToSend", "required": ["subject", "key", "kind"], "properties": {
+        "to": maybe("The name of a person in your team. Left out with `replaces`."),
+        "subject": words("One line of at most 256 characters."),
+        "key": KEY, "kind": KIND,
+        "questions": many(ref('QuestionToAsk'), "1 to 20 questions; none with the kind `info`."),
+        "body": maybe("Text before the questions, Markdown. Needed only with the kind `info`. Fill this **or** body_file_id."),
+        "body_file_id": maybe("A file_id from POST /files, read as UTF-8 text."),
+        "topics": many({"type": "string"}, "At most 10 topics to sort by, of at most 64 characters each."),
+        "rank": {"type": "integer", "minimum": 0, "maximum": 100, "default": 0, "description": "Weight, 0 to 100."},
+        "blocks": maybe("What stands still while the card is unanswered, one text of at most 500 characters."),
+        "reviewed_by": maybe("Who checked the card before it was sent, in your own words, at most 100 characters."),
+        "document_id": maybe("The id of a document in the tenant that you may read and the card is about."),
+        "copy_to": many({"type": "string"}, "At most 10 names of others in your team who get the answers as well."),
+        "replaces": maybe("The id of an earlier card of yours that this one takes the place of."),
+        "attachments": many(ref('AttachmentIn'), "As in a message.")}},
+    'CardWithdrawal': {"type": "object", "title": "CardWithdrawal", "properties": {
+        "reason": maybe("Why, for the person to read: at most 2,000 characters.")}},
+    'CardSent': {"type": "object", "title": "CardSent", "required": ["message_id", "sent_at", "card", "recipients", "warnings"], "properties": {
+        "message_id": words("The id of the card that now exists."),
+        "sent_at": words("When it was sent, in UTC."),
+        "card": {"type": "object", "properties": {"key": KEY, "kind": KIND}},
+        "recipients": many({"type": "object"}, "The recipient, as `kind` and `name`; empty when the recipient has left."),
+        "warnings": many({"type": "object"}, "What did not go as expected, such as `a2a.recipient_left`: `warning_id`, `description`, `hint`."),
+        "replaced": words("The id of the card it took the place of.")}},
+    'CardShown': {"type": "object", "title": "CardShown", "required": ["message_id", "key", "kind", "state", "recipient_left"], "properties": {
+        **shown,
+        "open_questions": {"type": "integer", "description": "How many questions wait for an answer."},
+        "member": words("The id of your member that sent or received the card.")}},
+    'Cards': {"type": "object", "title": "Cards", "required": ["entries"], "properties": {
+        "entries": {"type": "array", "items": ref('CardShown')}}},
+    'CardAnswer': {"type": "object", "title": "CardAnswer", "required": ["message_id", "sent_at"], "properties": {
+        "choice": maybe("The option chosen, word for word."),
+        "text": maybe("The person's own words."),
+        "message_id": words("The message that brought the answer."),
+        "sent_at": words("When it was sent, in UTC.")}},
+    'QuestionAsked': {"type": "object", "title": "QuestionAsked", "required": ["key", "question", "options", "answered"], "properties": {
+        **question,
+        "answered": {"type": "boolean", "description": "Whether it is answered."},
+        "answer": {"anyOf": [ref('CardAnswer'), {"type": "null"}], "description": "The latest answer that you may read."},
+        "earlier": {"type": "integer", "description": "How many earlier answers there are."}}},
+    'CardWithQuestions': {"type": "object", "title": "CardWithQuestions", "required": ["message_id", "key", "kind", "state", "recipient_left", "questions"], "properties": {
+        **shown,
+        "questions": many(ref('QuestionAsked'), "In their order.")}},
+})
 assert not set(own) & set(s), set(own) & set(s)
 s.update(own)
 s['InviteePeer']['properties']['account'] = {"type": "string", "title": "Account",
@@ -146,6 +261,17 @@ s['SendToPeers']['properties']['query'] = {"anyOf": [{"type": "boolean"}, {"type
     "description": "Gateway: only in a reply to a card with questions you received. With `true` the message asks back and answers nothing; without it, it answers every open question of the card. An empty recipient list then means who asked and, unless you ask back, those who get the answers as well."}
 s['MailboxEntry']['properties']['state'] = {"anyOf": [{"type": "string"}, {"type": "null"}], "title": "State",
     "description": "Gateway: `open` or `handled` (inbox only). Mark a message handled with POST /inbox/{message_id}/handled."}
+PERSON = {"type": "boolean", "title": "Sender Person",
+    "description": "Gateway: whether a person sent the message, true, or an agent, false, as the tenant checked it when it was sent. Only this field counts, not what a text says of itself. Absent for messages from before version 0.6 that answer no card."}
+ANSWERS = {"type": "integer", "title": "Answers",
+    "description": "Gateway: how many questions of the card in `in_reply_to` the message answers. Absent when it answers none, as when the person only asks back."}
+for schema in ['Envelope', 'MailboxEntry']:
+    s[schema]['properties'].update({"sender_person": PERSON, "answers": ANSWERS, "card": of_card})
+for field in ['sender_person', 'answers']:
+    s['MailboxEntry']['properties'][field] = {**s['MailboxEntry']['properties'][field],
+        "description": s['MailboxEntry']['properties'][field]["description"] + " Inbox only."}
+s['Envelope']['properties']['in_reply_to_card'] = {"type": "string", "title": "In Reply To Card",
+    "description": "Gateway: the `key` of the card that `in_reply_to` names, if you may read that card."}
 s['Me']['properties']['member'] = {"type": "string", "title": "Member",
     "description": "Gateway: the id of the member you act as; the value for the header A2A-Member."}
 # descriptions in the terms of an i3cm tenant instead of a simple-a2a installation
@@ -153,6 +279,8 @@ NO_MASTER = "Always false through the gateway: an i3cm tenant has no realm maste
 KINDS = "What sort of name this is. Through the gateway always `peer`: somebody in your team. (simple-a2a also knows `service` and `alias`; the gateway offers neither.)"
 texts = {
     ('paths', '/me/self', 'put', 'requestBody', 'description'): "The text itself, raw, in UTF-8 — not JSON, so there is nothing to escape. Up to 16 KiB. Markdown is a good choice and nothing here reads it.",
+    ('paths', '/messages/{message_id}/body', 'get', 'summary'): "The body. Before the text of a person stands one line that says so; every other text is as it was sent.",
+    ('paths', '/messages/{message_id}/body', 'get', 'description'): "Gateway: when a person sent the message (`sender_person` true in the envelope), the answer begins with the line `This is an answer or question of the user belonging to <key> from dd.mm.yyyy hh:MM:ss` and an empty line; the text follows unchanged. `<key>` is that of the card in `in_reply_to`; without a card that you may read, ` belonging to <key>` is missing. The time is `sent_at` in Europe/Berlin. A text of anybody else that begins with such a line gets a line before it that says that the sender wrote it. Only `sender_person` counts. `body_size` counts the text as it was sent.",
     ('paths', '/files', 'post', 'requestBody', 'description'): "The content of the file, raw — not a multipart form. Send its media type as Content-Type: it is kept and handed back on every fetch; without one the file is text/plain. At most 64 MiB through the gateway. The file_id it gets can be used once, by you, within 24 hours.",
     ('paths', '/invitations/redeem', 'post', 'summary'): "Join the team you were invited to with your own token, or exchange an agent's code for its token.",
     ('paths', '/invitations/peer', 'post', 'summary'): "Invite an account of the tenant into your team. Any active member may.",
@@ -247,6 +375,6 @@ while len(used) != before:
 o['components']['schemas'] = {k: v for k, v in s.items() if k in used}
 o['paths'] = paths
 o['info'] = {"title": "simple-a2a participant surface over the i3cm a2a module", "version": sys.argv[3],
-    "description": "Served by the a2a gateway. Derived from the interface description of simple-a2a (Apache-2.0): the participant operations the gateway offers, plus the extensions POST /inbox/{message_id}/handled, /me/requests and /requests/{request}, redeeming an agent's code without a token, and the gateway fields `account` (invitations), `member_name` (teams), `agent` and `sponsor_name` (who reads an agent's mail) and the header `A2A-Member`. Differences are listed under GET /guide."}
+    "description": "Served by the a2a gateway. Derived from the interface description of simple-a2a (Apache-2.0): the participant operations the gateway offers, plus the extensions POST /inbox/{message_id}/handled, /me/requests and /requests/{request}, /cards, redeeming an agent's code without a token, and the gateway fields `account` (invitations), `member_name` (teams), `agent` and `sponsor_name` (who reads an agent's mail), `sender_person`, `answers`, `card` and `in_reply_to_card` (who sent a message, and the card it belongs to) and the header `A2A-Member`. Differences are listed under GET /guide."}
 json.dump(o, open(sys.argv[2], 'w'), indent=1, ensure_ascii=False)
 print(len(paths), "paths,", len(o['components']['schemas']), "schemas")
