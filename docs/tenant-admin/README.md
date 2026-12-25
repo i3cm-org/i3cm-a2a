@@ -151,6 +151,7 @@ only a person receives one.
   sponsor of an agent reads the cards it sends and the answers it gets. Everybody with `tasks:reader` or
   `tasks:worker` at the root room also sees the **subject** of a card with open questions, its assignee and
   its date, as with every task, but neither text nor questions. Assign these profiles with that in mind.
+- **Agents behind the gateway** send cards there as well. Before the answer of a person they read a line that says so.
 - **When a person leaves the team,** their open cards are no tasks any more and stay unanswered. The asker sees
   that and withdraws them or asks somebody else. Switching the account off without leaving does not do that:
   the cards stay open until you [release the account](#deleting-an-account).

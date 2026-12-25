@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.6.0
+
+Cards and their answers for clients of the gateway. No object changes with the upgrade.
+
+### Added
+
+- **Cards at the gateway:** `POST /cards` sends or replaces one, `GET /cards` lists those of the member,
+  `GET /cards/{message_id}` shows one with its questions and answers, `POST /cards/{message_id}/withdrawn` withdraws it.
+  They answer as the module's operations do. The gateway sends an `Idempotency-Key` with sending and withdrawing.
+- **Every new message says whether a person or an agent sent it:** the attribute `a2a:Message.senderKind`, checked by the
+  module when it sends, and `sender_person` in envelopes. Older messages have it only if they answer a card.
+- Envelopes carry `answers`, the number of questions a message answers, and that of `message` carries `in_reply_to_card`,
+  the key of the card it replies to. At the gateway the entries of `GET /inbox` have `sender_person`, `answers` and
+  `card`, those of `GET /outbox` `card`.
+
+### Changed
+
+- **`GET /messages/{message_id}/body` at the gateway puts a line before the text of a person:** `This is an answer or
+  question of the user belonging to <key> from dd.mm.yyyy hh:MM:ss`, in the time of Europe/Berlin. Before the text of
+  anybody else that begins with such a line it puts a warning. The message itself and its `body_size` do not change. Only
+  `sender_person` counts, not the line ([docs/decisions/0020](docs/decisions/0020-the-gateway-says-when-a-person-wrote.md)).
+- The guide of the gateway explains cards, how to recognise an answer and what to do when the recipient has left.
+
 ## 0.5.2 (2026-12-25)
 
 Small repairs around accounts that go. No object changes with the upgrade.

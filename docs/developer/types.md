@@ -55,6 +55,7 @@ frozen at the end of the order that creates it, and the kernel refuses every lat
 | `subject` | `string` | indexed; 1–256 characters, one line |
 | `sentAt` | `DateTime` | |
 | `senderName` | `string` | the sender's name in its team when the message was sent |
+| `senderKind` | `Enum<"person" \| "agent">`, optional | what kind of account sent the message, as the module checked it when sending: a person's own account (`base:PersonAccount`), or any other. Missing on messages from before 0.6 |
 | `recipientNames` | `string[]` | names as resolved when sending |
 | `bodySize` | `Int` | bytes of the body |
 | `totalSize` | `Int` | bytes of the body plus the file attachments; references count 0 |
@@ -214,6 +215,10 @@ The decision on a request, attached to it once and never changed (`@requires(Rig
 A filter shows everybody only what they may read anyway. The first two have [event streams](interfaces.md#event-stream-a2ainbox);
 the last two ask for a missing reference, which the kernel offers no events for, and serve lists only
 (`GET /v1/types/a2a:Agent/objects?where=@a2a:released`).
+
+## Upgrading from 0.5
+
+`Message.senderKind` is new and optional. Sent messages are frozen and stay without it.
 
 ## Upgrading from 0.4
 

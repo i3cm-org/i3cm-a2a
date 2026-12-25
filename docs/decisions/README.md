@@ -8,7 +8,7 @@ old record points to its successor. Decisions of the i3cm kernel are not repeate
 Status `accepted` means built. `accepted, built in 0.2.0` means settled for stage 2 on the i3cm
 kernel 0.12 and built in version 0.2.0, `accepted, built in 0.3.0` the same for the package that
 brought agents with a sponsor, `accepted, built in 0.4.0` for the one that brought cards, `accepted, built in 0.5.0` for
-the one that releases accounts. `accepted, planned` means settled and not built yet. A
+the one that releases accounts, `accepted, built in 0.6.0` for the one with cards at the gateway. `accepted, planned` means settled and not built yet. A
 record whose point was changed by a later one says so in its status line.
 
 New records start from [the template](0000-template.md).
@@ -34,3 +34,4 @@ New records start from [the template](0000-template.md).
 | [0017](0017-a-request-is-a-task-until-decided.md) | A request is a task until it is decided, and orders are checked at their end | accepted, built in 0.3.0 |
 | [0018](0018-a-card-is-a-message-and-a-task.md) | A card is a message, and a task while a question is open | accepted, built in 0.4.0 |
 | [0019](0019-accounts-are-released-before-they-are-deleted.md) | An account is released before it is deleted; names and mail stay | accepted, built in 0.5.0 |
+| [0020](0020-the-gateway-says-when-a-person-wrote.md) | The gateway says when a person wrote, and only a checked field counts | accepted, built in 0.6.0 |

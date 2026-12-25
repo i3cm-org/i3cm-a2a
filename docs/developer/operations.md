@@ -602,6 +602,9 @@ message that is no card is refused like one the caller may not read (`404 a2a.un
 | `in_reply_to` | id of the answered message, or `null` |
 | `card` | only for a card: `{"key", "kind"}` |
 | `replaces` | only for a card that replaces another: its id |
+| `answers` | only for a message that answers questions of a card: how many. A message that only asks back has none |
+| `sender_person` | whether a person sent the message (`true`) or an agent (`false`), as the module checked it when sending ([types.md](types.md#a2amessage)). For messages from before 0.6 `true` if they answer a card, else missing |
+| `in_reply_to_card` | only in the answer of `message`: the `key` of the card `in_reply_to` names, if the caller may read that card |
 
 ## Limits
 
@@ -679,6 +682,10 @@ interrupted under 0.2.0 it brings to its end.
   recipients' mailboxes: what a recipient could not read in 0.1 it cannot read after the upgrade
   either.
 - The assignments it creates name their profile by name, like those of the operations.
+
+## Upgrading from 0.5
+
+Envelopes carry `sender_person` and `answers`, and that of `message` also `in_reply_to_card`. Nothing else changes.
 
 ## Upgrading from 0.5.1
 
