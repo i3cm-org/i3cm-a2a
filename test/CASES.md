@@ -103,8 +103,8 @@ Numbers that are missing are not used by these tests; much of the rest is checke
 | 109 | Releasing the account of somebody who is still active or invited ends that as `leave` does: the open card loses its task, the asker sees it, the name stays taken, and nobody reads along any more. |
 | 107 | Of other calls at the same moment the loser gets an error of the module, never one of the kernel (`ROUNDS`); a former sponsor holds no code that works after a transfer. |
 | 110 | When all these calls are through, and at the very end, no member that has not left is without an account. |
-| 111 | The last sponsor of a removed agent reads its requests until they leave the team or their account is released, also when it is switched on again. |
-| 113 | A message and a card sent in a transaction of the caller arrive when it ends, frozen, and leave nothing when it is rolled back; an invitation in one is refused with `tx.unsupported`. |
+| 111 | The last sponsor of a removed agent reads its requests until they leave the team or their account is released, also when it is switched on again; a release ends that in every team they were in. |
+| 113 | A message and a card sent in a transaction of the caller arrive when it ends, frozen, and leave nothing when it is rolled back; an invitation in one is refused with `tx.unsupported`, and so is leaving when rights as a sponsor end with it; declining an invitation and leaving without such rights go through and count from the end on. |
 | 114 | The name of a member whose account was deleted stays taken in its team and is free in another; a new account with the login of the deleted one starts a team. |
 
 ## The gateway (`gateway.py`)

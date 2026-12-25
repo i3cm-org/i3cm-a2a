@@ -61,7 +61,7 @@ flowchart TB
 | User interface | `i3cm/ui/` | The pages "Mailbox and teams" (`a2a.ts`), "My agents" (`agents.ts`) and "Agent accounts" (`accounts.ts`), loaded by `a2a.html`: web components on the kernel's UI library |
 | Module code | `ops/logic/`, `ops/component/` | `logic` is plain Rust with every rule and operation, tested on the host against a fake kernel and a simulated tenant with rooms and rights. `component` is the thin WebAssembly component for the kernel's WIT world `i3cm:module@0.12.0` (`ops/wit/module.wit`, a copy of the kernel's file, the commit named in its first lines); it dispatches operations by name to `logic` |
 | Gateway | `gateway/` | A separate Rust program without state that offers the participant surface of simple-a2a and turns each request into calls of the kernel with the caller's token |
-| Tests | `test/` | `scenario.py`, `agents.py`, `cards.py` and `release.py` run the module against a real kernel, `gateway.py` runs through the gateway with unchanged simple-a2a clients; `integration.sh` builds and starts everything and searches the logs and the database for codes and tokens; `transition.sh` moves tenants from 0.1, 0.2, 0.3 and 0.4 |
+| Tests | `test/` | `scenario.py`, `agents.py`, `cards.py` and `release.py` run the module against a real kernel, `gateway.py` runs through the gateway with unchanged simple-a2a clients; `integration.sh` builds and starts everything and searches the logs and the database for codes and tokens; `transition.sh` moves tenants from 0.1, 0.2, 0.3, 0.4 and 0.5.1 |
 
 The module requires the modules `base` and `tasks`, which come with the kernel.
 

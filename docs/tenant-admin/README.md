@@ -111,9 +111,11 @@ attachments; a new sponsor also reads the older ones. The roster of the team sho
 
 **When the sponsor leaves the team** or you release the account, all of this ends, also the reading of requests. The
 last sponsor of a removed agent reads its mail and requests until then. Up to 0.5.1 the reading of requests did not end, and
-the upgrade does not make up for it: for somebody who left before,
-[release the account](#deleting-an-account). If you released it already and do not delete it, end its assignments of
-`a2a:sponsor` (`GET /v1/assignments?carrier=<account>`, `DELETE /v1/assignments/<id>`).
+the upgrade does not make up for it. For somebody who left a team before and goes on working, end the assignments of
+`a2a:sponsor` by hand: `GET /v1/assignments?carrier=<account>` lists them, `DELETE /v1/assignments/<id>` ends one.
+Leave those of agents the person still sponsors in other teams; the agent lies in the `room` of the assignment.
+[Release the account](#deleting-an-account) only if it is to go anyway: that ends all its memberships and cannot be
+undone.
 
 **What only you can do:**
 

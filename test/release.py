@@ -477,16 +477,21 @@ s, r = delete(eli_acc)
 ok(s == 200, "case 109: and is deleted", r)
 max_acc, MAX = person("max")
 assign("a2a:agentHost", max_acc, a2a_room)
-mate = agent_of(MAX, bring("max", MAX), "mate")
-mates = denied(mate, MAX)
-done(MAX, "removeAgent", {"agent": mate["agent"]}, "max removes an agent")
+mates = []
+for by in (kay, second):
+    mate = agent_of(MAX, bring("max", MAX, by=by), "mate")
+    mates.append(denied(mate, MAX))
+    done(MAX, "removeAgent", {"agent": mate["agent"]}, "max removes an agent")
 ok("a2a:sponsorReader" in held(max_acc), "case 109: a sponsor reads along with a removed agent", held(max_acc))
-ok("a2a:sponsor" in held(max_acc) and sees(mates, MAX), "case 111: and its requests", held(max_acc))
+ok([held(max_acc).count(p) for p in ("a2a:sponsor", "a2a:sponsorReader")] == [2, 2] and all(sees(m, MAX) for m in mates),
+   "case 111: and its requests, in both teams", held(max_acc))
 switch(max_acc)
-released(max_acc, "case 109: the sponsor is released while active")
+r = released(max_acc, "case 109: the sponsor is released while active")
+ok([m["ended"] for m in r["members"]] == [True, True], "case 111: in both teams", r)
 ok("a2a:sponsorReader" not in held(max_acc), "case 109: and reads along no more", held(max_acc))
 switch(max_acc, False)
-ok("a2a:sponsor" not in held(max_acc) and not sees(mates, MAX), "case 111: switched on again, the released sponsor reads no request", held(max_acc))
+ok("a2a:sponsor" not in held(max_acc) and not any(sees(m, MAX) for m in mates), "case 111: switched on again, the released sponsor reads no request of either team",
+   held(max_acc))
 
 # --- case 114: the names a deleted account leaves
 gil_acc, GIL = person("gil")
@@ -511,7 +516,7 @@ done(GIL, "join", {"member": r["member"]}, "case 114: and joins")
 # --- case 113: operations in a transaction of the caller
 def begun(token):
     s, r = call("POST", "/v1/transactions", token, {"ttl": 60})
-    ok(s in (200, 201) and r["state"] == "open", "dan opens a transaction", r)
+    ok(s in (200, 201) and r["state"] == "open", "a transaction is opened", r)
     return r["id"]
 
 
@@ -537,14 +542,36 @@ for way, state in (("rollback", "rolledBack"), ("end", "committed")):
             ok(arrived() - before == {sent} and read(sent)["frozen"], "case 113: made valid, it has arrived and is frozen")
 r = done(KAY, "answer", {"card": sent, "answers": [{"question": "1", "choice": "yes"}]}, "case 113: kay answers that card")
 ok(r["state"] == "answered", "case 113: which is dealt with", r)
-# what makes rooms, groups or rights needs an order of its own: the kernel holds none of them back
+# what makes or ends rooms or rights needs an order of its own: the kernel holds none of them back
 tx = begun(KAY)
-person("tom")
+_, TOM = person("tom")
 s, r = op(KAY, f"invite?transaction={tx}", {"member": kay, "name": "tom", "mission": "m", "account": "tom"})
 ok(s == 400 and r["error_id"] == "tx.unsupported", "case 113: nobody is invited in a transaction (tx.unsupported)", {"status": s, "answer": r})
 s, r = call("GET", f"/v1/transactions/{tx}", KAY)
 ok(s == 200 and r["state"] == "aborted", "case 113: which aborts it", r)
-done(KAY, "invite", {"member": kay, "name": "tom", "mission": "m", "account": "tom"}, "case 113: without one the invitation goes, and the name was free")
+tom = done(KAY, "invite", {"member": kay, "name": "tom", "mission": "m", "account": "tom"}, "case 113: without one the invitation goes, and the name was free")["member"]
+una_acc, UNA = person("una")
+assign("a2a:agentHost", una_acc, a2a_room)
+una = bring("una", UNA)
+x = agent_of(UNA, una, "unas")
+done(UNA, "removeAgent", {"agent": x["agent"]}, "una removes an agent")
+rights = held(una_acc)
+tx = begun(UNA)
+s, r = op(UNA, f"leave?transaction={tx}", {"member": una})
+ok(s == 400 and r["error_id"] == "tx.unsupported", "case 113: nor does a member leave in one whose rights as a sponsor end (tx.unsupported)", {"status": s, "answer": r})
+s, r = call("GET", f"/v1/transactions/{tx}", UNA)
+ok(s == 200 and r["state"] == "aborted" and state_of(una) == "active" and held(una_acc) == rights and sees(team, UNA),
+   "case 113: which aborts it, and the member stays with all rights", r)
+done(UNA, "leave", {"member": una}, "case 113: without one una leaves")
+_, VIC = person("vic")
+vic = bring("vic", VIC)
+for who, token, m, was in (("an invitation is declined", TOM, tom, "invited"), ("a member without such rights leaves", VIC, vic, "active")):
+    tx = begun(token)
+    s, r = op(token, f"leave?transaction={tx}", {"member": m})
+    ok(s == 200 and state_of(m) == was, f"case 113: {who} in a transaction, which nobody sees yet", r)
+    s, r = call("POST", f"/v1/transactions/{tx}/end", token, {})
+    ok(s == 200 and state_of(m) == "left", "case 113: until it ends", r)
+ok(not sees(team, VIC), "case 113: and who left reads the team no more")
 
 # --- calls at the same moment
 seen = {}

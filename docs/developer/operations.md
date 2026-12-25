@@ -50,10 +50,19 @@ All of them act as the module's carrier `a2a:system` (`impersonates: ["system"]`
 
 The kernel runs an operation in an explicit transaction of the caller with `?transaction=<id>`. What it writes then
 counts for everybody else only when the transaction ends, and a rollback leaves nothing of it: a message does not
-arrive before. Operations that make or end rooms, groups or rights cannot run that way, because the kernel does not hold these
-back: `createTeam`, `invite`, `join`, `leave` and the operations that add, remove, pass on or release an agent or an account, or
-grant and end its rights.
-The kernel answers `400 tx.unsupported` and aborts the transaction.
+arrive before.
+
+The kernel does not hold back rooms, assignments of rights and tokens. A call that would write one of them is refused
+with `400 tx.unsupported`, and the transaction is aborted:
+
+- always `createTeam`, `invite`, `addAgent` and `transferSponsor`, and `decide` when it approves;
+- `leave` when it ends rights, that is for the last sponsor of a removed agent of the team; `releaseAccount` while
+  the account holds one of the rights it ends, usually that at its mailbox.
+
+Declining an invitation, leaving without such rights and a release that has none to end go through. So does `join`. The
+memberships in the group of the team that `join` and `leave` write take effect at the end of the transaction. The
+kernel's guide counts memberships among what a transaction does not take, although 0.13.0-alpha.4 takes them: do not
+rely on it.
 
 ### `createTeam`
 
@@ -334,6 +343,8 @@ everybody else reads them as before.
   call; nothing is written then), its agent was removed
   (`409 a2a.still_member`, `params.members`), and it sponsors no agent that is not removed, in any team
   (`409 a2a.sponsor_has_agents`).
+- **In a transaction of the caller** the account is only looked at during the call. Until the transaction ends the
+  kernel keeps it from being deleted, not from being switched on, and the end does not notice that.
 - **Memberships end.** Who is switched off cannot leave any more. A member that has not left, active or invited,
   leaves in the same order, with the effects of `leave`: the tasks of its open cards come off, and the asker sees
   that the recipient has left.
@@ -689,8 +700,8 @@ Envelopes carry `sender_person` and `answers`, and that of `message` also `in_re
 
 ## Upgrading from 0.5.1
 
-- `leave` and `releaseAccount` also end the reading of requests of removed agents. What somebody who left before the
-  upgrade still reads ends when the account is released.
+- `leave` and `releaseAccount` also end the reading of requests of removed agents. For somebody who left before the
+  upgrade [an administrator ends it](../tenant-admin/README.md#agents-with-a-sponsor).
 - `createTeam`, `invite` and `addAgent` answer `a2a.unknown_account` instead of the kernel's `object.not_found` when
   the account is deleted during the call.
 - `releaseAccount` answers `a2a.account_active` when the account is switched on during the call.
