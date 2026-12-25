@@ -29,6 +29,8 @@ interface Mail {
   sentAt: string;
   sender: string;
   recipients: string[];
+  /** The message is a card. */
+  card?: Envelope["card"];
 }
 
 class Agents extends A2aElement {
@@ -169,8 +171,10 @@ class Agents extends A2aElement {
     }
     const objects = await loadBatches<{ id: string; parts: { type: string; attributes: Record<string, unknown> }[] }>(this.api, ids);
     return objects.map((o) => {
-      const v = o.parts.find((p) => p.type === "a2a:Message")?.attributes ?? {};
-      return { id: o.id, subject: String(v.subject ?? ""), sentAt: String(v.sentAt ?? ""), sender: String(v.senderName ?? ""), recipients: (v.recipientNames ?? []) as string[] };
+      const part = (type: string) => o.parts.find((p) => p.type === type)?.attributes;
+      const v = part("a2a:Message") ?? {};
+      const card = part("a2a:Card") as Envelope["card"];
+      return { id: o.id, subject: String(v.subject ?? ""), sentAt: String(v.sentAt ?? ""), sender: String(v.senderName ?? ""), recipients: (v.recipientNames ?? []) as string[], card };
     }).sort((x, y) => Date.parse(y.sentAt) - Date.parse(x.sentAt));
   }
 
@@ -189,7 +193,7 @@ class Agents extends A2aElement {
       el("td", {}, this.t(this.way(a, m))),
       el("td", {}, m.sender),
       el("td", {}, m.recipients.join(", ")),
-      el("td", {}, this.link(m.subject || "—", () => void this.read(m.id, into, () => this.list(a, mails, into, shown)))),
+      el("td", {}, this.link(m.subject || "—", () => void this.read(m.id, into, () => this.list(a, mails, into, shown))), this.cardMark(m)),
       el("td", {}, this.when(m.sentAt))));
     const head = ["a2a-ui-way", "a2a-ui-from", "a2a-ui-to", "a2a-ui-subject", "a2a-ui-date"].map((k) => el("th", {}, this.t(k)));
     into.replaceChildren(el("table", { class: "a2a-list" }, el("thead", {}, el("tr", {}, ...head)), el("tbody", {}, ...rows)));

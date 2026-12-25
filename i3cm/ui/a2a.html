@@ -5,11 +5,14 @@
     a2a-mailbox .a2a-card { font-weight: 600; }
     a2a-mailbox .a2a-form { max-width: 50em; }
     a2a-mailbox .a2a-form label { display: block; margin-bottom: 8px; }
-    a2a-mailbox .a2a-form input[type="text"], a2a-mailbox .a2a-form textarea { display: block; width: 100%; font: inherit; }
+    a2a-mailbox .a2a-form input[type="text"], a2a-mailbox .a2a-form textarea { display: block; width: 100%; box-sizing: border-box; font: inherit; }
   </style>
   <a2a-mailbox></a2a-mailbox>
 </template>
 <template data-page="a2a" data-name="agents" data-title="My agents" data-title-key="a2a-page-agents">
+  <style>
+    a2a-agents .a2a-card { font-weight: 600; }
+  </style>
   <a2a-agents></a2a-agents>
 </template>
 <template data-page="a2a" data-name="accounts" data-title="Agent accounts" data-title-key="a2a-page-accounts">

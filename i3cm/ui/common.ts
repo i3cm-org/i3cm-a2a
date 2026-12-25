@@ -186,7 +186,7 @@ export class A2aElement extends I3cmElement {
   }
 
   /** What marks a card among other messages: its key and whether it asks or informs. */
-  protected cardMark(e: Envelope): HTMLElement | null {
+  protected cardMark(e: Pick<Envelope, "card">): HTMLElement | null {
     return e.card
       ? el("div", { class: "a2a-card" }, `${this.t("a2a-Card-name", { key: e.card.key })} · ${this.t(`a2a-Card-kind-${e.card.kind}`)}`)
       : null;

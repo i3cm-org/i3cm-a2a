@@ -126,6 +126,7 @@ a2a-Answer-name = Answer
 a2a-Answer-description = Answer to a question of a card
 a2a-ui-query = Only ask back
 a2a-ui-query-hint = Without this switch your message answers all open questions of the card.
+a2a-ui-recipients-plain = Recipients
 a2a-ui-recipients-answer = Recipients (empty: who asked, and those who get the answers as well)
 a2a-ui-recipients-always = Further recipients (the answer always goes to: { $names })
 a2a-ui-recipients-query = Recipients (empty: only who asked)

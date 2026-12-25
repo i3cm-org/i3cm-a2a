@@ -126,6 +126,7 @@ a2a-Answer-name = Antwort
 a2a-Answer-description = Antwort auf eine Frage einer Karte
 a2a-ui-query = Rückfrage
 a2a-ui-query-hint = Ohne diesen Schalter beantwortet Ihre Nachricht alle offenen Fragen der Karte.
+a2a-ui-recipients-plain = Empfänger
 a2a-ui-recipients-answer = Empfänger (leer: wer gefragt hat und wer die Antworten mitbekommt)
 a2a-ui-recipients-always = Weitere Empfänger (die Antwort geht immer an: { $names })
 a2a-ui-recipients-query = Empfänger (leer: nur wer gefragt hat)
