@@ -86,6 +86,9 @@ export const operations: OperationDef[] = [
   { name: "issueCode", impersonates: ["system"], humanOnly: true, secretResult: true },
   { name: "removeAgent", impersonates: ["system"], humanOnly: true },
   { name: "transferSponsor", impersonates: ["system"], humanOnly: true },
+  /** Ends every reference of the module to a switched-off account, for a tenant administrator, so that
+   * the kernel can delete it. It cannot be undone. */
+  { name: "releaseAccount", impersonates: ["system"], humanOnly: true },
   /** Requests of an agent for rights, and their decision by its sponsor. */
   { name: "requestRights", impersonates: ["system"] },
   { name: "withdraw", impersonates: ["system"] },

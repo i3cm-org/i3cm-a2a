@@ -6,9 +6,14 @@ use std::cell::RefCell;
 use serde_json::{Value, json};
 
 use crate::agents::*;
-use crate::cards::{card, send_card};
+use crate::cards::{answer, card, send_card};
+use crate::release::release_account;
+use crate::requests::{TASK, decide, request_rights, requests, revoke_rights};
 use crate::sim::{World, finish};
-use crate::tests_agents::{Hosted, forced, hosted, refusal, text};
+use crate::tests_agents::{
+    Hosted, forced, hosted, overtaken, overtaken_anywhere, overtaken_at, refusal, snapshot, text,
+};
+use crate::tests_rooms::run;
 use crate::*;
 
 /// Deletes an object as an order of its own; nothing is written when a hook refuses.
@@ -185,4 +190,420 @@ fn a_member_that_lost_its_account_stops_nobody_else() {
         delete(w, &h.admin, &h.c.alice).map(|_| json!({})),
         "a2a.account_bound",
     );
+}
+
+// ---------------------------------------------------------------------------------------------
+// Releasing
+
+fn release(h: &Hosted, account: &str) -> Value {
+    h.ok(&h.admin, release_account, json!({ "account": account }))
+}
+
+fn off(h: &Hosted, account: &str) {
+    h.c.w.borrow_mut().switch(account, false, "admin");
+}
+
+/// The helper with a card to Carol and a granted right, removed and released.
+fn released() -> (Hosted, String, String) {
+    let h = hosted().joined();
+    let asked = text(
+        &h.ok(&h.account, send_card, asking(&h, &h.member, "carol")),
+        "message_id",
+    );
+    let p = json!({ "profile": "files:reader", "roomId": h.files });
+    let granted = text(&h.ok(&h.account, request_rights, p), "request");
+    let p = json!({ "request": granted, "result": "approved" });
+    h.ok(&h.c.alice, decide, p);
+    h.remove(&h.c.alice);
+    release(&h, &h.account);
+    (h, asked, granted)
+}
+
+#[test]
+fn a_removed_agent_loses_its_account_and_keeps_everything_else() {
+    let h = hosted().joined();
+    h.remove(&h.c.alice);
+    let (name, slot) = (h.attr(&h.member, "name"), h.attr(&h.member, "slot"));
+    let r = release(&h, &h.account);
+    assert_eq!(
+        r,
+        json!({ "account": h.account, "agent": h.agent, "old_links": 0, "held_by_frozen": 0,
+            "members": [{ "member": h.member, "team": h.c.team, "name": "helper", "ended": false }] })
+    );
+    for id in [&h.member, &h.agent] {
+        assert!(h.targets(id, "account").is_empty());
+    }
+    assert_eq!(
+        (h.attr(&h.member, "name"), h.attr(&h.member, "slot")),
+        (name, slot)
+    );
+    // its right at the mailbox is gone, the one at its own room ends with the account
+    let w = h.c.w.borrow();
+    assert!(!w.holds(&h.account, "a2a:mailbox"));
+    assert!(w.holds(&h.account, "a2a:agentSelf"));
+    drop(w);
+    // nothing is bound any more: nothing is written
+    let before = snapshot(&h.c.w.borrow());
+    let again = release(&h, &h.account);
+    assert_eq!(
+        (&again["members"], &again["agent"]),
+        (&json!([]), &Value::Null)
+    );
+    assert_eq!(snapshot(&h.c.w.borrow()), before);
+    // it belongs to its one member for good, also when it is switched on again
+    h.c.w.borrow_mut().switch(&h.account, true, "");
+    let p = json!({ "member": h.c.m_alice, "account": h.account, "name": "again", "mission": "m" });
+    h.no(&h.c.alice, invite, p, "a2a.account_not_invitable");
+    h.c.w.borrow_mut().admins.insert(h.c.alice.clone());
+    let p = json!({ "name": "Own", "memberName": "x", "account": h.account });
+    h.no(&h.c.alice, create_team, p, "a2a.account_not_invitable");
+    delete(&h.c.w, &h.admin, &h.account).unwrap();
+}
+
+#[test]
+fn a_released_agent_is_still_told_about() {
+    let (h, asked, _) = released();
+    let see = |who: &str, p: Value| h.ok(who, agents, p)["entries"].clone();
+    let none = json!({ "issueCode": false, "removeAgent": false, "transferSponsor": false, "releaseAccount": false });
+    let all = see(&h.admin, json!({}));
+    let e = &all[0];
+    assert_eq!(
+        (&e["agent"], &e["name"]),
+        (&json!(h.agent), &json!("helper"))
+    );
+    assert_eq!(
+        (&e["removed"], &e["released"]),
+        (&json!(true), &json!(true))
+    );
+    assert_eq!(
+        (&e["account"], &e["active"], &e["may"]),
+        (&Value::Null, &json!(false), &none)
+    );
+    for k in [
+        "sponsor",
+        "tokens",
+        "tokenExpires",
+        "lastUsed",
+        "redeemedAt",
+        "deactivatedBy",
+    ] {
+        assert!(
+            e.as_object().unwrap().contains_key(k) && e[k].is_null(),
+            "{k}"
+        );
+    }
+    assert!(e.get("mailbox").is_none());
+    // the last sponsor finds it by reading along, also within the team, and nobody else does
+    let mine = see(&h.c.alice, json!({ "team": h.c.team }));
+    assert_eq!(mine[0]["agent"], json!(h.agent));
+    assert!(mine[0]["mailbox"].is_string());
+    assert_eq!(see(&h.c.carol, json!({})), json!([]));
+    // its account counts until it is deleted
+    let used = || h.ok(&h.c.alice, agents, json!({}))["limit"]["used"].clone();
+    assert_eq!(used(), 1);
+    delete(&h.c.w, &h.admin, &h.account).unwrap();
+    assert_eq!(used(), 0);
+    // the others read on
+    h.ok(&h.c.alice, peers, json!({ "member": h.c.m_alice }));
+    let c = h.ok(&h.c.carol, card, json!({ "id": asked }));
+    assert_eq!(
+        (&c["sender_name"], &c["state"]),
+        (&json!("helper"), &json!("open"))
+    );
+    assert_eq!(c["sponsor_reads"], json!({ "name": "alice" }));
+    let p = json!({ "card": asked, "answers": [{ "question": "1", "choice": "yes" }] });
+    let r = h.ok(&h.c.carol, answer, p);
+    assert_eq!(r["warnings"][0]["warning_id"], "a2a.asker_left");
+}
+
+#[test]
+fn a_released_agent_is_nobodys() {
+    let (h, _, granted) = released();
+    let p = json!({ "agent": h.agent });
+    let to_carol = json!({ "agent": h.agent, "sponsor": h.c.carol });
+    let before = snapshot(&h.c.w.borrow());
+    h.remove(&h.admin);
+    assert_eq!(snapshot(&h.c.w.borrow()), before);
+    h.no(&h.admin, issue_code, p.clone(), "a2a.agent_removed");
+    h.no(
+        &h.admin,
+        transfer_sponsor,
+        to_carol.clone(),
+        "a2a.agent_removed",
+    );
+    for op in [issue_code, remove_agent] {
+        h.no(&h.c.alice, op, p.clone(), "a2a.unknown_agent");
+    }
+    h.no(&h.c.alice, transfer_sponsor, to_carol, "a2a.unknown_agent");
+    // its requests are shown to an administrator, who alone may still end what they gave
+    let seen = |who: &str| {
+        h.ok(who, requests, json!({}))["entries"]
+            .as_array()
+            .unwrap()
+            .len()
+    };
+    assert_eq!((seen(&h.admin), seen(&h.c.alice)), (1, 0));
+    h.no(&h.c.alice, requests, p, "a2a.unknown_agent");
+    let p = json!({ "request": granted });
+    let decided = json!({ "request": granted, "result": "denied" });
+    h.no(&h.c.alice, decide, decided, "a2a.unknown_request");
+    h.no(&h.c.alice, revoke_rights, p.clone(), "a2a.unknown_request");
+    h.ok(&h.admin, revoke_rights, p);
+}
+
+#[test]
+fn a_person_that_left_is_released_in_every_team_at_once() {
+    let h = hosted().joined();
+    let w = &h.c.w;
+    let other = h.ok(
+        &h.c.alice,
+        create_team,
+        json!({ "name": "Other", "memberName": "alice" }),
+    );
+    let p =
+        json!({ "member": other["member"], "account": "carol", "name": "caro", "mission": "m" });
+    let second = text(&h.ok(&h.c.alice, invite, p), "member");
+    h.ok(&h.c.carol, join, json!({ "member": second }));
+    let sent = text(
+        &h.ok(
+            &h.c.carol,
+            send,
+            json!({ "member": h.c.m_carol, "subject": "s", "to": ["alice"] }),
+        ),
+        "message_id",
+    );
+    for m in [&h.c.m_carol, &second] {
+        h.ok(&h.c.carol, leave, json!({ "member": m }));
+    }
+    off(&h, &h.c.carol);
+    // by login as by id
+    let r = release(&h, "carol");
+    assert_eq!(r["account"], json!(h.c.carol));
+    assert_eq!(r["agent"], Value::Null);
+    let mut named: Vec<&str> = r["members"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| m["name"].as_str().unwrap())
+        .collect();
+    named.sort();
+    assert_eq!(named, ["caro", "carol"]);
+    assert!(h.targets(&h.c.carol, "a2aMembers").is_empty());
+    assert!(!w.borrow().holds(&h.c.carol, "a2a:mailbox"));
+    // the others read the old mail as before
+    let read = |caller: &dyn Host, _: &dyn Host, p: &Value| message(caller, p);
+    let m = h.ok(&h.c.alice, read, json!({ "id": sent }));
+    assert_eq!(m["sender_name"], "carol");
+    // switched on again, the person comes back under another name
+    w.borrow_mut().switch(&h.c.carol, true, "");
+    assert_eq!(
+        h.ok(&h.c.carol, |caller, _, p| me(caller, p), json!({}))["members"],
+        json!([])
+    );
+    let own = json!({ "member": h.c.m_carol });
+    h.no(&h.c.carol, leave, own, "a2a.not_your_member");
+    let again = |name: &str| json!({ "member": h.c.m_alice, "account": "carol", "name": name, "mission": "m" });
+    h.no(&h.c.alice, invite, again("carol"), "a2a.name_taken");
+    h.ok(&h.c.alice, invite, again("carol-2"));
+}
+
+#[test]
+fn a_released_sponsor_reads_no_mail_of_removed_agents() {
+    let h = hosted().joined();
+    h.remove(&h.c.alice);
+    // a sponsor who left under an earlier version may still read along
+    let kept = h.targets(&h.c.alice, "assignments");
+    h.ok(&h.c.alice, leave, json!({ "member": h.c.m_alice }));
+    let mut w = h.c.w.borrow_mut();
+    assert!(!w.holds(&h.c.alice, "a2a:sponsorReader"));
+    let mailbox = w.objs[&h.member].rooms[1].clone();
+    let a = w.add(
+        "base:Assignment",
+        json!({ "profile": "a2a:sponsorReader" }),
+        &[&mailbox],
+    );
+    w.link("base:Assignment.holder", &a, &h.c.alice);
+    drop(w);
+    assert!(!kept.is_empty());
+    off(&h, &h.c.alice);
+    release(&h, &h.c.alice);
+    assert!(!h.c.w.borrow().holds(&h.c.alice, "a2a:sponsorReader"));
+}
+
+#[test]
+fn an_agent_account_made_by_hand_is_released_and_invited_again() {
+    let h = hosted();
+    h.ok(&h.c.bob, join, json!({ "member": h.c.m_bob }));
+    h.ok(&h.c.bob, leave, json!({ "member": h.c.m_bob }));
+    off(&h, &h.c.bob);
+    let r = release(&h, "bob");
+    assert_eq!(
+        (&r["agent"], r["members"].as_array().unwrap().len()),
+        (&Value::Null, 1)
+    );
+    h.c.w.borrow_mut().switch(&h.c.bob, true, "");
+    let p = json!({ "member": h.c.m_alice, "account": "bob", "name": "bob-2", "mission": "m" });
+    h.ok(&h.c.alice, invite, p);
+}
+
+#[test]
+fn what_is_still_in_use_is_not_released() {
+    let h = hosted().joined();
+    let p = |id: &str| json!({ "account": id });
+    let no = |id: &str, e: &str| h.no(&h.admin, release_account, p(id), e);
+    // switched on
+    assert_eq!(no(&h.c.carol, "a2a.account_active"), p(&h.c.carol));
+    assert_eq!(no("carol", "a2a.account_active"), p(&h.c.carol));
+    // an agent that is not removed
+    off(&h, &h.account);
+    let member =
+        json!({ "member": h.member, "team": h.c.team, "name": "helper", "state": "active" });
+    assert_eq!(
+        no(&h.account, "a2a.still_member"),
+        json!({ "members": [member] })
+    );
+    // its sponsor
+    off(&h, &h.c.alice);
+    assert_eq!(
+        no(&h.c.alice, "a2a.sponsor_has_agents"),
+        json!({ "agents": [{ "id": h.agent, "name": "helper", "team": h.c.team }] })
+    );
+    // a removed one that was switched on again
+    h.remove(&h.admin);
+    h.c.w.borrow_mut().switch(&h.account, true, "");
+    no(&h.account, "a2a.account_active");
+}
+
+#[test]
+fn only_an_administrator_releases_and_nobody_else_learns_anything() {
+    let h = hosted().joined();
+    h.remove(&h.c.alice);
+    let carrier = h.c.w.borrow().carrier.clone();
+    let told = |who: &str, account: &str| {
+        let e = run(&h.c.w, who, release_account, json!({ "account": account })).unwrap_err();
+        let mut e: Value = serde_json::from_str(&e).unwrap();
+        assert_eq!(e["params"], json!({ "account": account }));
+        e["params"] = Value::Null;
+        e
+    };
+    let unknown = told(&h.admin, "nobody");
+    assert_eq!(unknown["error_id"], "a2a.unknown_account");
+    for (who, account) in [
+        (&h.c.alice, h.account.as_str()),
+        (&h.c.carol, "alice"),
+        (&h.c.alice, "nobody"),
+        (&h.admin, carrier.as_str()),
+        (&h.admin, h.member.as_str()),
+    ] {
+        assert_eq!(told(who, account), unknown);
+    }
+    h.no(
+        &h.admin,
+        release_account,
+        json!({}),
+        "a2a.missing_parameter",
+    );
+}
+
+#[test]
+fn a_release_overtaken_by_another_call_says_that_something_changed() {
+    let h = hosted().joined();
+    h.remove(&h.c.alice);
+    let p = json!({ "account": h.account });
+    let r = overtaken(&h.c.w, &h.admin, release_account, p.clone(), &|| {
+        release(&h, &h.account);
+    });
+    refusal(r, "a2a.changed");
+    assert_eq!(release(&h, &h.account)["members"], json!([]));
+    // whenever another invitation comes, the old member is released and the new one stays bound
+    let n = overtaken_anywhere(|n| {
+        let h = hosted();
+        h.ok(&h.c.carol, leave, json!({ "member": h.c.m_carol }));
+        off(&h, &h.c.carol);
+        let new = RefCell::new(String::new());
+        let invited = || {
+            let p = json!({ "member": h.c.m_alice, "account": "carol", "name": "caro", "mission": "m" });
+            *new.borrow_mut() = text(&h.ok(&h.c.alice, invite, p), "member");
+        };
+        let p = json!({ "account": h.c.carol });
+        let r = overtaken_at(&h.c.w, &h.admin, release_account, p, &invited, Some(n))?;
+        let new = new.borrow().clone();
+        // before the members are read the new one refuses it: it has not left
+        if r.is_ok() {
+            assert_eq!(h.targets(&h.c.carol, "a2aMembers"), [new]);
+            refusal(
+                delete(&h.c.w, &h.admin, &h.c.carol).map(|_| json!({})),
+                "a2a.account_bound",
+            );
+        } else {
+            refusal(r, "a2a.still_member");
+        }
+        Some(())
+    });
+    assert!(n > 5, "{n}");
+}
+
+#[test]
+fn a_deleted_account_is_unknown_to_a_release_and_a_switched_off_one_no_sponsor() {
+    let h = hosted().joined();
+    off(&h, &h.c.carol);
+    let p = json!({ "agent": h.agent, "sponsor": h.c.carol });
+    h.no(&h.admin, transfer_sponsor, p, "a2a.bad_sponsor");
+    h.remove(&h.c.alice);
+    let p = json!({ "account": h.account });
+    let r = overtaken_at(
+        &h.c.w,
+        &h.admin,
+        release_account,
+        p.clone(),
+        &|| {
+            delete(&h.c.w, &h.admin, &h.account).unwrap();
+        },
+        Some(1),
+    );
+    assert!(r.unwrap().is_err());
+    h.no(&h.admin, release_account, p, "a2a.unknown_account");
+}
+
+#[test]
+fn a_task_others_gave_the_account_stays_theirs() {
+    let h = hosted().joined();
+    let asked = text(
+        &h.ok(&h.account, send_card, asking(&h, &h.member, "alice")),
+        "message_id",
+    );
+    let d = h.targets(&asked, "deliveries").remove(0);
+    let ops =
+        json!([{ "op": "link", "reference": "tasks:Task.escalateTo", "from": d, "to": h.c.carol }]);
+    h.c.w.borrow_mut().apply_as("tasks", &ops).unwrap();
+    finish(&h.c.w).unwrap();
+    h.ok(&h.c.carol, leave, json!({ "member": h.c.m_carol }));
+    off(&h, &h.c.carol);
+    release(&h, &h.c.carol);
+    assert_eq!(h.targets(&d, "escalateTo"), vec![h.c.carol.clone()]);
+    assert!(h.has(&d, TASK));
+}
+
+#[test]
+fn what_version_0_1_left_at_an_account_ends_or_is_counted() {
+    let h = hosted().joined();
+    let sent = h.ok(
+        &h.c.alice,
+        send,
+        json!({ "member": h.c.m_alice, "subject": "s", "to": ["carol"] }),
+    );
+    let id = text(&sent, "message_id");
+    let d = h.targets(&id, "deliveries").remove(0);
+    let mut w = h.c.w.borrow_mut();
+    w.link("a2a:Delivery.account", &d, &h.c.carol);
+    w.link("a2a:Message.senderAccount", &id, &h.c.carol);
+    drop(w);
+    h.ok(&h.c.carol, leave, json!({ "member": h.c.m_carol }));
+    off(&h, &h.c.carol);
+    let r = release(&h, &h.c.carol);
+    assert_eq!(
+        (&r["old_links"], &r["held_by_frozen"]),
+        (&json!(1), &json!(1))
+    );
+    assert!(h.targets(&d, "account").is_empty());
 }

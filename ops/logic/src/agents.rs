@@ -153,25 +153,29 @@ fn sponsored(sys: &dyn Host, person: &str) -> Result<Vec<Value>, String> {
     Ok(out)
 }
 
-/// The agents a person sponsors in a team, removed ones included.
-pub fn sponsored_in_team(sys: &dyn Host, person: &str, team: &str) -> Result<Vec<Agent>, String> {
+/// The agents a person sponsors in any team, removed ones included.
+pub fn sponsored_agents(sys: &dyn Host, person: &str) -> Result<Vec<Agent>, String> {
     let mut out = Vec::new();
     for account in sponsored(sys, person)? {
-        if let Some(a) = of_account(sys, &account)?
-            && a.team == team
-        {
-            out.push(a);
-        }
+        out.extend(of_account(sys, &account)?);
     }
     Ok(out)
 }
 
-/// The refusal of a sponsor who leaves a team while an agent of theirs is in it.
+/// The agents a person sponsors in a team, removed ones included.
+pub fn sponsored_in_team(sys: &dyn Host, person: &str, team: &str) -> Result<Vec<Agent>, String> {
+    let mut out = sponsored_agents(sys, person)?;
+    out.retain(|a| a.team == team);
+    Ok(out)
+}
+
+/// The refusal of a sponsor who leaves a team, or whose account is released, while an agent of theirs
+/// is in one.
 pub fn sponsor_has_agents(agents: Vec<Value>) -> String {
     error(
         "a2a.sponsor_has_agents",
         409,
-        "you sponsor agents in this team that are not removed",
+        "this person sponsors agents that are not removed",
         "Remove them with a2a:removeAgent, or let an administrator pass them to another member of the team with a2a:transferSponsor.",
         json!({ "agents": agents }),
     )

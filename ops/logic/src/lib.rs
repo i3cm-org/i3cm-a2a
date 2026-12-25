@@ -7,6 +7,7 @@ pub mod agents;
 pub mod cards;
 pub mod check;
 pub mod migrate;
+pub mod release;
 pub mod requests;
 pub mod rooms;
 pub mod rules;
@@ -343,6 +344,21 @@ struct Me {
     version: Value,
 }
 
+impl Me {
+    /// `None` for a member without its team, which the module never writes.
+    fn of(id: &str, obj: &Value) -> Option<Me> {
+        let t = "a2a:Member";
+        Some(Me {
+            id: id.to_string(),
+            name: attr_str(obj, t, "name"),
+            team: first_ref(obj, "team")?,
+            state: attr_str(obj, t, "state"),
+            key: attr_str(obj, t, "key"),
+            version: obj["_version"].clone(),
+        })
+    }
+}
+
 fn own_member(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Me, String> {
     let id = required(p, "member")?;
     let not_yours = || {
@@ -362,16 +378,16 @@ fn own_member(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Me, String
     if first_ref(&obj, "account").as_deref() != Some(caller.me().as_str()) {
         return Err(not_yours());
     }
-    let team = first_ref(&obj, "team").ok_or_else(not_yours)?;
-    let t = "a2a:Member";
-    Ok(Me {
-        id: id.to_string(),
-        name: attr_str(&obj, t, "name"),
-        team,
-        state: attr_str(&obj, t, "state"),
-        key: attr_str(&obj, t, "key"),
-        version: obj["_version"].clone(),
-    })
+    Me::of(id, &obj).ok_or_else(not_yours)
+}
+
+/// An object whose version the operation relies on, read twice: the kernel reads the version of an
+/// object after its attributes, so those of a single read may be older than the version beside them.
+fn settled(sys: &dyn Host, id: &str) -> Result<Value, String> {
+    let version = sys.get(id)?["_version"].clone();
+    let mut o = sys.get(id)?;
+    o["_version"] = version;
+    Ok(o)
 }
 
 /// The caller's member, which has to be active (joined, not left).
