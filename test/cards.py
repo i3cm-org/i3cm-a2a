@@ -424,11 +424,11 @@ s, r = order(WES, [{"op": "update", "id": delivery, "types": {"tasks:Task": {"du
                    {"op": "link", "reference": "tasks:Task.escalateTo", "from": delivery, "to": wes_acc}])
 ok(s == 200, "case 90: a worker sets a date long past and whom to escalate to", r)
 s, r = call("POST", "/v1/modules/tasks/schedules/escalate/run", ADMIN, {})
-ok(s == 200 and types_of(delivery)["tasks:Task"].get("escalatedAt"), "case 90: the escalation runs over the card", r)
+ok(s == 200 and types_of(delivery).get("tasks:Escalation", {}).get("escalationAt"), "case 90: the escalation runs over the card", r)
 refused(op(WES, "card", {"id": card}), "a2a.unknown_card", "case 90: a worker reads the task, not the card")
 ok(see(QUINN, card)["state"] == "open", "case 90: which still waits")
 done(QUINN, "answer", choose(card, "1"), "case 90: the person answers all the same")
-ok(not has_task(delivery) and "tasks:Open" not in types_of(delivery), "case 90: and the task is off with every end")
+ok(not has_task(delivery) and not {"tasks:Open", "tasks:Escalation"} & set(types_of(delivery)), "case 90: and the task is off with every end, and with what `tasks` hung there")
 
 # --- case 91: the boxes
 low, high, info = ask("quinn", rank=10), ask("quinn", 3, rank=80), tell("quinn", rank=20)
