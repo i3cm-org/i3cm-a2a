@@ -1,4 +1,4 @@
-"""Releasing and deleting accounts, against a running kernel: cases 98 to 107, 109 to 111 and 113 to 116 (test/CASES.md) as far as a
+"""Releasing and deleting accounts, against a running kernel: cases 98 to 107, 109 to 111 and 113 to 117 (test/CASES.md) as far as a
 kernel is needed (what must be forced, such as a member that lost its account, runs in the logic
 tests).
 
@@ -324,6 +324,11 @@ ok(versions(things.values()) == before, "case 115: nothing was written")
 s, r = order(ADMIN, [{"op": "detach", "id": dan, "type": "tasks:Task"}])
 ok(s == 200, "case 115: the task is taken off again", r)
 
+# --- case 117: nobody freezes what must let go of an account
+for what, oid in (("a team", team), ("an agent", checker["agent"]), ("a member", checker["member"]), ("a decided request", wish)):
+    refused(order(ADMIN, [{"op": "freeze", "id": oid}]), "a2a.read_only", f"case 117: an administrator does not freeze {what}")
+    ok(not read(oid)["frozen"], f"case 117: {what} stays as it is")
+
 # --- case 98: the account of a removed agent
 refused(release(checker["account"]), "a2a.account_active", "case 98: an account that is switched on is not released")
 switch(checker["account"])
@@ -454,6 +459,8 @@ ok([ends(m, "account") for m in (xeno, invited, helper["member"], helper["agent"
 for acc, m in ((x_acc, xeno), (helper["account"], helper["member"]), (helper["account"], helper["agent"])):
     r = refused(order(ADMIN, [{"op": "unlink", "id": m, "end": "account"}]), "a2a.read_only", "case 103: an administrator does not take it off either")
     ok("a2a:releaseAccount" in r["hint"], "case 103: and learns how it is done", r)
+    r = refused(delete(m), "a2a.read_only", "case 103: nor deletes what points at it")
+    ok("a2a:releaseAccount" in r["hint"], "case 103: with the same hint", r)
 done(X, "leave", {"member": xeno}, "xeno leaves")
 r = refused(call("DELETE", f"/v1/objects/{x_acc}/types/base:PersonAccount", ADMIN), "integrity.violated", "case 103: nor does the account stop being one")
 ok("reference.type_lost" in json.dumps(r) and ends(xeno, "account") == [x_acc], "case 103: the member keeps it", r)

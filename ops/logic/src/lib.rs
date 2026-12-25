@@ -1607,9 +1607,12 @@ pub fn guard(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Value, Stri
     if by_carrier || (on == "detach" && takes_foreign_part_off_delivery(sys, p)?) {
         return Ok(json!({}));
     }
-    // the kernel, asked to delete an account, names the members and agents that point at it
-    let hint = if on == "unlink" && param_str(p, "end") == Some("account") {
-        "To delete an account, switch it off and let a tenant administrator release it with a2a:releaseAccount; then delete it."
+    // the kernel, asked to delete an account, names the members and agents that point at it, and advises to
+    // end the link or to delete them
+    let holds_account = matches!(param_str(p, "type"), Some("a2a:Member" | "a2a:Agent"));
+    let lets_go = on == "delete" || (on == "unlink" && param_str(p, "end") == Some("account"));
+    let hint = if holds_account && lets_go {
+        "Members and agents stay. To delete an account, switch it off and let a tenant administrator release it with a2a:releaseAccount; then delete it."
     } else {
         "Use the module's operations; a2a:me, a2a:agents and a2a:requests say what you may do."
     };

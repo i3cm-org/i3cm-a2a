@@ -92,13 +92,37 @@ fn whoever_takes_an_account_off_a_member_learns_how_it_is_done() {
         let p = json!({ "on": on, "type": t, "end": end, "id": "x" });
         serde_json::from_str(&guard(&caller, &sys, &p).unwrap_err()).unwrap()
     };
+    // the kernel advises both: to end the link, and to delete what holds it
     for t in ["a2a:Member", "a2a:Agent"] {
-        let e = refused("unlink", t, "account");
-        assert_eq!(e["error_id"], "a2a.read_only");
-        assert!(e["hint"].as_str().unwrap().contains("a2a:releaseAccount"));
+        for (on, end) in [("unlink", "account"), ("delete", "")] {
+            let e = refused(on, t, end);
+            assert_eq!(e["error_id"], "a2a.read_only");
+            assert!(e["hint"].as_str().unwrap().contains("a2a:releaseAccount"));
+        }
     }
-    let e = refused("unlink", "a2a:Member", "team");
-    assert!(!e["hint"].as_str().unwrap().contains("a2a:releaseAccount"));
+    for (on, t, end) in [
+        ("unlink", "a2a:Member", "team"),
+        ("update", "a2a:Agent", ""),
+        ("delete", "a2a:Team", ""),
+        ("unlink", "a2a:Delivery", "account"),
+    ] {
+        let e = refused(on, t, end);
+        assert!(!e["hint"].as_str().unwrap().contains("a2a:releaseAccount"));
+    }
+}
+
+#[test]
+fn nobody_freezes_what_must_let_go_of_an_account() {
+    let (h, request) = asked_and_removed();
+    let w = &h.c.w;
+    for id in [&h.agent, &h.member, &h.c.team, &request] {
+        let r = w
+            .borrow_mut()
+            .apply_as(&h.admin, &json!([{ "op": "freeze", "id": id }]));
+        refusal(r, "a2a.read_only");
+    }
+    release(&h, &h.account);
+    delete(w, &h.admin, &h.account).unwrap();
 }
 
 #[test]

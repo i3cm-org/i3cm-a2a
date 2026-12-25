@@ -98,7 +98,7 @@ entry too ([gateway.md](gateway.md#redeeming-agents-codes)). Codes and tokens ar
 ## Upgrading from 0.6.0
 
 1. Upgrade the kernel and follow its own upgrade notes, then install the module package 0.6.1 and restart. The module
-   sync takes one hook away; no object of your tenants changes, and `tasks` stays as it is.
+   sync changes hooks; no object of your tenants changes, and `tasks` stays as it is.
 2. Upgrade the gateway to 0.6.1, before or after the module; nothing is new in it.
 3. Tell tenant administrators that every account that was ever in a team is released before it is deleted, also when its
    members have all left ([../tenant-admin/README.md](../tenant-admin/README.md#deleting-an-account)). Scripts and modules

@@ -144,8 +144,9 @@ export const pages: PageDef[] = [
  * updates and texts are refused by the kernel itself; its deletion is not, because the kernel deletes
  * a frozen object as a whole. Nobody else attaches a type to an
  * agent or a request or takes one off, whichever module it belongs to; a decision stands, also for
- * the carrier. Nor does anybody attach anything to a delivery or freeze a delivery or a member: a
- * card could not be answered any more. What another module put on the delivery of an ordinary message
+ * the carrier. Nor does anybody attach anything to a delivery, or freeze a delivery or a member: a
+ * card could not be answered any more. Nobody freezes a team, an agent or a request either: a frozen agent
+ * would keep its account for good, and yet not protect it. What another module put on the delivery of an ordinary message
  * before may be taken off. What `tasks` itself keeps at a task, its mark `tasks:Open`, passes. The task
  * of a request or a card stays open to others at its own attributes and ends: the escalation of the
  * tasks module writes there. Placing, removing and moving run no hook (see the documentation).
@@ -157,6 +158,7 @@ export const hooks: HookDef[] = [
   { type: "a2a:Team", on: "create", phase: "before", op: "guard" },
   { type: "a2a:Team", on: "update", phase: "before", op: "guard" },
   { type: "a2a:Team", on: "delete", phase: "before", op: "guard" },
+  { type: "a2a:Team", on: "freeze", phase: "before", op: "guard" },
   { type: "a2a:Member", on: "create", phase: "before", op: "guard" },
   { type: "a2a:Member", on: "update", phase: "before", op: "guard" },
   { type: "a2a:Member", on: "delete", phase: "before", op: "guard" },
@@ -220,6 +222,7 @@ export const hooks: HookDef[] = [
   { type: "a2a:Agent", on: "delete", phase: "before", op: "guard" },
   { type: "a2a:Agent", on: "attach", phase: "before", op: "guard" },
   { type: "a2a:Agent", on: "detach", phase: "before", op: "guard" },
+  { type: "a2a:Agent", on: "freeze", phase: "before", op: "guard" },
   { type: "a2a:Agent", on: "link", end: "member", phase: "before", op: "guard" },
   { type: "a2a:Agent", on: "unlink", end: "member", phase: "before", op: "guard" },
   { type: "a2a:Agent", on: "link", end: "account", phase: "before", op: "guard" },
@@ -229,6 +232,7 @@ export const hooks: HookDef[] = [
   { type: "a2a:RightsRequest", on: "delete", phase: "before", op: "guard" },
   { type: "a2a:RightsRequest", on: "attach", phase: "before", op: "guard" },
   { type: "a2a:RightsRequest", on: "detach", phase: "before", op: "guard" },
+  { type: "a2a:RightsRequest", on: "freeze", phase: "before", op: "guard" },
   { type: "a2a:RightsRequest", on: "link", end: "agent", phase: "before", op: "guard" },
   { type: "a2a:RightsRequest", on: "unlink", end: "agent", phase: "before", op: "guard" },
   { type: "a2a:Decision", on: "create", phase: "before", op: "guard" },

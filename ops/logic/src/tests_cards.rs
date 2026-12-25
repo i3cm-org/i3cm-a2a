@@ -1533,6 +1533,8 @@ fn nobody_writes_past_the_operations() {
         json!({ "op": "attach", "id": ordinary, "type": TASK, "values": { "status": "open" } }),
         json!({ "op": "freeze", "id": d }),
         json!({ "op": "freeze", "id": h.c.m_alice }),
+        json!({ "op": "freeze", "id": h.c.team }),
+        json!({ "op": "freeze", "id": h.agent }),
         json!({ "op": "update", "id": d, "types": { DELIVERY: { "state": "handled" } } }),
         json!({ "op": "create", "ref": "x", "room": "a2a", "types": { CARD: {} } }),
         json!({ "op": "create", "ref": "x", "room": "a2a", "types": { QUESTION: {} } }),
@@ -1657,7 +1659,9 @@ fn the_module_declares_the_hooks_of_cards() {
     for on in ["create", "update", "delete", "attach", "detach", "freeze"] {
         before(DELIVERY, on, None);
     }
-    before("a2a:Member", "freeze", None);
+    for t in ["a2a:Member", "a2a:Team", "a2a:Agent", requests::REQUEST] {
+        before(t, "freeze", None);
+    }
     // the kernel deletes a frozen object as a whole
     before("a2a:Message", "delete", None);
     before("a2a:Attachment", "delete", None);
