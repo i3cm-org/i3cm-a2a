@@ -110,6 +110,33 @@ fn the_hook_keeps_members_and_agents_with_their_account() {
 }
 
 #[test]
+fn leaving_ends_all_reading_along_also_when_the_agent_has_no_account() {
+    let h = hosted().joined();
+    let w = &h.c.w;
+    let asked = text(
+        &h.ok(&h.account, send_card, asking(&h, &h.member, "carol")),
+        "message_id",
+    );
+    h.remove(&h.c.alice);
+    delete(w, &h.admin, &h.account).unwrap();
+    // the last sponsor still sees the agent, reads its mail, and is named
+    let mine = h.ok(&h.c.alice, agents, json!({}));
+    let e = &mine["entries"][0];
+    assert_eq!(
+        (&e["agent"], &e["account"], &e["released"]),
+        (&json!(h.agent), &Value::Null, &json!(true))
+    );
+    assert_eq!(e["mailbox"], json!(w.borrow().objs[&h.member].rooms[1]));
+    assert!(w.borrow().reads(&h.c.alice, &asked));
+    let reads = |who: &str| h.ok(who, card, json!({ "id": asked }))["sponsor_reads"].clone();
+    assert_eq!(reads(&h.c.carol), json!({ "name": "alice" }));
+    h.ok(&h.c.alice, leave, json!({ "member": h.c.m_alice }));
+    assert!(!w.borrow().reads(&h.c.alice, &asked));
+    assert_eq!(h.ok(&h.c.alice, agents, json!({}))["entries"], json!([]));
+    assert_eq!(reads(&h.c.carol), json!({ "none": true }));
+}
+
+#[test]
 fn a_member_that_lost_its_account_stops_nobody_else() {
     let h = hosted().joined();
     let w = &h.c.w;

@@ -143,6 +143,23 @@ pub fn holder_at(sys: &dyn Host, profile: &str, room: &str) -> Result<Option<Str
     Ok(None)
 }
 
+/// The assignments by which an account reads along in the mailboxes of these teams: all at rooms directly
+/// below one of the team rooms, whatever became of the agents.
+pub fn reading_along(
+    sys: &dyn Host,
+    account: &str,
+    team_rooms: &[String],
+) -> Result<Vec<String>, String> {
+    let mut out = Vec::new();
+    for a in assignments_of(sys, SPONSOR_READER, &[account])? {
+        let above = rooms_of(&sys.get(&a.room)?);
+        if above.iter().any(|r| team_rooms.contains(r)) {
+            out.push(a.id);
+        }
+    }
+    Ok(out)
+}
+
 /// The operations that take an account out of its team's group: none when an administrator ended
 /// the membership already.
 pub fn membership_end_ops(

@@ -11,7 +11,7 @@ pub mod requests;
 pub mod rooms;
 pub mod rules;
 
-use rooms::{MAILBOX, MODULE_ROOM, SPONSOR_READER, TEAM_READER};
+use rooms::{MAILBOX, MODULE_ROOM, TEAM_READER};
 use rules::{Attach, Limits};
 use serde_json::{Value, json};
 
@@ -818,7 +818,7 @@ pub fn join(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Value, Strin
 /// The member keeps its name and its history. Repeating it changes nothing.
 ///
 /// A person who sponsors an agent of the team stays until the agent is removed or passed on, and
-/// stops reading the mail of the removed ones by leaving. An agent brought in with `addAgent` does
+/// stops reading the mail of the removed ones by leaving, also of those without an account. An agent brought in with `addAgent` does
 /// not leave: its sponsor removes it. The open cards of somebody who leaves stay unanswered.
 pub fn leave(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Value, String> {
     let me = own_member(caller, sys, p)?;
@@ -830,8 +830,7 @@ pub fn leave(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Value, Stri
         ));
     }
     if me.state != LEFT {
-        let sponsored = agents::sponsored_in_team(sys, &account_id, &me.team)?;
-        let held: Vec<Value> = sponsored
+        let held: Vec<Value> = agents::sponsored_in_team(sys, &account_id, &me.team)?
             .iter()
             .filter(|a| !a.removed())
             .map(|a| json!({ "id": a.id, "name": a.name }))
@@ -855,17 +854,9 @@ pub fn leave(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Value, Stri
                 &account_id,
             )?);
         }
-        if !sponsored.is_empty() {
-            let tr = team_room(sys, &me.team)?;
-            let mut boxes = Vec::new();
-            for a in &sponsored {
-                boxes.push(mailbox_room(sys, &a.member, &tr)?);
-            }
-            for a in rooms::assignments_of(sys, SPONSOR_READER, &[&account_id])? {
-                if boxes.contains(&a.room) {
-                    ops.push(json!({ "op": "delete", "id": a.id }));
-                }
-            }
+        let tr = team_room(sys, &me.team)?;
+        for id in rooms::reading_along(sys, &account_id, &[tr])? {
+            ops.push(json!({ "op": "delete", "id": id }));
         }
         // a member that joined meanwhile is in the team's group, which `ops` would not know
         let mut versions = vec![(me.id.as_str(), &me.version)];
