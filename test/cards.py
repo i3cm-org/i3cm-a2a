@@ -403,6 +403,8 @@ for who, token in (("a worker", WES), ("an administrator", ADMIN)):
 ok(types_of(delivery)["tasks:Task"]["role"] == "a2a:mailbox", "case 90: the role stands")
 # the module lets `tasks` put its mark on the task and take it off; nobody else has the right to put it on
 ok("tasks:Open" in types_of(delivery), "case 90: tasks marks the task as open")
+for sent, what in ((card, "a card"), (note, "a message")):
+    refused(call("DELETE", f"/v1/objects/{sent}", ADMIN), "a2a.read_only", f"case 90: nobody deletes {what}")
 s, r = call("DELETE", f"/v1/objects/{delivery}/types/tasks:Open", ADMIN)
 ok("tasks:Open" in types_of(delivery) and has_task(delivery), "case 90: and puts the mark back when somebody takes it off", r)
 # the tenant administrator holds every right below the root, also to freeze: a caller without that right

@@ -169,7 +169,8 @@ Field by field: [developer/types.md](developer/types.md).
   rights on `a2a:` types. Every change goes through an operation that acts as the carrier
   `a2a:system` (`impersonates: ["system"]`). Before-hooks refuse any other create, update,
   delete, content, link or unlink on teams, members, deliveries, attachments, cards, questions and answers with
-  `422 a2a.read_only`; frozen messages are refused by the kernel itself (`409 object.frozen`).
+  `422 a2a.read_only`, and deleting a message too; every other write to a frozen message the kernel refuses
+  itself (`409 object.frozen`).
 - **The operations check who asks.** They take the caller's member id and check that it belongs
   to the caller's account. The data sources read with the caller's own connection; the writing
   operations check messages and files the caller names (replies, references, files passed on)

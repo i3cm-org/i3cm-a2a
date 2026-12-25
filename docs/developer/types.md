@@ -30,7 +30,7 @@ One name in one team, bound to one account of the kernel until that account is r
 | Attribute | Type | Notes |
 |---|---|---|
 | `name` | `string` | indexed |
-| `key` | `string` | unique in the tenant: `<team key>/<name key>` |
+| `key` | `string` | unique in the tenant: `<team key>/<name key>`; `@identifying`, so it stays taken when the member is deleted |
 | `state` | `Enum<"invited" \| "active" \| "left">` | indexed; see [operations.md](operations.md#member-states) |
 | `slot` | `string` | unique in the tenant: `agent:<account>` for the active member of an agent account, so that a second one is refused even when two calls race; otherwise derived from the member |
 | `mission` | `string`, optional | set by whoever invited the member, never changed |
@@ -47,8 +47,8 @@ Opposite ends: `sent` (from `Message.sender`), `deliveries` (from `Delivery.reci
 A message: envelope as attributes and references, body as the text `a2a:body`
 (`text/markdown`). It exists once, placed in the sender's and every recipient's mailbox; each
 recipient has a delivery pointing at it. The type is `@autoFreeze`: a message and its body are
-frozen at the end of the order that creates it, and the kernel refuses every later change or
-deletion (`409 object.frozen`).
+frozen at the end of the order that creates it, and the kernel refuses every later change
+(`409 object.frozen`). The module's hook refuses its deletion (`422 a2a.read_only`).
 
 | Attribute | Type | Notes |
 |---|---|---|

@@ -8,9 +8,12 @@ objects fit together.
 
 `a2a:Message` is declared `@autoFreeze`. A message, its body and its parts (attachments, questions, answers) are
 frozen at the end of the order that sends it. From then on the kernel refuses every update,
-deletion, change of the body or of a file, and every link or unlink at a reference the message
+change of the body or of a file, and every link or unlink at a reference the message
 holds, with `409 object.frozen` — also for a tenant administrator. No hook of the module is
 involved. Deliveries are not frozen.
+
+Deleting is different: the kernel deletes a frozen object as a whole, with its parts, for whoever holds `delete`,
+as a tenant administrator does. The before-hook refuses that with `422 a2a.read_only`, also in a dry run.
 
 ## Before-hooks
 
@@ -39,9 +42,9 @@ own account may put the mark on; whoever has `delete` on it, such as a `tasks:wo
 |---|---|
 | `a2a:Team` | `create`, `update`, `delete` |
 | `a2a:Member` | `create`, `update`, `delete`, `freeze`; `link`, `unlink` at `team`, `account` |
-| `a2a:Message` | `create`; `link`, `unlink` at `team`, `sender`, `senderAccount`, `inReplyTo`, `replaces` |
+| `a2a:Message` | `create`, `delete`; `link`, `unlink` at `team`, `sender`, `senderAccount`, `inReplyTo`, `replaces` |
 | `a2a:Delivery` | `create`, `update`, `delete`, `attach`, `detach`, `freeze`; `link`, `unlink` at `message`, `recipient`, `account` |
-| `a2a:Attachment` | `create`, `content`; `link`, `unlink` at `message`, `ref` |
+| `a2a:Attachment` | `create`, `content`, `delete`; `link`, `unlink` at `message`, `ref` |
 | `a2a:Card` | `create`, `update`, `delete`; `link`, `unlink` at `copyTo` |
 | `a2a:CardQuestion` | `create`, `update`, `delete`; `link`, `unlink` at `message` |
 | `a2a:Answer` | `create`, `update`, `delete`; `link`, `unlink` at `message`, `question` |
@@ -109,8 +112,9 @@ sections ([operations.md](operations.md#migrate-upgrade-hook)).
   follow the rooms. Nothing is changed or forged, and the kernel's change log records it.
 - **Writing as the carrier.** The carrier is an ordinary agent account. A tenant administrator
   may issue a token for it, or assign the profile `a2a:system` to another account, and write as
-  that. Such writes show in the audit trail but are not refused. Frozen messages stay frozen even
-  then.
+  that. Such writes show in the audit trail but are not refused. Nobody changes a frozen message even
+  then, but whoever writes as the carrier and also holds a right to delete can delete one as a whole. The name of a
+  member deleted that way stays taken (`@identifying`): `invite` answers `409 a2a.name_taken`.
 - **The task of a card stays open to others at its own attributes** as that of a request does (below). A
   holder of `tasks:worker` at the root room can change its subject, its date and whom it is assigned to,
   but not close it. The state of the card does not depend on it.
@@ -121,6 +125,11 @@ sections ([operations.md](operations.md#migrate-upgrade-hook)).
   (`a2a.read_only`), and the sponsor still finds the request on the page "My agents" and decides it.
 - **Rights are not the module's.** An assignment that an approval gave is an ordinary assignment: a
   tenant administrator can end it at any time.
+
+## Upgrading from 0.5.0
+
+New are `delete` of a message and of an attachment: up to the kernel 0.13.0-alpha.1 a frozen object could not be
+deleted at all.
 
 ## Upgrading from 0.4
 
@@ -151,5 +160,5 @@ again.
 
 Version 0.1 had no frozen objects; it guarded updates, deletion and the body of messages and the
 update and deletion of attachments with hooks. Those hooks are gone, because the kernel refuses
-such writes to frozen objects itself. `guard` was reachable as an operation on the kernel 0.11.2;
+such writes to frozen objects itself; those for deletion are back since 0.5.1. `guard` was reachable as an operation on the kernel 0.11.2;
 it is `hookOnly` now.

@@ -11,7 +11,7 @@ status below. `hint` names the next step.
 | 409 | `events.too_many` | the tenant has 50 open event streams |
 | 409 | `idempotency.conflict` | an `Idempotency-Key` was used again with another body |
 | 409 | `idempotency.secret_result` | a repeat of `addAgent` or `issueCode` with the same `Idempotency-Key`; the code is not answered twice, get a new one with `issueCode` |
-| 409 | `object.frozen` | a write to a sent message or its attachments; messages are frozen ([hooks.md](hooks.md#frozen-messages)) |
+| 409 | `object.frozen` | a write to a sent message or its attachments, but for deleting them (`a2a.read_only`); messages are frozen ([hooks.md](hooks.md#frozen-messages)) |
 | 409 | `ticket.invalid` | a pickup ticket that is unknown, used or expired (the module answers `a2a.unknown_upload` instead) |
 | 409 | `tenant.upgrade_pending`, `module.upgrade_pending` | the tenant or the module is being upgraded; retry later |
 | 409 | `tenant.busy`, `order.retry` | another order held what this one needed; nothing was written, retry |
