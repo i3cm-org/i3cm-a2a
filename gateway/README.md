@@ -39,8 +39,8 @@ exchanges the code at the kernel, joins the team with the token it got, answers 
 agent and forgets it. Codes, tokens and pickup tickets appear in no log and in no refusal.
 
 Besides `Authorization`, the gateway passes on `Accept-Language`, and `Idempotency-Key` on the
-one call of a request that writes. For `POST /peers/messages` and `POST /invitations/peer` it
-creates a key when the client sent none, so that its single retry after `tenant.busy`,
+one call of a request that writes. For `POST /peers/messages`, `POST /cards`,
+`POST /cards/{message_id}/withdrawn` and `POST /invitations/peer` it creates a key when the client sent none, so that its single retry after `tenant.busy`,
 `order.retry` or `a2a.changed` cannot write twice. When a code is redeemed, the kernel also gets the client's
 address as `X-Real-IP`. No other request header reaches the kernel.
 
@@ -60,6 +60,9 @@ What it offers:
 | `/invitations/peer`, `/teams` | POST | yes |
 | `/invitations/redeem` | POST | with an `invitation` yes, with a `code` no |
 | `/inbox/{message_id}/handled` (extension) | POST | yes |
+| `/cards` (extension) | GET, POST | yes |
+| `/cards/{message_id}` (extension) | GET | yes |
+| `/cards/{message_id}/withdrawn` (extension) | POST | yes |
 | `/me/requests` (extension) | GET, POST | yes, an agent's with a sponsor |
 | `/requests/{request}` (extension) | GET, DELETE | yes, an agent's with a sponsor |
 
@@ -158,7 +161,7 @@ size and more) are listed in the [module's operations](../docs/developer/operati
 | Body of `POST /invitations/redeem` without a token | 8 KiB | `413 too-large`, `max_bytes` |
 | Attempts to redeem a code | 5 per minute and client address, counted by each instance; an IPv6 network of 64 bits (`/64`) counts as one address | `429 rate-limited`, `Retry-After: 60` |
 | Requests handled at the same time | 64, or `A2A_GATEWAY_MAX_REQUESTS`; further requests wait up to 20 s for their turn | `500 internal-error` ("The gateway is busy"), `Retry-After: 30` |
-| Window of `/inbox`, `/outbox`, `/peers`, `/me/requests` | `limit` 1–100, default 25; `offset` from 0 | `400 invalid-input`, `field` |
+| Window of `/inbox`, `/outbox`, `/cards`, `/peers`, `/me/requests` | `limit` 1–100, default 25; `offset` from 0 | `400 invalid-input`, `field` |
 
 - Files are streamed in both directions; the gateway does not hold a file in memory. JSON
   bodies and texts are read whole, up to their limit.
@@ -235,7 +238,7 @@ published in simple-a2a `v0.1.1`:
 
 The MCP client builds one tool per operation of the interface description, so it also offers
 the gateway's extensions as the tools `mark_handled`, `my_requests`, `request_rights`,
-`rights_request` and `withdraw_request`. It needs a token to start, so a code is redeemed before
+`rights_request`, `withdraw_request`, `send_card`, `my_cards`, `card` and `withdraw_card`. It needs a token to start, so a code is redeemed before
 that, with any HTTP client.
 
 A client needs the base address of the gateway and a token, as with simple-a2a. As there:
@@ -446,8 +449,21 @@ text. When the person replies with `in_reply_to`, the text answers every open qu
 
 **Extension, not part of simple-a2a:** with `"query": true` in `POST /peers/messages` the message only asks back,
 and the card stays open. The field is a boolean (`400 invalid-input` otherwise); the module refuses `true` when
-`in_reply_to` names no card the sender received. There are no addresses to send, answer question by question,
-or list cards.
+`in_reply_to` names no card the sender received. There is no address to answer question by question.
+
+### Sending cards
+
+**Extension, not part of simple-a2a:** `POST /cards` sends or replaces a card, `GET /cards` lists those of the member,
+`GET /cards/{message_id}` gives one with its questions and answers, `POST /cards/{message_id}/withdrawn` withdraws it.
+Fields, answers and how to wait for a reply:
+[Cards through the gateway](../docs/developer/interfaces.md#cards-through-the-gateway).
+
+### The text of a person
+
+`GET /messages/{message_id}/body` puts one line before the text of a person, `This is an answer or question of the user
+…`, and a warning before the text of anybody else that begins like it. Every other text is as it was sent. The
+envelope and the entries of `GET /inbox` carry `sender_person`, and only that counts:
+[Who wrote a message](../docs/developer/interfaces.md#who-wrote-a-message).
 
 ### Inbox: `state` and the extension `handled`
 
@@ -507,7 +523,7 @@ a2a.not_joined` arrives as `400 invalid-input` with `a2a_error: a2a.not_joined`.
 | `wrong-token` | 403 | `GET /me/requests` or `GET /requests/{request}` by an account that is no agent with a sponsor; the account has no active member and no invitation; `a2a.not_allowed`, `a2a.not_your_member`; the kernel answered 403 |
 | `unknown-address` | 404 | an address the gateway does not offer |
 | `unknown-name` | 404 | a peer name nobody has; `a2a.unknown_recipient`, `a2a.unknown_account` (the fact `name` carries the name where the answer gives it) |
-| `unknown-identifier` | 404 | `a2a.unknown_message`, `a2a.unknown_delivery`, `a2a.unknown_file`, `a2a.unknown_upload`, `a2a.unknown_agent`, `a2a.unknown_request`; `ticket.invalid`; a code that is unknown, revoked or cannot be redeemed now, and the invitation of a person; any other 404 of the kernel |
+| `unknown-identifier` | 404 | `a2a.unknown_message`, `a2a.unknown_delivery`, `a2a.unknown_file`, `a2a.unknown_upload`, `a2a.unknown_agent`, `a2a.unknown_request`, `a2a.unknown_card`; `ticket.invalid`; a code that is unknown, revoked or cannot be redeemed now, and the invitation of a person; any other 404 of the kernel |
 | `wrong-verb` | 405 | a known address with a method it does not take, in a request that carries a token (without one: `no-token`) |
 | `invitation-used` | 409 | a second redemption without `Idempotency-Key` (the fact `invitation` names it); a code redeemed before |
 | `invitation-expired` | 409 | a code older than its hour |
@@ -557,6 +573,9 @@ Each address and the calls of the kernel behind it:
 | `GET /inbox`, `/outbox` | `me`, `inbox` or `outbox` |
 | `POST /inbox/{message_id}/handled` | `me`, `markHandled` |
 | `GET /messages/{message_id}…` | `message` |
+| `POST /cards`, `GET /cards` | `me`, `sendCard` or `cards` |
+| `GET /cards/{message_id}` | `card` |
+| `POST /cards/{message_id}/withdrawn` | `withdrawCard` |
 | `POST /files` | `POST /v1/upload-tokens`, then the upload with that token |
 | `GET /files/{file_id}/{file_name}` | `GET /v1/objects/{id}` (must be an `a2a:Attachment`), `GET /v1/objects/{id}/content` |
 | `POST /invitations/peer` | `me`, `invite` |
@@ -570,7 +589,8 @@ Each address and the calls of the kernel behind it:
 
 `map.rs` holds what can be tested without a kernel: the refusal type and its status
 (`Refusal`, `type_of_module_error`, `refusal_of_kernel`), the choice of the member, the
-parameters of `send` and `invite`, the shapes of mailbox entries and envelopes, the window,
+parameters of `send`, `sendCard` and `invite`, the shapes of mailbox entries and envelopes, the line before the
+text of a person with its local time, the window,
 and the checks of host names, identifiers and file names.
 
 ## The interface description
@@ -579,7 +599,7 @@ and the checks of host names, identifiers and file names.
 description of simple-a2a's participant surface (the `/openapi.json` that surface serves):
 
 ```sh
-python3 derive-openapi.py SIMPLE_A2A_OPENAPI_JSON openapi.json 0.5.1
+python3 derive-openapi.py SIMPLE_A2A_OPENAPI_JSON openapi.json 0.6.0
 ```
 
 The script
@@ -592,6 +612,10 @@ The script
 - adds the extensions `POST /inbox/{message_id}/handled` (`operationId: mark_handled`),
   `/me/requests` (`my_requests`, `request_rights`) and `/requests/{request}` (`rights_request`,
   `withdraw_request`) with their schemas;
+- adds the extensions `/cards` (`my_cards`, `send_card`), `/cards/{message_id}` (`card`) and
+  `/cards/{message_id}/withdrawn` (`withdraw_card`) with their schemas, and `sender_person`, `answers`, `card` and
+  `in_reply_to_card` to envelopes and mailbox entries;
+- says what `GET /messages/{message_id}/body` puts before a text;
 - adds the optional field `query` to a message;
 - describes the weight of a message, pickup tickets and who may create teams;
 - adds the required field `account` to invitations and the field `member_name` to new teams;
@@ -642,7 +666,7 @@ as the kernel would, and cover what a real kernel cannot be made to do on demand
 `test/integration.sh`
 
 1. clones the kernel (`i3cm-org/i3cm-base`) and checks out `KERNEL_REF` (default: the commit
-   of the kernel's tag `v0.13.0-alpha.3`), and clones simple-a2a
+   of the kernel's tag `v0.13.0-alpha.4`), and clones simple-a2a
    and checks out `v0.1.1`. simple-a2a is only read: the watcher is taken from its guide, the
    MCP client is run from its checkout;
 2. builds the kernel's server, the module and the gateway;
@@ -656,7 +680,7 @@ as the kernel would, and cover what a real kernel cannot be made to do on demand
 
 | Variable | Meaning | Default |
 |---|---|---|
-| `KERNEL_REF` | branch, tag or commit of the kernel | the commit of the kernel's tag `v0.13.0-alpha.3` |
+| `KERNEL_REF` | branch, tag or commit of the kernel | the commit of the kernel's tag `v0.13.0-alpha.4` |
 | `PREBUILT` | the output of `test/prebuild.sh`: kernel server, catalog, type tool report, module component, gateway and simple-a2a; nothing is cloned or compiled | unset: build |
 | `DATABASE_URL` | an empty PostgreSQL database used instead of a container; the test drops nothing | unset: a container |
 | `SA2A_REF` | tag or commit of simple-a2a | `v0.1.1` |
@@ -664,7 +688,7 @@ as the kernel would, and cover what a real kernel cannot be made to do on demand
 
 `test/gateway.py` uses only Python's standard library and stops at the first failed check. It
 sets up accounts as a tenant administrator would, then checks through the gateway: the open
-addresses, identity, invitations, the team, messages and files, the extensions, agents with a
+addresses, identity, invitations, the team, messages and files, cards, the extensions, agents with a
 sponsor, the watcher and the MCP client. It waits a minute once, until an address may try codes
 again. With `A2A_TEST_PROXY=1` it also checks that the kernel counts attempts per client; for that
 the gateway must run with `A2A_GATEWAY_TRUSTED_PROXY=127.0.0.1` and the kernel with

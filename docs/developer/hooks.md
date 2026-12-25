@@ -38,8 +38,11 @@ The second is `attach` or `detach` of a type that `tasks` itself keeps at a task
 the mark `tasks:Open`. The kernel's rights say who may write it. Of the profiles of `tasks`, only that of its
 own account may put the mark on; whoever has `delete` on it, such as a `tasks:worker`, may take it off, and
 `tasks` puts it on again in the same order as long as the task is open or has a role. The type
-`tasks:Escalation`, a record of an escalation, passes the same way in anticipation of a later version of
-`tasks`: 0.8.0-alpha.1 does not have it.
+`tasks:Escalation`, the record of an escalation, passes the same way; `tasks` has it since 0.8.0-alpha.2.
+
+Since 0.8.0-alpha.2 `tasks` itself refuses to change the role of these tasks and to take them off
+(`tasks.role_reserved`, `tasks.part_reserved`), whoever tries, except the carrier of this module. The refusals here
+stay, because this module also works with 0.8.0-alpha.1, which misses writers who do not read the rest of the object.
 
 | Type | Hooks |
 |---|---|

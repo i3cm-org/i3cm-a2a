@@ -6,7 +6,7 @@
 # Run it on a build host with git, curl, cargo (target wasm32-wasip2), node, npm and python3. It writes:
 #
 #   OUT/new/i3cm-server     the kernel at $KERNEL_REF (default: the commit of its tag
-#                           v0.13.0-alpha.3)
+#                           v0.13.0-alpha.4)
 #   OUT/new/i3cm            the program i3cm of that kernel
 #   OUT/new/catalog.json    the catalog of that kernel's types with the module tasks and this module
 #   OUT/new/typecat.json    "typecat check" of the same
@@ -14,7 +14,8 @@
 #   OUT/new/catalog-tasks-0.6.json
 #                           the same catalog with tasks 0.6.0, which that kernel's image bundles
 #   OUT/a2a.wasm            this module's component
-#   OUT/tasks.wasm          the component of tasks 0.8.0-alpha.1, the oldest this module works with
+#   OUT/tasks.wasm          the component of tasks 0.8.0-alpha.2 (the oldest this module works with is
+#                           0.8.0-alpha.1)
 #   OUT/tasks-0.6.wasm      the component of tasks 0.6.0
 #   OUT/a2a-gateway         the gateway
 #   OUT/simple-a2a/         simple-a2a at $SA2A_REF, for the gateway test (read only)
@@ -32,27 +33,29 @@
 #   OUT/prev/tasks.wasm     the component of tasks 0.7.0-alpha.11: the module 0.3.0 refuses the mark
 #                           tasks 0.8 puts on an open request
 #   OUT/prev4/              the same three files for the module 0.4.0, with tasks 0.8.0-alpha.1
+#   OUT/prev5/              the same for the module 0.5.1, with tasks 0.8.0-alpha.1
 #   OUT/versions.txt        what was built from which commit
 #
 # PARTS=new leaves out OUT/mid and OUT/old, which only test/transition.sh needs.
 #
 # The module 0.3.0 comes from the package of its release, or from the file PREV_PACKAGE names; PREV_SHA256
 # is its SHA-256 when it is another one. The way from-0.3 of test/transition.sh needs OUT/new and OUT/prev
-# alone, the way from-0.4 OUT/new and OUT/prev4:
+# alone, the way from-0.4 OUT/new and OUT/prev4, the way from-0.5 OUT/new and OUT/prev5:
 #
 #   PARTS=new sh test/prebuild.sh
 #   PREBUILT=test/.work/prebuilt sh test/transition.sh from-0.3
 #   PREBUILT=test/.work/prebuilt sh test/transition.sh from-0.4
+#   PREBUILT=test/.work/prebuilt sh test/transition.sh from-0.5
 #
 # The module 0.1.0 comes from its package: $OLD_PACKAGE, default dist/a2a-0.1.0.tar.gz, or
 # test/a2a-0.1.0.tar.gz when the repository was copied without dist/. The packages of the module
-# 0.2.0, of the module 0.4.0 and of tasks come from their releases. Each is checked against the SHA-256 given here. The
+# 0.2.0, of the modules 0.4.0 and 0.5.1 and of tasks come from their releases. Each is checked against the SHA-256 given here. The
 # binaries need a C library at least as new as the build host's.
 set -eu
 
 here=$(cd "$(dirname "$0")/.." && pwd)
 out=${1:-$here/test/.work/prebuilt}
-ref=${KERNEL_REF:-84fb7e2da2e00e71e6172c0568eddb350678e448}
+ref=${KERNEL_REF:-1af1628f38b4e9085e711ab5187ccf94bbf1e083}
 mid_ref=${MID_KERNEL_REF:-114a680486b83d58c07979291dc8bb4e724f5611}
 old_ref=${OLD_KERNEL_REF:-18c3dc5dc4cad75951bb1e0b09d6408f28e33335}
 sa2a_ref=${SA2A_REF:-v0.1.1}
@@ -116,9 +119,12 @@ typecat_of() { # kernel checkout: installs what its type tool needs
 
 checkout https://github.com/i3cm-org/i3cm-base.git "$work/kernel" "$ref"
 checkout https://github.com/schlingensiepen/simple-a2a.git "$work/simple-a2a" "$sa2a_ref"
+package i3cm-tasks/releases/download/v0.8.0-alpha.2/tasks-0.8.0-alpha.2.tar.gz \
+  b8b578abcbd9aa1134cab1617df3bdf40904d55dcb7efeb850779e733907ccd4
+tasks=$package
 package i3cm-tasks/releases/download/v0.8.0-alpha.1/tasks-0.8.0-alpha.1.tar.gz \
   a38512af2339568d29496038d4fa9569c7531e0040eedc3911ab0d8071331908
-tasks=$package
+tasks8=$package
 package i3cm-tasks/releases/download/v0.7.0-alpha.11/tasks-0.7.0-alpha.11.tar.gz \
   1dbbc0d0c70160b684bdf82280664aa1dcfd272a7f1182db43db2c8b2c94126a
 tasks7=$package
@@ -178,14 +184,17 @@ previous() { # stage, package, version, package of tasks
   cp "$work/a2a-$1/module.wasm" "$out/$1/a2a.wasm"
   unpacked "$4" "$work/tasks-$1" && cp "$work/tasks-$1/module.wasm" "$out/$1/tasks.wasm"
 }
-rm -rf "$out/prev" "$out/prev4"
+rm -rf "$out/prev" "$out/prev4" "$out/prev5"
 if [ -n "$prev_sha" ]; then
   [ -n "$prev" ] || { package i3cm-a2a/releases/download/v0.3.0/a2a-0.3.0.tar.gz "$prev_sha"; prev=$package; }
   previous prev "$prev" 0.3.0 "$tasks7"
 fi
 package i3cm-a2a/releases/download/v0.4.0/a2a-0.4.0.tar.gz \
   228e53a46f6fcf0bbf7026bfd3e4ba8c1f73bdc39cf49113f5a25339b8ca163f
-previous prev4 "$package" 0.4.0 "$tasks"
+previous prev4 "$package" 0.4.0 "$tasks8"
+package i3cm-a2a/releases/download/v0.5.1/a2a-0.5.1.tar.gz \
+  654ca9ac96fc5e73fc7f8bbbeedf54ecd893a5fa64c69ea929e818eda8ae6cf4
+previous prev5 "$package" 0.5.1 "$tasks8"
 if [ "$parts" = all ]; then
   package i3cm-a2a/releases/download/v0.2.0/a2a-0.2.0.tar.gz \
     29c8b92071cfdb9e80062fed378e469e5fa6eb3a85dd1ed982ac61941395c6ee
@@ -200,9 +209,10 @@ fi
     echo "$k $(git -C "$work/$k" rev-parse HEAD) $(git -C "$work/$k" describe --tags --always)"
   done
   echo "simple-a2a $(git -C "$work/simple-a2a" rev-parse HEAD) $sa2a_ref"
-  echo "module $version, tasks $(basename "$tasks"), $(basename "$tasks7") and $(basename "$tasks6")"
+  echo "module $version, tasks $(basename "$tasks"), $(basename "$tasks8"), $(basename "$tasks7") and $(basename "$tasks6")"
   [ ! -f "$out/prev/a2a.wasm" ] || echo "module-prev $(sha256sum "$out/prev/a2a.wasm" | cut -d' ' -f1) 0.3.0"
   echo "module-prev4 $(sha256sum "$out/prev4/a2a.wasm" | cut -d' ' -f1) 0.4.0"
+  echo "module-prev5 $(sha256sum "$out/prev5/a2a.wasm" | cut -d' ' -f1) 0.5.1"
   [ "$parts" != all ] || echo "module-old $(sha256sum "$pkg" | cut -d' ' -f1) $(basename "$pkg")"
   echo "built $(date -u +%FT%TZ) on $(uname -m), $(ldd --version 2>/dev/null | head -1)"
 } > "$out/versions.txt"

@@ -423,6 +423,19 @@ fn unknown_account(given: &str) -> String {
     )
 }
 
+/// The error of an operation about an account: `a2a.unknown_account` when the kernel missed an object and
+/// somebody deleted the account meanwhile, else what it was.
+fn unless_gone(sys: &dyn Host, given: &str, e: String) -> String {
+    if kernel_error_id(&e).as_deref() != Some("object.not_found") {
+        return e;
+    }
+    let unknown = unknown_account(given);
+    match account(sys, given) {
+        Err(now) if now == unknown => unknown,
+        _ => e,
+    }
+}
+
 /// An agent or person account by id or login, read as the carrier. Not the carrier itself.
 fn account(sys: &dyn Host, given: &str) -> Result<(String, Value), String> {
     let found = if rules::looks_like_uuid(given) {
@@ -549,6 +562,12 @@ fn agent_already_member() -> String {
 /// once and joins the group; for another account it must be able to write that account (a tenant
 /// administrator), and that account's member is invited until the account joins.
 pub fn create_team(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Value, String> {
+    let me = caller.me();
+    let of = param_str(p, "account").unwrap_or(&me);
+    found_team(caller, sys, p).map_err(|e| unless_gone(sys, of, e))
+}
+
+fn found_team(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Value, String> {
     let name = rules::name(required(p, "name")?, "name")?;
     let member_name = rules::name(required(p, "memberName")?, "memberName")?;
     let mission = rules::mission(param_str(p, "mission").unwrap_or(""), "mission")?;
@@ -680,6 +699,11 @@ pub fn create_team(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Value
 /// (with the team's name), but not the team and its other members before it joins. Every active
 /// member may invite.
 pub fn invite(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Value, String> {
+    let of = param_str(p, "account").unwrap_or_default();
+    invite_account(caller, sys, p).map_err(|e| unless_gone(sys, of, e))
+}
+
+fn invite_account(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Value, String> {
     let me = active_member(caller, sys, p)?;
     let name = rules::name(required(p, "name")?, "name")?;
     let mission =
@@ -855,7 +879,7 @@ pub(crate) struct Ending {
     pub update: Value,
     /// The deliveries of cards nobody will answer any more: their tasks come off, the cards stay readable.
     pub asked: Vec<cards::Delivered>,
-    /// The deletions that take the account out of the team's group and end its reading along.
+    /// The deletions that take the account out of the team's group and end what it holds as a sponsor there.
     pub ends: Vec<Value>,
 }
 
@@ -865,8 +889,7 @@ pub(crate) fn end_membership(sys: &dyn Host, me: &Me, account: &str) -> Result<E
     if me.state == ACTIVE {
         ends = rooms::membership_end_ops(sys, &me.key, &me.team, account)?;
     }
-    let tr = team_room(sys, &me.team)?;
-    for id in rooms::reading_along(sys, account, &[tr])? {
+    for id in rooms::sponsoring(sys, account, &[&me.team])? {
         ends.push(json!({ "op": "delete", "id": id }));
     }
     Ok(Ending {
@@ -881,8 +904,8 @@ pub(crate) fn end_membership(sys: &dyn Host, me: &Me, account: &str) -> Result<E
 /// The member keeps its name and its history. Repeating it changes nothing.
 ///
 /// A person who sponsors an agent of the team stays until the agent is removed or passed on, and
-/// stops reading the mail of the removed ones by leaving, also of those without an account. An agent brought in with `addAgent` does
-/// not leave: its sponsor removes it. The open cards of somebody who leaves stay unanswered.
+/// stops reading the mail and the requests of the removed ones by leaving, also of those without an account.
+/// An agent brought in with `addAgent` does not leave: its sponsor removes it. The open cards of somebody who leaves stay unanswered.
 pub fn leave(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Value, String> {
     let me = own_member(caller, sys, p)?;
     let account_id = caller.me();
@@ -1063,6 +1086,9 @@ fn recipients(to: &[rules::Peer]) -> Vec<Value> {
         .collect()
 }
 
+/// `a2a:Message.senderKind` of a message that a person's own account sent.
+const PERSON: &str = "person";
+
 /// How the deliveries of a message come into being.
 #[derive(Clone, Copy, PartialEq)]
 enum Deliver {
@@ -1153,8 +1179,14 @@ impl<'a> Draft<'a> {
         rooms::check_weight(self.to.len(), parts, forwarded)?;
         let body_size = self.body.len() as i64;
         let names: Vec<&str> = self.to.iter().map(|m| m.name.as_str()).collect();
+        // recorded now: later the account may be released or deleted
+        let kind = if cards::is_person(&sys.get(&caller.me())?) {
+            PERSON
+        } else {
+            "agent"
+        };
         let mut types = json!({ "a2a:Message": {
-            "subject": self.subject, "sentAt": self.sent_at, "senderName": self.me.name, "recipientNames": names,
+            "subject": self.subject, "sentAt": self.sent_at, "senderName": self.me.name, "senderKind": kind, "recipientNames": names,
             "bodySize": body_size, "totalSize": body_size } });
         if let Some(card) = self.card {
             types[cards::CARD] = card;
@@ -1514,7 +1546,7 @@ pub fn mark_handled(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Valu
 }
 
 /// Types the module `tasks` itself hangs at an object that carries a task and takes off again: its mark on
-/// open tasks, and the record of an escalation that a later version of it writes. Only the account of
+/// open tasks, and since 0.8.0-alpha.2 the record of an escalation. Only the account of
 /// `tasks` gets the right to put them on from its profiles; refused here, no request and no card could carry a task.
 pub const KEPT_BY_TASKS: [&str; 2] = ["tasks:Open", "tasks:Escalation"];
 
@@ -1590,8 +1622,8 @@ pub fn guard(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Value, Stri
 /// version for it without asking for a right. Nor does an attribute named like one of the hooked type:
 /// the kernel writes it to the supertype that defines it, so a type of another module that extends the
 /// hooked one would write this module's data. The hooks run for every type the object carries. Nor does
-/// the `role` of a task: this module finds its own tasks by it, and `tasks` protects it only from
-/// writers who may read the part of this module.
+/// the `role` of a task: this module finds its own tasks by it, and before 0.8.0-alpha.2 `tasks` protects
+/// it only from writers who may read the part of this module.
 fn writes_foreign_parts_only(p: &Value) -> bool {
     let foreign = |t: &str| {
         t.split_once(':')
@@ -1876,6 +1908,12 @@ pub fn message(caller: &dyn Host, p: &Value) -> Result<Value, String> {
     let id = required(p, "id")?;
     readable_message(caller, id)?;
     let mut e = envelope(caller, id)?;
+    // the key of the card it replies to, for whoever reads that card
+    if let Some(card) = e["in_reply_to"].as_str().and_then(|r| caller.get(r).ok())
+        && let Some(key) = attr(&card, cards::CARD, "key")
+    {
+        e["in_reply_to_card"] = key.clone();
+    }
     if p.get("body").and_then(Value::as_bool) == Some(true) {
         e["body"] = json!(caller.text(id, "a2a:body")?);
     }
@@ -1937,6 +1975,17 @@ pub fn envelope(h: &dyn Host, id: &str) -> Result<Value, String> {
     }
     if let Some(replaced) = first_ref(&m, "replaces") {
         e["replaces"] = json!(replaced);
+    }
+    // at most 20 answers, like the attachments in the object's references
+    let answers = refs(&m, "answers").len();
+    if answers > 0 {
+        e["answers"] = json!(answers);
+    }
+    // messages from before 0.6 do not say who sent them, but only a person answers a card
+    match attr(&m, t, "senderKind").and_then(Value::as_str) {
+        Some(kind) => e["sender_person"] = json!(kind == PERSON),
+        None if answers > 0 => e["sender_person"] = json!(true),
+        None => {}
     }
     Ok(e)
 }

@@ -1,5 +1,59 @@
 # Changelog
 
+## 0.6.0 (2026-12-25)
+
+Cards and their answers for clients of the gateway. No object changes with the upgrade. It contains the repairs of
+0.5.2, which was not released on its own.
+
+### Added
+
+- **Cards at the gateway:** `POST /cards` sends or replaces one, `GET /cards` lists those of the member,
+  `GET /cards/{message_id}` shows one with its questions and answers, `POST /cards/{message_id}/withdrawn` withdraws it.
+  They answer as the module's operations do. The gateway sends an `Idempotency-Key` with sending and withdrawing.
+- **Every new message says whether a person or an agent sent it:** the attribute `a2a:Message.senderKind`, checked by the
+  module when it sends, and `sender_person` in envelopes. Older messages have it only if they answer a card.
+- Envelopes carry `answers`, the number of questions a message answers, and that of `message` carries `in_reply_to_card`,
+  the key of the card it replies to. At the gateway the entries of `GET /inbox` have `sender_person`, `answers` and
+  `card`, those of `GET /outbox` `card`.
+
+### Changed
+
+- **`GET /messages/{message_id}/body` at the gateway puts a line before the text of a person:** `This is an answer or
+  question of the user belonging to <key> from dd.mm.yyyy hh:MM:ss`, in the time of Europe/Berlin. Before the text of
+  anybody else that begins with such a line it puts a warning. The message itself and its `body_size` do not change. Only
+  `sender_person` counts, not the line ([docs/decisions/0020](docs/decisions/0020-the-gateway-says-when-a-person-wrote.md)).
+- The guide of the gateway explains cards, how to recognise an answer and what to do when the recipient has left.
+
+## 0.5.2 (not released, part of 0.6.0)
+
+Small repairs around accounts that go. No object changes with the upgrade.
+
+### Fixed
+
+- **A sponsor who leaves reads no requests any more.** `leave` and `releaseAccount` ended the reading of the mail of
+  removed agents, but not that of their requests: the assignment `a2a:sponsor` at the agent's room stayed, and an
+  account that was switched on again went on reading there. Both end now. As long as the last sponsor is in the team,
+  they go on reading. The upgrade ends nothing by itself: for somebody who left before and goes on working, a
+  tenant administrator ends the assignment (`GET /v1/assignments?carrier=<account>`, `DELETE /v1/assignments/<id>`);
+  `releaseAccount` is only for accounts that go anyway.
+- **`createTeam`, `invite` and `addAgent` answer `a2a.unknown_account`** when the account is deleted during the
+  call, instead of the kernel's `object.not_found`.
+- **`releaseAccount` notices when the account is switched on during the call:** `a2a.account_active`, and nothing is
+  written.
+
+### Changed
+
+- Built and checked against the kernel `v0.13.0-alpha.4` and `tasks` 0.8.0-alpha.2. Required are still the kernel
+  0.13.0-alpha.3 and `tasks` 0.8.0-alpha.1 or later.
+- `test/prebuild.sh` takes the package 0.5.1 too, and `test/transition.sh` has the way `from-0.5`.
+
+### Notes
+
+- With `tasks` 0.8.0-alpha.2 an escalation of a request or a card stands in `tasks:Escalation` instead of
+  `escalatedAt`. This module needs no change for it.
+- The image of the kernel `v0.13.0-alpha.4` still brings `tasks` 0.6.0: install 0.8.0-alpha.1 or later with it.
+- For tests only, as 0.5.1: the kernel 0.13 is still a pre-release.
+
 ## 0.5.1 (2026-12-25)
 
 For the kernel 0.13.0-alpha.3. No object changes with the upgrade.

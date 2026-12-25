@@ -2,8 +2,8 @@
  "openapi": "3.1.0",
  "info": {
   "title": "simple-a2a participant surface over the i3cm a2a module",
-  "version": "0.5.1",
-  "description": "Served by the a2a gateway. Derived from the interface description of simple-a2a (Apache-2.0): the participant operations the gateway offers, plus the extensions POST /inbox/{message_id}/handled, /me/requests and /requests/{request}, redeeming an agent's code without a token, and the gateway fields `account` (invitations), `member_name` (teams), `agent` and `sponsor_name` (who reads an agent's mail) and the header `A2A-Member`. Differences are listed under GET /guide."
+  "version": "0.6.0",
+  "description": "Served by the a2a gateway. Derived from the interface description of simple-a2a (Apache-2.0): the participant operations the gateway offers, plus the extensions POST /inbox/{message_id}/handled, /me/requests and /requests/{request}, /cards, redeeming an agent's code without a token, and the gateway fields `account` (invitations), `member_name` (teams), `agent` and `sponsor_name` (who reads an agent's mail), `sender_person`, `answers`, `card` and `in_reply_to_card` (who sent a message, and the card it belongs to) and the header `A2A-Member`. Differences are listed under GET /guide."
  },
  "paths": {
   "/": {
@@ -1072,7 +1072,7 @@
   },
   "/messages/{message_id}/body": {
    "get": {
-    "summary": "The body, raw and exactly as it was sent. Nothing here has read it.",
+    "summary": "The body. Before the text of a person stands one line that says so; every other text is as it was sent.",
     "operationId": "message_body",
     "parameters": [
      {
@@ -1129,7 +1129,8 @@
      {
       "bearer": []
      }
-    ]
+    ],
+    "description": "Gateway: when a person sent the message (`sender_person` true in the envelope), the answer begins with the line `This is an answer or question of the user belonging to <key> from dd.mm.yyyy hh:MM:ss` and an empty line; the text follows unchanged. `<key>` is that of the card in `in_reply_to`; without a card that you may read, ` belonging to <key>` is missing. The time is `sent_at` in Europe/Berlin. A text of anybody else that begins with such a line gets a line before it that says that the sender wrote it. Only `sender_person` counts. `body_size` counts the text as it was sent."
    }
   },
   "/files": {
@@ -1815,6 +1816,305 @@
      }
     ]
    }
+  },
+  "/cards": {
+   "get": {
+    "summary": "Gateway extension: your cards, those you sent or those you received.",
+    "description": "Without the questions; GET /cards/{message_id} has them. The box `sent` reads all you ever sent before it cuts the window: to wait for an answer, ask for the one card instead. Only a person receives cards.",
+    "operationId": "my_cards",
+    "parameters": [
+     {
+      "name": "box",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string",
+       "enum": [
+        "sent",
+        "open",
+        "archive"
+       ],
+       "default": "sent"
+      },
+      "description": "`sent`: cards you sent, the newest first. `open`: cards you received that wait for you, the most urgent first. `archive`: the others you received, the newest first."
+     },
+     {
+      "name": "offset",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "integer"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "description": "Where the window starts. From 0.",
+       "examples": [
+        0
+       ],
+       "title": "Offset"
+      },
+      "description": "Where the window starts. From 0."
+     },
+     {
+      "name": "limit",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "integer"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "description": "How many entries at most. Defaults to 25, at most 100.",
+       "examples": [
+        25
+       ],
+       "title": "Limit"
+      },
+      "description": "How many entries at most. Defaults to 25, at most 100."
+     },
+     {
+      "name": "authorization",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "description": "The token of your account in the tenant, as `Bearer <token>`. Every operation except the entry, the guide, the health check, the interface description and redeeming a code needs one.",
+       "examples": [
+        "Bearer <your token>"
+       ],
+       "title": "Authorization"
+      },
+      "description": "The token of your account in the tenant, as `Bearer <token>`. Every operation except the entry, the guide, the health check, the interface description and redeeming a code needs one."
+     },
+     {
+      "name": "a2a-member",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "type": "string"
+      },
+      "description": "Gateway: the member to act as (its id from GET /me as JSON, field `member`). Needed only when the account is active in more than one team."
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Your cards",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Cards"
+        }
+       }
+      }
+     }
+    },
+    "security": [
+     {
+      "bearer": []
+     }
+    ]
+   },
+   "post": {
+    "summary": "Gateway extension: send a card, questions with options or a piece of information, to a person of your team.",
+    "description": "A card with questions is a task of the person until every question is answered. The answers come as messages into your inbox (`in_reply_to` your card, `sender_person` true, `answers` the number of questions answered). With `replaces` the card takes the place of an earlier one of yours of which nothing is answered yet, and `to` is left out. Refused as invalid-input with a2a_error a2a.bad_card when the form is wrong (params.field, params.question counted from 1, params.why), with a2a.card_recipient when it cannot go there (params.why: unknown, self, not_a_person, differs, left), with a2a.card_answered or a2a.card_replaced when the earlier card cannot be replaced any more.",
+    "operationId": "send_card",
+    "parameters": [
+     {
+      "name": "authorization",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "description": "The token of your account in the tenant, as `Bearer <token>`. Every operation except the entry, the guide, the health check, the interface description and redeeming a code needs one.",
+       "examples": [
+        "Bearer <your token>"
+       ],
+       "title": "Authorization"
+      },
+      "description": "The token of your account in the tenant, as `Bearer <token>`. Every operation except the entry, the guide, the health check, the interface description and redeeming a code needs one."
+     },
+     {
+      "name": "a2a-member",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "type": "string"
+      },
+      "description": "Gateway: the member to act as (its id from GET /me as JSON, field `member`). Needed only when the account is active in more than one team."
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/CardToSend"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "description": "The card that now exists",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/CardSent"
+        }
+       }
+      }
+     }
+    },
+    "security": [
+     {
+      "bearer": []
+     }
+    ]
+   }
+  },
+  "/cards/{message_id}": {
+   "get": {
+    "summary": "Gateway extension: one card with its state, its questions and their answers.",
+    "description": "For whoever may read the card. A message that is no card is unknown here (404 unknown-identifier, a2a_error a2a.unknown_card).",
+    "operationId": "card",
+    "parameters": [
+     {
+      "name": "message_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      },
+      "description": "The id of the card, as the answer to sending it and GET /cards name it."
+     },
+     {
+      "name": "authorization",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "description": "The token of your account in the tenant, as `Bearer <token>`. Every operation except the entry, the guide, the health check, the interface description and redeeming a code needs one.",
+       "examples": [
+        "Bearer <your token>"
+       ],
+       "title": "Authorization"
+      },
+      "description": "The token of your account in the tenant, as `Bearer <token>`. Every operation except the entry, the guide, the health check, the interface description and redeeming a code needs one."
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "The card",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/CardWithQuestions"
+        }
+       }
+      }
+     }
+    },
+    "security": [
+     {
+      "bearer": []
+     }
+    ]
+   }
+  },
+  "/cards/{message_id}/withdrawn": {
+   "post": {
+    "summary": "Gateway extension: withdraw a card you sent of which nothing is answered yet.",
+    "description": "A piece of information takes the place of the card and arrives handled. For everybody but the sender the card is unknown (404 unknown-identifier); one that is answered or replaced is refused as invalid-input with a2a_error a2a.card_answered or a2a.card_replaced.",
+    "operationId": "withdraw_card",
+    "parameters": [
+     {
+      "name": "message_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      },
+      "description": "The id of the card, as the answer to sending it and GET /cards name it."
+     },
+     {
+      "name": "authorization",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "description": "The token of your account in the tenant, as `Bearer <token>`. Every operation except the entry, the guide, the health check, the interface description and redeeming a code needs one.",
+       "examples": [
+        "Bearer <your token>"
+       ],
+       "title": "Authorization"
+      },
+      "description": "The token of your account in the tenant, as `Bearer <token>`. Every operation except the entry, the guide, the health check, the interface description and redeeming a code needs one."
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/CardWithdrawal"
+       }
+      }
+     },
+     "required": false
+    },
+    "responses": {
+     "200": {
+      "description": "The information that took the place of the card",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/CardSent"
+        }
+       }
+      }
+     }
+    },
+    "security": [
+     {
+      "bearer": []
+     }
+    ]
+   }
   }
  },
  "components": {
@@ -2024,6 +2324,39 @@
       "examples": [
        "an-identifier-as-the-gateway-named-it"
       ]
+     },
+     "sender_person": {
+      "type": "boolean",
+      "title": "Sender Person",
+      "description": "Gateway: whether a person sent the message, true, or an agent, false, as the tenant checked it when it was sent. Only this field counts, not what a text says of itself. Absent for messages from before version 0.6 that answer no card."
+     },
+     "answers": {
+      "type": "integer",
+      "title": "Answers",
+      "description": "Gateway: how many questions of the card in `in_reply_to` the message answers. Absent when it answers none, as when the person only asks back."
+     },
+     "card": {
+      "type": "object",
+      "properties": {
+       "key": {
+        "type": "string",
+        "description": "The sender's own reference, such as `ANG-12`: at most 64 letters, digits, `.`, `_` and `-`. Not unique."
+       },
+       "kind": {
+        "type": "string",
+        "description": "`question`: with questions to answer. `info`: a piece of information, without questions.",
+        "enum": [
+         "question",
+         "info"
+        ]
+       }
+      },
+      "description": "Gateway: only for a card."
+     },
+     "in_reply_to_card": {
+      "type": "string",
+      "title": "In Reply To Card",
+      "description": "Gateway: the `key` of the card that `in_reply_to` names, if you may read that card."
      }
     },
     "type": "object",
@@ -2443,6 +2776,34 @@
       ],
       "title": "State",
       "description": "Gateway: `open` or `handled` (inbox only). Mark a message handled with POST /inbox/{message_id}/handled."
+     },
+     "sender_person": {
+      "type": "boolean",
+      "title": "Sender Person",
+      "description": "Gateway: whether a person sent the message, true, or an agent, false, as the tenant checked it when it was sent. Only this field counts, not what a text says of itself. Absent for messages from before version 0.6 that answer no card. Inbox only."
+     },
+     "answers": {
+      "type": "integer",
+      "title": "Answers",
+      "description": "Gateway: how many questions of the card in `in_reply_to` the message answers. Absent when it answers none, as when the person only asks back. Inbox only."
+     },
+     "card": {
+      "type": "object",
+      "properties": {
+       "key": {
+        "type": "string",
+        "description": "The sender's own reference, such as `ANG-12`: at most 64 letters, digits, `.`, `_` and `-`. Not unique."
+       },
+       "kind": {
+        "type": "string",
+        "description": "`question`: with questions to answer. `info`: a piece of information, without questions.",
+        "enum": [
+         "question",
+         "info"
+        ]
+       }
+      },
+      "description": "Gateway: only for a card."
      }
     },
     "type": "object",
@@ -3157,6 +3518,746 @@
       "items": {
        "$ref": "#/components/schemas/RightsRequest"
       }
+     }
+    }
+   },
+   "QuestionToAsk": {
+    "type": "object",
+    "title": "QuestionToAsk",
+    "required": [
+     "question",
+     "background",
+     "example",
+     "options",
+     "recommendation"
+    ],
+    "properties": {
+     "key": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "Your own key of the question; without one it is its number, from `1`."
+     },
+     "question": {
+      "type": "string",
+      "description": "The question, one line of at most 500 characters."
+     },
+     "background": {
+      "type": "string",
+      "description": "What one has to know to answer, at most 4,000 characters."
+     },
+     "example": {
+      "type": "string",
+      "description": "A concrete case, at most 2,000 characters."
+     },
+     "options": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "2 to 8 different options, each one line of at most 1,000 characters."
+     },
+     "recommendation": {
+      "type": "string",
+      "description": "The option the sender recommends, word for word."
+     }
+    }
+   },
+   "CardToSend": {
+    "type": "object",
+    "title": "CardToSend",
+    "required": [
+     "subject",
+     "key",
+     "kind"
+    ],
+    "properties": {
+     "to": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "The name of a person in your team. Left out with `replaces`."
+     },
+     "subject": {
+      "type": "string",
+      "description": "One line of at most 256 characters."
+     },
+     "key": {
+      "type": "string",
+      "description": "The sender's own reference, such as `ANG-12`: at most 64 letters, digits, `.`, `_` and `-`. Not unique."
+     },
+     "kind": {
+      "type": "string",
+      "description": "`question`: with questions to answer. `info`: a piece of information, without questions.",
+      "enum": [
+       "question",
+       "info"
+      ]
+     },
+     "questions": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/QuestionToAsk"
+      },
+      "description": "1 to 20 questions; none with the kind `info`."
+     },
+     "body": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "Text before the questions, Markdown. Needed only with the kind `info`. Fill this **or** body_file_id."
+     },
+     "body_file_id": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "A file_id from POST /files, read as UTF-8 text."
+     },
+     "topics": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "At most 10 topics to sort by, of at most 64 characters each."
+     },
+     "rank": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 100,
+      "default": 0,
+      "description": "Weight, 0 to 100."
+     },
+     "blocks": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "What stands still while the card is unanswered, one text of at most 500 characters."
+     },
+     "reviewed_by": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "Who checked the card before it was sent, in your own words, at most 100 characters."
+     },
+     "document_id": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "The id of a document in the tenant that you may read and the card is about."
+     },
+     "copy_to": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "At most 10 names of others in your team who get the answers as well."
+     },
+     "replaces": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "The id of an earlier card of yours that this one takes the place of."
+     },
+     "attachments": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/AttachmentIn"
+      },
+      "description": "As in a message."
+     }
+    }
+   },
+   "CardWithdrawal": {
+    "type": "object",
+    "title": "CardWithdrawal",
+    "properties": {
+     "reason": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "Why, for the person to read: at most 2,000 characters."
+     }
+    }
+   },
+   "CardSent": {
+    "type": "object",
+    "title": "CardSent",
+    "required": [
+     "message_id",
+     "sent_at",
+     "card",
+     "recipients",
+     "warnings"
+    ],
+    "properties": {
+     "message_id": {
+      "type": "string",
+      "description": "The id of the card that now exists."
+     },
+     "sent_at": {
+      "type": "string",
+      "description": "When it was sent, in UTC."
+     },
+     "card": {
+      "type": "object",
+      "properties": {
+       "key": {
+        "type": "string",
+        "description": "The sender's own reference, such as `ANG-12`: at most 64 letters, digits, `.`, `_` and `-`. Not unique."
+       },
+       "kind": {
+        "type": "string",
+        "description": "`question`: with questions to answer. `info`: a piece of information, without questions.",
+        "enum": [
+         "question",
+         "info"
+        ]
+       }
+      }
+     },
+     "recipients": {
+      "type": "array",
+      "items": {
+       "type": "object"
+      },
+      "description": "The recipient, as `kind` and `name`; empty when the recipient has left."
+     },
+     "warnings": {
+      "type": "array",
+      "items": {
+       "type": "object"
+      },
+      "description": "What did not go as expected, such as `a2a.recipient_left`: `warning_id`, `description`, `hint`."
+     },
+     "replaced": {
+      "type": "string",
+      "description": "The id of the card it took the place of."
+     }
+    }
+   },
+   "CardShown": {
+    "type": "object",
+    "title": "CardShown",
+    "required": [
+     "message_id",
+     "key",
+     "kind",
+     "state",
+     "recipient_left"
+    ],
+    "properties": {
+     "message_id": {
+      "type": "string",
+      "description": "The id of the card."
+     },
+     "key": {
+      "type": "string",
+      "description": "The sender's own reference, such as `ANG-12`: at most 64 letters, digits, `.`, `_` and `-`. Not unique."
+     },
+     "kind": {
+      "type": "string",
+      "description": "`question`: with questions to answer. `info`: a piece of information, without questions.",
+      "enum": [
+       "question",
+       "info"
+      ]
+     },
+     "state": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "`open`, `answered`, `replaced` or `withdrawn`. For information that was not replaced null; its recipient sees `open` or `handled`."
+     },
+     "team": {
+      "type": "object",
+      "properties": {
+       "id": {
+        "type": "string",
+        "description": "Its id."
+       },
+       "name": {
+        "type": "string",
+        "description": "Its name."
+       }
+      },
+      "description": "The team."
+     },
+     "subject": {
+      "type": "string",
+      "description": "The subject."
+     },
+     "sender_name": {
+      "type": "string",
+      "description": "Who sent it."
+     },
+     "recipient_name": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "Who received it; null when it reached nobody."
+     },
+     "sent_at": {
+      "type": "string",
+      "description": "When it was sent, in UTC."
+     },
+     "topics": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "Topics to sort by."
+     },
+     "rank": {
+      "type": "integer",
+      "description": "Weight, 0 to 100."
+     },
+     "blocks": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "What stands still while the card is unanswered."
+     },
+     "reviewed_by": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "Who checked the card before it was sent, in the sender's words."
+     },
+     "document_id": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "The id of the document the card is about."
+     },
+     "copy_to": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "Who gets the answers as well."
+     },
+     "sponsor_reads": {
+      "anyOf": [
+       {
+        "type": "object"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "For an agent's card, who reads along with it: `name`, or `none` true."
+     },
+     "recipient_left": {
+      "type": "boolean",
+      "description": "Whether the recipient has left the team: then nobody will answer."
+     },
+     "replaces": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "The card this one replaces or withdraws, if you may read it."
+     },
+     "replaced_by": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "The card that took the place of this one, if you may read it."
+     },
+     "delivery": {
+      "anyOf": [
+       {
+        "type": "object"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "For the recipient only: `id` and `state` of the entry in the inbox."
+     },
+     "open_questions": {
+      "type": "integer",
+      "description": "How many questions wait for an answer."
+     },
+     "member": {
+      "type": "string",
+      "description": "The id of your member that sent or received the card."
+     }
+    }
+   },
+   "Cards": {
+    "type": "object",
+    "title": "Cards",
+    "required": [
+     "entries"
+    ],
+    "properties": {
+     "entries": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/CardShown"
+      }
+     }
+    }
+   },
+   "CardAnswer": {
+    "type": "object",
+    "title": "CardAnswer",
+    "required": [
+     "message_id",
+     "sent_at"
+    ],
+    "properties": {
+     "choice": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "The option chosen, word for word."
+     },
+     "text": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "The person's own words."
+     },
+     "message_id": {
+      "type": "string",
+      "description": "The message that brought the answer."
+     },
+     "sent_at": {
+      "type": "string",
+      "description": "When it was sent, in UTC."
+     }
+    }
+   },
+   "QuestionAsked": {
+    "type": "object",
+    "title": "QuestionAsked",
+    "required": [
+     "key",
+     "question",
+     "options",
+     "answered"
+    ],
+    "properties": {
+     "key": {
+      "type": "string",
+      "description": "The key of the question, unique in the card: at most 16 letters, digits, `.`, `_` and `-`."
+     },
+     "question": {
+      "type": "string",
+      "description": "The question, one line of at most 500 characters."
+     },
+     "background": {
+      "type": "string",
+      "description": "What one has to know to answer, at most 4,000 characters."
+     },
+     "example": {
+      "type": "string",
+      "description": "A concrete case, at most 2,000 characters."
+     },
+     "options": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "2 to 8 different options, each one line of at most 1,000 characters."
+     },
+     "recommendation": {
+      "type": "string",
+      "description": "The option the sender recommends, word for word."
+     },
+     "answered": {
+      "type": "boolean",
+      "description": "Whether it is answered."
+     },
+     "answer": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/CardAnswer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "The latest answer that you may read."
+     },
+     "earlier": {
+      "type": "integer",
+      "description": "How many earlier answers there are."
+     }
+    }
+   },
+   "CardWithQuestions": {
+    "type": "object",
+    "title": "CardWithQuestions",
+    "required": [
+     "message_id",
+     "key",
+     "kind",
+     "state",
+     "recipient_left",
+     "questions"
+    ],
+    "properties": {
+     "message_id": {
+      "type": "string",
+      "description": "The id of the card."
+     },
+     "key": {
+      "type": "string",
+      "description": "The sender's own reference, such as `ANG-12`: at most 64 letters, digits, `.`, `_` and `-`. Not unique."
+     },
+     "kind": {
+      "type": "string",
+      "description": "`question`: with questions to answer. `info`: a piece of information, without questions.",
+      "enum": [
+       "question",
+       "info"
+      ]
+     },
+     "state": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "`open`, `answered`, `replaced` or `withdrawn`. For information that was not replaced null; its recipient sees `open` or `handled`."
+     },
+     "team": {
+      "type": "object",
+      "properties": {
+       "id": {
+        "type": "string",
+        "description": "Its id."
+       },
+       "name": {
+        "type": "string",
+        "description": "Its name."
+       }
+      },
+      "description": "The team."
+     },
+     "subject": {
+      "type": "string",
+      "description": "The subject."
+     },
+     "sender_name": {
+      "type": "string",
+      "description": "Who sent it."
+     },
+     "recipient_name": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "Who received it; null when it reached nobody."
+     },
+     "sent_at": {
+      "type": "string",
+      "description": "When it was sent, in UTC."
+     },
+     "topics": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "Topics to sort by."
+     },
+     "rank": {
+      "type": "integer",
+      "description": "Weight, 0 to 100."
+     },
+     "blocks": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "What stands still while the card is unanswered."
+     },
+     "reviewed_by": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "Who checked the card before it was sent, in the sender's words."
+     },
+     "document_id": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "The id of the document the card is about."
+     },
+     "copy_to": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "Who gets the answers as well."
+     },
+     "sponsor_reads": {
+      "anyOf": [
+       {
+        "type": "object"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "For an agent's card, who reads along with it: `name`, or `none` true."
+     },
+     "recipient_left": {
+      "type": "boolean",
+      "description": "Whether the recipient has left the team: then nobody will answer."
+     },
+     "replaces": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "The card this one replaces or withdraws, if you may read it."
+     },
+     "replaced_by": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "The card that took the place of this one, if you may read it."
+     },
+     "delivery": {
+      "anyOf": [
+       {
+        "type": "object"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "For the recipient only: `id` and `state` of the entry in the inbox."
+     },
+     "questions": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/QuestionAsked"
+      },
+      "description": "In their order."
      }
     }
    }

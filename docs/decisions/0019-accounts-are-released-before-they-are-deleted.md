@@ -24,7 +24,8 @@ of an account.
 5. Releasing ends memberships that still run, with the steps of leaving: whoever is switched off cannot leave any
    more. This is the one case in which somebody else ends a membership; it needs a switched-off account and an
    administrator. An agent is removed first.
-6. The last sponsor of a released agent reads its mail until they leave the team. Leaving ends all reading along.
+6. The last sponsor of a released agent reads its mail until they leave the team. Leaving ends all reading along; since
+   0.6.0 also the reading of requests.
 
 ## Alternatives considered
 

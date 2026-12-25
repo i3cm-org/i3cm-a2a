@@ -46,6 +46,24 @@ All of them act as the module's carrier `a2a:system` (`impersonates: ["system"]`
 | `withdrawCard` | `card`, `reason`? | as `sendCard` |
 | `answer` | `card`, `answers` | `message_id`, `sent_at`, `card`, `answered`, `open`, `state`, `recipients`, `warnings` |
 
+### In a transaction of the caller
+
+The kernel runs an operation in an explicit transaction of the caller with `?transaction=<id>`. What it writes then
+counts for everybody else only when the transaction ends, and a rollback leaves nothing of it: a message does not
+arrive before.
+
+The kernel does not hold back rooms, assignments of rights and tokens. A call that would write one of them is refused
+with `400 tx.unsupported`, and the transaction is aborted; among them:
+
+- always `createTeam`, `invite`, `addAgent` and `transferSponsor`, and `decide` when it approves;
+- `leave` when it ends rights, that is for the last sponsor of a removed agent of the team; `releaseAccount` while
+  the account holds one of the rights it ends, usually that at its mailbox.
+
+Declining an invitation, leaving without such rights and a release that has none to end go through. So does `join`. The
+memberships in the group of the team that `join` and `leave` write take effect at the end of the transaction. The
+kernel's guide counts memberships among what a transaction does not take, although 0.13.0-alpha.4 takes them: do not
+rely on it.
+
 ### `createTeam`
 
 - Needs the founder profile: the caller must be allowed to create an `a2a:Founding` in the room
@@ -73,7 +91,8 @@ All of them act as the module's carrier `a2a:system` (`impersonates: ["system"]`
 ### `invite`
 
 - Every active member may invite. The new member's name is unique in the team.
-- The account must exist and be an agent or person account (`404 a2a.unknown_account`).
+- The account must exist and be an agent or person account (`404 a2a.unknown_account`; also when it is deleted at that
+  very moment, as for `createTeam` and `addAgent`).
 - An account is in a team once: a second invitation while the first member has not left is
   refused with `409 a2a.already_in_team`.
 - The mission comes as `mission` or as `missionUpload` ([texts from uploads](#texts-from-uploads)).
@@ -95,7 +114,8 @@ readable after leaving.
   itself (`404 a2a.not_allowed`): its sponsor or a tenant administrator removes it.
 - A person who sponsors an agent in the team stays until that agent is removed or passed on
   (`409 a2a.sponsor_has_agents`, `params.agents`). By leaving, a person stops reading the mail of every
-  agent of the team they read along with, removed and released ones included.
+  agent of the team they read along with, removed and released ones included, and the requests of removed agents they
+  were the last sponsor of.
 
 ### `send`
 
@@ -319,15 +339,18 @@ everybody else reads them as before.
 
 - **Who:** a tenant administrator. Everybody else gets `404 a2a.unknown_account`, as for an account that does not
   exist.
-- **When:** the account is switched off (`409 a2a.account_active`), its agent was removed
+- **When:** the account is switched off (`409 a2a.account_active`, also when somebody switches it on during the
+  call; nothing is written then), its agent was removed
   (`409 a2a.still_member`, `params.members`), and it sponsors no agent that is not removed, in any team
   (`409 a2a.sponsor_has_agents`).
+- **In a transaction of the caller** the account is only looked at during the call. Until the transaction ends the
+  kernel keeps it from being deleted, not from being switched on, and the end does not notice that.
 - **Memberships end.** Who is switched off cannot leave any more. A member that has not left, active or invited,
   leaves in the same order, with the effects of `leave`: the tasks of its open cards come off, and the asker sees
   that the recipient has left.
 - **What it does,** in one order, all or nothing: takes the account off all its members and off its agent, and ends
   the rights of the account at the mailboxes of these members and those by which it read along with agents in
-  their teams. Rights an agent was granted end when the account is deleted.
+  their teams and read their requests. Rights an agent was granted end when the account is deleted.
 - **The answer:** `members` (`member`, `team`, `name`, `ended`) and `agent` name what this call released;
   `ended` says whether the call ended the membership itself. `old_links` counts deliveries that version 0.1 had
   bound to the account and that were released with it, `held_by_frozen` messages of 0.1 that still are. Both are 0
@@ -590,6 +613,9 @@ message that is no card is refused like one the caller may not read (`404 a2a.un
 | `in_reply_to` | id of the answered message, or `null` |
 | `card` | only for a card: `{"key", "kind"}` |
 | `replaces` | only for a card that replaces another: its id |
+| `answers` | only for a message that answers questions of a card: how many. A message that only asks back has none |
+| `sender_person` | whether a person sent the message (`true`) or an agent (`false`), as the module checked it when sending ([types.md](types.md#a2amessage)). For messages from before 0.6 `true` if they answer a card, else missing |
+| `in_reply_to_card` | only in the answer of `message`: the `key` of the card `in_reply_to` names, if the caller may read that card |
 
 ## Limits
 
@@ -667,6 +693,18 @@ interrupted under 0.2.0 it brings to its end.
   recipients' mailboxes: what a recipient could not read in 0.1 it cannot read after the upgrade
   either.
 - The assignments it creates name their profile by name, like those of the operations.
+
+## Upgrading from 0.5
+
+Envelopes carry `sender_person` and `answers`, and that of `message` also `in_reply_to_card`. Nothing else changes.
+
+## Upgrading from 0.5.1
+
+- `leave` and `releaseAccount` also end the reading of requests of removed agents. For somebody who left before the
+  upgrade [an administrator ends it](../tenant-admin/README.md#agents-with-a-sponsor).
+- `createTeam`, `invite` and `addAgent` answer `a2a.unknown_account` instead of the kernel's `object.not_found` when
+  the account is deleted during the call.
+- `releaseAccount` answers `a2a.account_active` when the account is switched on during the call.
 
 ## Upgrading from 0.4
 

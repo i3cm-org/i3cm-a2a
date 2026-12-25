@@ -46,6 +46,9 @@ export class Message {
   sentAt!: DateTime;
   /** Name of the sender in its team, as it stood when the message was sent. */
   senderName!: string;
+  /** What kind of account sent the message, as the module checked it when sending. Messages from before
+   * 0.6 do not have it. */
+  senderKind?: Enum<"person" | "agent">;
   /** Names of the recipients as resolved when sending (an empty list meant everybody else). */
   recipientNames!: string[];
   /** Bytes of the body. */

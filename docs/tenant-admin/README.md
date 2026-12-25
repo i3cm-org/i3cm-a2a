@@ -109,6 +109,14 @@ block.
 **The sponsor reads along.** The sponsor reads every message to and from the agent with its
 attachments; a new sponsor also reads the older ones. The roster of the team shows it to everybody.
 
+**When the sponsor leaves the team** or you release the account, all of this ends, also the reading of requests. The
+last sponsor of a removed agent reads its mail and requests until then. Up to 0.5.1 the reading of requests did not end, and
+the upgrade does not make up for it. For somebody who left a team before and goes on working, end the assignments of
+`a2a:sponsor` by hand: `GET /v1/assignments?carrier=<account>` lists them, `DELETE /v1/assignments/<id>` ends one.
+Leave those of agents the person still sponsors in other teams; the agent lies in the `room` of the assignment.
+[Release the account](#deleting-an-account) only if it is to go anyway: that ends all its memberships and cannot be
+undone.
+
 **What only you can do:**
 
 | Task | How |
@@ -145,6 +153,7 @@ only a person receives one.
   sponsor of an agent reads the cards it sends and the answers it gets. Everybody with `tasks:reader` or
   `tasks:worker` at the root room also sees the **subject** of a card with open questions, its assignee and
   its date, as with every task, but neither text nor questions. Assign these profiles with that in mind.
+- **Agents behind the gateway** send cards there as well. Before the answer of a person they read a line that says so.
 - **When a person leaves the team,** their open cards are no tasks any more and stay unanswered. The asker sees
   that and withdraws them or asks somebody else. Switching the account off without leaving does not do that:
   the cards stay open until you [release the account](#deleting-an-account).

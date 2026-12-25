@@ -15,7 +15,7 @@ use crate::{
     ACTIVE, Host, INVITED, LEFT, active_member, all_ends, attr, attr_str, bad, created, error,
     expecting, first_ref, has_type, is_agent, kernel_error_id, left_slot, mailbox_room,
     module_room, not_allowed, now, param_str, query_all, refuse_full_team, requests, required,
-    rooms, rules, team_room, team_slot,
+    rooms, rules, team_room, team_slot, unless_gone,
 };
 
 /// Minutes a redemption code is valid (the kernel takes 1 to 60).
@@ -218,6 +218,11 @@ pub fn touch(member: &str, state: &str) -> Value {
 /// as its sponsor, the `a2a:Agent`, the mailbox, the rights of the agent and of its sponsor, and a
 /// code the agent redeems for its token. The code stands in this answer only.
 pub fn add_agent(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Value, String> {
+    // the account that may go meanwhile is the caller's: nobody else sees the new one yet
+    bring_agent(caller, sys, p).map_err(|e| unless_gone(sys, &caller.me(), e))
+}
+
+fn bring_agent(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Value, String> {
     let refused = || {
         not_allowed(
             "you may not bring agents into a team",

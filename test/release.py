@@ -1,4 +1,4 @@
-"""Releasing and deleting accounts, against a running kernel: cases 98 to 107 and 109 (test/CASES.md) as far as a
+"""Releasing and deleting accounts, against a running kernel: cases 98 to 107, 109 to 111, 113 and 114 (test/CASES.md) as far as a
 kernel is needed (what must be forced, such as a link the kernel ends past every hook, runs in the logic
 tests).
 
@@ -271,6 +271,20 @@ dan, sue = bring("dan", DAN), bring("sue", SUE)
 checker = agent_of(KAY, kay, "checker")
 asked = done(checker["token"], "sendCard", {"member": checker["member"], **question("dan")}, "it asks dan")["message_id"]
 
+
+def denied(agent, token):
+    """A request for rights of an agent, denied by its sponsor."""
+    r = done(agent["token"], "requestRights", {"profile": "tasks:reader", "roomId": root}, "it asks for a right")["request"]
+    done(token, "decide", {"request": r, "result": "denied"}, "its sponsor denies it")
+    return r
+
+
+def sees(oid, token):
+    return call("GET", f"/v1/objects/{oid}", token)[0] == 200
+
+
+wish = denied(checker, KAY)
+
 # --- case 98: the account of a removed agent
 refused(release(checker["account"]), "a2a.account_active", "case 98: an account that is switched on is not released")
 switch(checker["account"])
@@ -463,12 +477,101 @@ s, r = delete(eli_acc)
 ok(s == 200, "case 109: and is deleted", r)
 max_acc, MAX = person("max")
 assign("a2a:agentHost", max_acc, a2a_room)
-mate = agent_of(MAX, bring("max", MAX), "mate")
-done(MAX, "removeAgent", {"agent": mate["agent"]}, "max removes an agent")
+mates = []
+for by in (kay, second):
+    mate = agent_of(MAX, bring("max", MAX, by=by), "mate")
+    mates.append(denied(mate, MAX))
+    done(MAX, "removeAgent", {"agent": mate["agent"]}, "max removes an agent")
 ok("a2a:sponsorReader" in held(max_acc), "case 109: a sponsor reads along with a removed agent", held(max_acc))
+ok([held(max_acc).count(p) for p in ("a2a:sponsor", "a2a:sponsorReader")] == [2, 2] and all(sees(m, MAX) for m in mates),
+   "case 111: and its requests, in both teams", held(max_acc))
 switch(max_acc)
-released(max_acc, "case 109: the sponsor is released while active")
+r = released(max_acc, "case 109: the sponsor is released while active")
+ok([m["ended"] for m in r["members"]] == [True, True], "case 111: in both teams", r)
 ok("a2a:sponsorReader" not in held(max_acc), "case 109: and reads along no more", held(max_acc))
+switch(max_acc, False)
+ok("a2a:sponsor" not in held(max_acc) and not any(sees(m, MAX) for m in mates), "case 111: switched on again, the released sponsor reads no request of either team",
+   held(max_acc))
+
+# --- case 114: the names a deleted account leaves
+gil_acc, GIL = person("gil")
+gil = bring("gil", GIL)
+done(GIL, "leave", {"member": gil}, "gil leaves")
+s, r = delete(gil_acc)
+ok(s == 200, "the account is deleted", r)
+refused(op(KAY, "addAgent", {"member": kay, "name": "gil"}), "a2a.name_taken", "case 114: no agent gets the name of the member in this team")
+refused(op(KAY, "addAgent", {"member": kay, "name": "checker"}), "a2a.name_taken", "case 114: nor that of an agent whose account is deleted")
+for name in ("gil", "checker"):
+    x = agent_of(KAY, second, name)
+    ok(types_of(x["member"])["a2a:Member"]["name"] == name, f"case 114: in another team an agent is called {name}", x)
+    done(KAY, "removeAgent", {"agent": x["agent"]}, "it is removed")
+    s, r = delete(x["account"])
+    ok(s == 200, "and its account deleted", r)
+gil_acc, GIL = person("gil")
+r = done(ADMIN, "createTeam", {"name": "Gil", "memberName": "gil", "account": "gil"}, "case 114: a team is started for a new account with the login of the deleted one")
+ok(ends(r["member"], "account") == [gil_acc] and ends(gil, "account") == [], "case 114: which gets the member, and the old one stays without", r)
+done(GIL, "join", {"member": r["member"]}, "case 114: and joins")
+
+
+# --- case 113: operations in a transaction of the caller
+def begun(token):
+    s, r = call("POST", "/v1/transactions", token, {"ttl": 60})
+    ok(s in (200, 201) and r["state"] == "open", "a transaction is opened", r)
+    return r["id"]
+
+
+def arrived():
+    r = done(KAY, "inbox", {"member": kay, "limit": 100}, "kay looks into the inbox")
+    return {e["message_id"] for e in r["entries"]}
+
+
+for way, state in (("rollback", "rolledBack"), ("end", "committed")):
+    for name, p in (("send", {"to": ["kay"], "subject": way, "body": "x"}), ("sendCard", question("kay", key=f"T-{way}"))):
+        tx, before = begun(DAN), arrived()
+        s, r = op(DAN, f"{name}?transaction={tx}", {"member": back, **p})
+        ok(s == 200, f"case 113: dan calls {name} in it", r)
+        sent = r["message_id"]
+        ok(arrived() == before and not sees(sent, KAY), "case 113: before its end kay finds nothing")
+        s, r = call("POST", f"/v1/transactions/{tx}/{way}", DAN, {})
+        ok(s == 200, f"case 113: dan finishes the transaction with {way}", r)
+        s, r = call("GET", f"/v1/transactions/{tx}", DAN)
+        ok(s == 200 and r["state"] == state, f"case 113: it is {state}", r)
+        if way == "rollback":
+            ok(arrived() == before and not sees(sent, KAY) and not sees(sent, DAN), "case 113: discarded, nothing of it is left")
+        else:
+            ok(arrived() - before == {sent} and read(sent)["frozen"], "case 113: made valid, it has arrived and is frozen")
+r = done(KAY, "answer", {"card": sent, "answers": [{"question": "1", "choice": "yes"}]}, "case 113: kay answers that card")
+ok(r["state"] == "answered", "case 113: which is dealt with", r)
+# what makes or ends rooms or rights needs an order of its own: the kernel holds none of them back
+tx = begun(KAY)
+_, TOM = person("tom")
+s, r = op(KAY, f"invite?transaction={tx}", {"member": kay, "name": "tom", "mission": "m", "account": "tom"})
+ok(s == 400 and r["error_id"] == "tx.unsupported", "case 113: nobody is invited in a transaction (tx.unsupported)", {"status": s, "answer": r})
+s, r = call("GET", f"/v1/transactions/{tx}", KAY)
+ok(s == 200 and r["state"] == "aborted", "case 113: which aborts it", r)
+tom = done(KAY, "invite", {"member": kay, "name": "tom", "mission": "m", "account": "tom"}, "case 113: without one the invitation goes, and the name was free")["member"]
+una_acc, UNA = person("una")
+assign("a2a:agentHost", una_acc, a2a_room)
+una = bring("una", UNA)
+x = agent_of(UNA, una, "unas")
+done(UNA, "removeAgent", {"agent": x["agent"]}, "una removes an agent")
+rights = held(una_acc)
+tx = begun(UNA)
+s, r = op(UNA, f"leave?transaction={tx}", {"member": una})
+ok(s == 400 and r["error_id"] == "tx.unsupported", "case 113: nor does a member leave in one whose rights as a sponsor end (tx.unsupported)", {"status": s, "answer": r})
+s, r = call("GET", f"/v1/transactions/{tx}", UNA)
+ok(s == 200 and r["state"] == "aborted" and state_of(una) == "active" and held(una_acc) == rights and sees(team, UNA),
+   "case 113: which aborts it, and the member stays with all rights", r)
+done(UNA, "leave", {"member": una}, "case 113: without one una leaves")
+_, VIC = person("vic")
+vic = bring("vic", VIC)
+for who, token, m, was in (("an invitation is declined", TOM, tom, "invited"), ("a member without such rights leaves", VIC, vic, "active")):
+    tx = begun(token)
+    s, r = op(token, f"leave?transaction={tx}", {"member": m})
+    ok(s == 200 and state_of(m) == was, f"case 113: {who} in a transaction, which nobody sees yet", r)
+    s, r = call("POST", f"/v1/transactions/{tx}/end", token, {})
+    ok(s == 200 and state_of(m) == "left", "case 113: until it ends", r)
+ok(not sees(team, VIC), "case 113: and who left reads the team no more")
 
 # --- calls at the same moment
 seen = {}
@@ -513,6 +616,7 @@ def deleted_and_invited(i, starts):
             by = f"{'deleting' if r is a[1] else 'inviting'}: {r.get('error_id')}"
             seen[by] = seen.get(by, 0) + 1
     ok((a[0] == 200) != (b[0] == 200), "case 104: of deleting and inviting one succeeds", [a, b])
+    ok(b[0] == 200 or b[1].get("error_id") != "object.not_found", "case 104: who invites learns that the account is gone, not that an object is missing", b)
     if b[0] == 200:
         ok(ends(b[1]["member"], "account") == [acc], "case 104: the new member has its account", b)
         done(token, "leave", {"member": b[1]["member"]}, "case 104: it declines, so that the team does not fill up")
@@ -563,9 +667,18 @@ def released_twice(i):
     ok(200 in [s for s, _ in answers] and ends(old, "account") == [], "case 105: of two releases one succeeds", answers)
 
 
+def released_and_switched_on(i):
+    acc, old, _ = parted(f"s{i}")
+    on = lambda: call("PATCH", f"/v1/objects/{acc}", ADMIN, {"types": {"base:Account": {"deactivated": False}}})
+    a, b = both(105, ("a2a.changed", "a2a.account_active"), lambda: later(i, lambda: release(acc)), on)
+    ok(b[0] == 200, "case 105: switching on succeeds", b)
+    ok(ends(old, "account") == ([] if a[0] == 200 else [acc]), "case 105: a refused release leaves the member its account", a)
+
+
 contest(105, "releasing an account and an invitation to it", released_and_invited)
 contest(105, "releasing an account and deleting it", released_and_deleted)
 contest(105, "releasing an account twice", released_twice)
+contest(105, "releasing an account and switching it on", released_and_switched_on)
 robot = agent_of(KAY, kay, "robot")
 lea_acc, LEA = person("lea")
 bring("lea", LEA)
@@ -627,16 +740,25 @@ contest(107, "two joins", two_joins)
 contest(107, "a request and the removal of the agent", request_and_removal)
 contest(107, "a transfer and the leaving of the new sponsor", transfer_and_leaving)
 contest(107, "a new code and the transfer of the agent", code_and_transfer)
-s, r = call("GET", "/v1/types/a2a:Member/objects?where=@a2a:unbound&limit=500", ADMIN)
-ok(s == 200 and r == [], "case 110: after all of it no member that has not left is without an account", r)
+
+
+def nobody_unbound(when):
+    s, r = call("GET", "/v1/types/a2a:Member/objects?where=@a2a:unbound&limit=500", ADMIN)
+    ok(s == 200 and r == [], f"case 110: {when} no member that has not left is without an account", r)
+
+
+nobody_unbound("after all of it")
 
 # --- case 99, continued: the last sponsor leaves
 done(ADMIN, "transferSponsor", {"agent": robot["agent"], "sponsor": sue_acc}, "robot passes to sue")
 ok("a2a:sponsorReader" in held(kay_acc), "case 99: kay reads along with removed agents")
+ok("a2a:sponsor" in held(kay_acc) and sees(wish, KAY), "case 111: and the requests of one whose account is deleted")
 for m in (kay, second):
     done(KAY, "leave", {"member": m}, "kay leaves")
 ok("a2a:sponsorReader" not in held(kay_acc), "case 99: which ends when kay leaves", held(kay_acc))
+ok("a2a:sponsor" not in held(kay_acc) and not sees(wish, KAY), "case 111: and so does that", held(kay_acc))
 ok(listed(KAY)[0] == {}, "case 99: the agents are gone from the list")
 refused(op(KAY, "message", {"id": asked}), "a2a.unknown_message", "case 99: and their mail")
+nobody_unbound("at the very end")
 
 print(f"\n{checks} checks passed")

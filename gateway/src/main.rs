@@ -61,8 +61,10 @@ const FILE_IDLE: Duration = Duration::from_secs(60);
 const MAX_TURN: Duration = Duration::from_secs(600);
 
 /// The module's operations that write; only they get the caller's `Idempotency-Key`.
-const WRITES: [&str; 9] = [
+const WRITES: [&str; 11] = [
     "send",
+    "sendCard",
+    "withdrawCard",
     "invite",
     "join",
     "createTeam",
@@ -76,7 +78,7 @@ const WRITES: [&str; 9] = [
 /// The operations that always carry an `Idempotency-Key`: when the client sends none, the gateway
 /// makes one, so that its own repetition after `tenant.busy`, `order.retry` or `a2a.changed` writes
 /// once.
-const ALWAYS_KEYED: [&str; 2] = ["send", "invite"];
+const ALWAYS_KEYED: [&str; 4] = ["send", "sendCard", "withdrawCard", "invite"];
 
 /// The caller's `Idempotency-Key`, or for [`ALWAYS_KEYED`] operations a fresh one.
 fn key_for(h: &HeaderMap, name: &str) -> Option<String> {
@@ -791,7 +793,21 @@ async fn handle(
         }
         ["messages", id, "body"] if get => {
             let e = g.op(h, "message", json!({ "id": id, "body": true })).await?;
-            Ok(text_answer(e["body"].as_str().unwrap_or_default()))
+            Ok(text_answer(map::preface(&e)))
+        }
+        ["cards"] if post => {
+            let m = g.member(h).await?;
+            let params = map::card_params(&m.id, &json_body(body).await?)?;
+            Ok(json_answer(g.op(h, "sendCard", params).await?))
+        }
+        ["cards"] if get => {
+            let m = g.member(h).await?;
+            Ok(json_answer(g.op(h, "cards", map::cards_params(&m.id, query)?).await?))
+        }
+        ["cards", id] if get => Ok(json_answer(g.op(h, "card", json!({ "id": id })).await?)),
+        ["cards", id, "withdrawn"] if post => {
+            let params = map::withdraw_params(id, &read(body, MAX_JSON).await?)?;
+            Ok(json_answer(g.op(h, "withdrawCard", params).await?))
         }
         ["files"] if post => {
             let media = h.get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).map(|t| t.split(';').next().unwrap_or(t).trim().to_lowercase()).filter(|t| !t.is_empty()).unwrap_or_else(|| "text/plain".into());
@@ -1423,5 +1439,184 @@ mod tests {
             assert_eq!((s, &a["type"]), (403, &json!("wrong-token")));
         }
         assert_eq!(kernel.paths(), ["me", "me", "me"]);
+    }
+
+    /// The operations called after `me`, each with its `Idempotency-Key` and parameters.
+    fn written(kernel: &Kernel) -> Vec<(String, String, Value)> {
+        let calls = kernel.calls.lock().unwrap();
+        calls
+            .iter()
+            .filter(|c| !c.0.ends_with("/me"))
+            .map(|c| {
+                let key = c.1.get("idempotency-key");
+                (
+                    c.0.trim_start_matches("/v1/modules/a2a/ops/").to_string(),
+                    key.map(|k| k.to_str().unwrap().to_string())
+                        .unwrap_or_default(),
+                    c.2.clone(),
+                )
+            })
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn cards_have_four_addresses() {
+        let (at, kernel) = start(|path, given| match path.rsplit('/').next().unwrap() {
+            "me" => me_as("active"),
+            "sendCard" if given["subject"].is_null() => refused(400, "a2a.missing_parameter"),
+            "sendCard" => (200, json!({ "message_id": "c1", "warnings": [] })),
+            "cards" => (200, json!({ "entries": [{ "message_id": "c1", "state": "open", "open_questions": 2 }] })),
+            "card" if given["id"] == "c1" => (200, json!({ "message_id": "c1", "questions": [] })),
+            "withdrawCard" => (200, json!({ "message_id": "c2", "replaced": given["card"] })),
+            _ => refused(404, "a2a.unknown_card"),
+        })
+        .await;
+        let auth = [("authorization", "Bearer t")];
+        let ask = |method: Method, path: &str, body: Value| {
+            call(method, format!("{at}{path}"), &auth, body)
+        };
+        let card = json!({ "to": "Dot", "subject": "s", "copy_to": ["Cy"] });
+        let (s, _, a) = ask(Method::POST, "/cards", card).await;
+        assert_eq!((s, a), (200, json!({ "message_id": "c1", "warnings": [] })));
+        let (s, _, a) = ask(Method::POST, "/cards", json!({ "to": "Dot" })).await;
+        assert_eq!((s, &a["type"]), (400, &json!("invalid-input")));
+        assert_eq!(a["a2a_error"], "a2a.missing_parameter");
+        let (s, _, a) = ask(Method::GET, "/cards?limit=5", Value::Null).await;
+        assert_eq!((s, &a["entries"][0]["open_questions"]), (200, &json!(2)));
+        let (s, _, a) = ask(Method::GET, "/cards/c1", Value::Null).await;
+        assert_eq!(
+            (s, a),
+            (200, json!({ "message_id": "c1", "questions": [] }))
+        );
+        let (s, _, a) = ask(Method::GET, "/cards/m1", Value::Null).await;
+        assert_eq!((s, &a["type"]), (404, &json!("unknown-identifier")));
+        // with a reason, and without any body
+        for (body, params) in [
+            (
+                json!({ "reason": "Settled." }),
+                json!({ "card": "c1", "reason": "Settled." }),
+            ),
+            (Value::Null, json!({ "card": "c1" })),
+        ] {
+            let (s, _, a) = ask(Method::POST, "/cards/c1/withdrawn", body).await;
+            assert_eq!((s, &a["replaced"]), (200, &json!("c1")));
+            assert_eq!(written(&kernel).pop().unwrap().2, params);
+        }
+        let calls = written(&kernel);
+        assert_eq!(
+            calls[0].2,
+            json!({ "member": "m1", "to": "Dot", "subject": "s", "copyTo": ["Cy"] })
+        );
+        assert_eq!(
+            calls[2].2,
+            json!({ "member": "m1", "box": "sent", "offset": 0, "limit": 5 })
+        );
+        // only the two addresses of a member ask who the caller is
+        assert_eq!(kernel.paths().iter().filter(|p| *p == "me").count(), 3);
+        let before = kernel.paths().len();
+        for (method, path, status, kind) in [
+            (Method::DELETE, "/cards/c1", 405, "wrong-verb"),
+            (Method::PUT, "/cards", 405, "wrong-verb"),
+            (Method::GET, "/cards/c1/withdrawn", 405, "wrong-verb"),
+            (Method::GET, "/cards/c1/other", 404, "unknown-address"),
+            (Method::POST, "/cards/c1/answers", 404, "unknown-address"),
+        ] {
+            let (s, _, a) = ask(method, path, Value::Null).await;
+            assert_eq!((s, &a["type"]), (status, &json!(kind)), "{path}");
+        }
+        let (s, _, a) = call(Method::DELETE, format!("{at}/cards/c1"), &[], Value::Null).await;
+        assert_eq!((s, &a["type"]), (401, &json!("no-token")));
+        assert_eq!(kernel.paths().len(), before);
+    }
+
+    #[tokio::test]
+    async fn a_card_overtaken_once_is_written_once() {
+        for (path, op) in [
+            ("/cards", "sendCard"),
+            ("/cards/c1/withdrawn", "withdrawCard"),
+        ] {
+            for lasting in [false, true] {
+                let tried = Mutex::new(0);
+                let (at, kernel) = start(move |path, _| {
+                    if path.ends_with("/me") {
+                        return me_as("active");
+                    }
+                    let mut n = tried.lock().unwrap();
+                    *n += 1;
+                    if lasting || *n % 2 == 1 {
+                        refused(409, "a2a.changed")
+                    } else {
+                        (200, json!({ "message_id": "c2" }))
+                    }
+                })
+                .await;
+                let url = format!("{at}{path}");
+                let own = [("authorization", "Bearer t"), ("idempotency-key", "mine")];
+                for headers in [&own[..1], &own[..]] {
+                    let (s, h, a) = call(Method::POST, url.clone(), headers, json!({})).await;
+                    if lasting {
+                        assert_eq!((s, &a["type"]), (503, &json!("unavailable")));
+                        assert_eq!(a["a2a_error"], "a2a.changed");
+                        assert_eq!(h["retry-after"], "30");
+                    } else {
+                        assert_eq!((s, &a["message_id"]), (200, &json!("c2")));
+                    }
+                }
+                let calls = written(&kernel);
+                assert_eq!(calls.len(), 4);
+                assert!(calls.iter().all(|c| c.0 == op));
+                assert!(calls[0].1.starts_with("a2a-gw-") && calls[0].1 == calls[1].1);
+                assert!(calls[2].1 == "mine" && calls[3].1 == "mine");
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_card_is_asked_for_as_one_of_several_members() {
+        let (at, kernel) = start(|path, _| match path.rsplit('/').next().unwrap() {
+            "me" => {
+                let member = |id: &str| json!({ "member": id, "name": "Dot", "team_name": id, "state": "active" });
+                (200, json!({ "members": [member("m1"), member("m2")] }))
+            }
+            _ => (200, json!({ "entries": [] })),
+        })
+        .await;
+        let auth = [("authorization", "Bearer t"), ("a2a-member", "m2")];
+        let url = format!("{at}/cards?box=open");
+        let (s, _, a) = call(Method::GET, url.clone(), &auth[..1], Value::Null).await;
+        assert_eq!((s, &a["field"]), (400, &json!("A2A-Member")));
+        assert_eq!(a["members"].as_array().unwrap().len(), 2);
+        let (s, _, _) = call(Method::GET, url, &auth, Value::Null).await;
+        assert_eq!(s, 200);
+        assert_eq!(
+            written(&kernel)[0].2,
+            json!({ "member": "m2", "box": "open", "offset": 0, "limit": 25 })
+        );
+    }
+
+    #[tokio::test]
+    async fn only_the_text_itself_says_that_a_person_wrote_it() {
+        let (at, kernel) = start(|_, given| {
+            let mut m = json!({ "message_id": "m", "sender_person": true, "subject": "Re", "body_size": 4,
+                "sent_at": "2026-07-14T14:05:12Z", "in_reply_to": "c1", "in_reply_to_card": "K-1", "answers": 1 });
+            if given["body"] == true {
+                m["body"] = json!("Two.");
+            }
+            (200, m)
+        })
+        .await;
+        let auth = [("authorization", "Bearer t")];
+        let get = |path: &str| call(Method::GET, format!("{at}{path}"), &auth, Value::Null);
+        let (_, _, a) = get("/messages/m/body").await;
+        assert_eq!(
+            a,
+            "This is an answer or question of the user belonging to K-1 from 14.07.2026 16:05:12\n\nTwo."
+        );
+        assert_eq!(kernel.paths(), ["message"]);
+        let (_, _, a) = get("/messages/m/subject").await;
+        assert_eq!(a, "Re");
+        let (_, _, a) = get("/messages/m").await;
+        assert_eq!((&a["body_size"], &a["answers"]), (&json!(4), &json!(1)));
+        assert_eq!(a["in_reply_to_card"], "K-1");
     }
 }

@@ -143,18 +143,38 @@ pub fn holder_at(sys: &dyn Host, profile: &str, room: &str) -> Result<Option<Str
     Ok(None)
 }
 
-/// The assignments by which an account reads along in the mailboxes of these teams: all at rooms directly
-/// below one of the team rooms, whatever became of the agents.
-pub fn reading_along(
-    sys: &dyn Host,
-    account: &str,
-    team_rooms: &[String],
-) -> Result<Vec<String>, String> {
+/// The assignments an account holds as the sponsor of agents of these teams, whatever became of the agents:
+/// those by which it reads along in their mailboxes, all at rooms directly below one of the team rooms, and
+/// those at the agents' own rooms, where their requests lie.
+pub fn sponsoring(sys: &dyn Host, account: &str, teams: &[&str]) -> Result<Vec<String>, String> {
     let mut out = Vec::new();
-    for a in assignments_of(sys, SPONSOR_READER, &[account])? {
-        let above = rooms_of(&sys.get(&a.room)?);
-        if above.iter().any(|r| team_rooms.contains(r)) {
-            out.push(a.id);
+    let along = assignments_of(sys, SPONSOR_READER, &[account])?;
+    if !along.is_empty() {
+        let mut team_rooms = Vec::new();
+        for team in teams {
+            team_rooms.push(team_room(sys, team)?);
+        }
+        for a in along {
+            let above = rooms_of(&sys.get(&a.room)?);
+            if above.iter().any(|r| team_rooms.contains(r)) {
+                out.push(a.id);
+            }
+        }
+    }
+    // an agent's room lies below `a2a/agents` and says nothing of the team: the agents of the team do
+    let mut at_agents = assignments_of(sys, SPONSOR, &[account])?;
+    for team in teams {
+        if at_agents.is_empty() {
+            break;
+        }
+        for member in all_ends(sys, team, "members")? {
+            let Some(agent) = first_ref(&sys.get(&member)?, "agent") else {
+                continue;
+            };
+            let room = only_room(&sys.get(&agent)?, &agent)?;
+            let (here, elsewhere) = at_agents.into_iter().partition(|a| a.room == room);
+            at_agents = elsewhere;
+            out.extend(here.into_iter().map(|a: Assigned| a.id));
         }
     }
     Ok(out)

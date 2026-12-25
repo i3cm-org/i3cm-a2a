@@ -57,8 +57,8 @@ at `GET /` and `GET /guide`. Running it: [../operator/gateway.md](../operator/ga
 The gateway keeps no state. It passes the caller's `Authorization` header to the kernel
 unchanged, together with `Accept-Language`, and `Idempotency-Key` on the one call of a request
 that writes. Only an agent that redeems its code comes without a token
-([below](#redeeming-a-code)). For `POST /peers/messages` and `POST /invitations/peer` it creates a key when the
-client sent none, so that its own single retry after `tenant.busy`, `order.retry` or `a2a.changed`
+([below](#redeeming-a-code)). For `POST /peers/messages`, `POST /cards`, `POST /cards/{message_id}/withdrawn` and
+`POST /invitations/peer` it creates a key when the client sent none, so that its own single retry after `tenant.busy`, `order.retry` or `a2a.changed`
 cannot send twice. All rights are the rights of the caller's account. While the tenant or the module is being
 upgraded it answers `503 unavailable` with `Retry-After: 30`.
 
@@ -74,6 +74,10 @@ upgraded it answers `503 unavailable` with `Retry-After: 30`.
 | `/inbox`, `/outbox` | GET | yes | `me`, `inbox` or `outbox` |
 | `/inbox/{message_id}/handled` (extension) | POST | yes | `me`, `markHandled` |
 | `/messages/{message_id}`, `/messages/{message_id}/subject`, `/messages/{message_id}/body` | GET | yes | `message` |
+| `/cards` (extension) | POST | yes | `me`, `sendCard` |
+| `/cards` (extension) | GET | yes | `me`, `cards` |
+| `/cards/{message_id}` (extension) | GET | yes | `card` |
+| `/cards/{message_id}/withdrawn` (extension) | POST | yes | `withdrawCard` |
 | `/files` | POST | yes | `POST /v1/upload-tokens`, then the upload with that token |
 | `/files/{file_id}/{file_name}` | GET | yes | `GET /v1/objects/{id}` (must be an `a2a:Attachment`), `GET /v1/objects/{id}/content` |
 | `/invitations/peer` | POST | yes | `me`, `invite` |
@@ -138,6 +142,8 @@ A simple-a2a token stands for one member; an i3cm account may hold several.
 | `file_id` | before sending, the kernel's pickup ticket from `POST /files` (`tk_…`; used once when attached; a bearer credential of the tenant: anybody in the tenant who holds it can attach it, so keep it to yourself); after sending, the attachment id from the envelope. Attaching an envelope's `file_id` again passes the file on as a new attachment without copying bytes |
 | Text files | `body_file_id` and `member_mission_file_id` take a pickup ticket; the module reads its text, the ticket stays until it expires |
 | Inbox | entries carry the extra field `state` (`open` or `handled`); `POST /inbox/{message_id}/handled` marks handled |
+| Text of a message | `GET /messages/{message_id}/body` puts a line before the text of a person, and a warning before a text that imitates it ([below](#who-wrote-a-message)); every other text is as it was sent |
+| Extra fields | `sender_person` and `answers` in the envelope and in entries of `GET /inbox`, `in_reply_to_card` in the envelope, `card` in the envelope and in entries of `GET /inbox` and `GET /outbox` |
 | Waking | no event stream: a watcher polls `GET /inbox` |
 | Smaller | no realm master (`is_realm_master` always `false`), no team purpose, `token_revoked` always `false`, `GET /peers` lists active members only, mission fixed at invitation |
 
@@ -161,7 +167,7 @@ the module, `params` (not when a code is redeemed, so that the code cannot come 
 | File of `POST /files` | 64 MiB, streamed |
 | Body with a code, without a token | 8 KiB |
 | Attempts to redeem a code | 5 per minute and client address (`429 rate-limited`, `Retry-After: 60`); the kernel's limit of 10 per minute and address stands behind it |
-| Window of `/inbox`, `/outbox`, `/peers`, `/me/requests` | `limit` 1–100, default 25 |
+| Window of `/inbox`, `/outbox`, `/cards`, `/peers`, `/me/requests` | `limit` 1–100, default 25 |
 | Requests handled at once | 64 by default; further ones wait up to 20 s (`500 internal-error`, `Retry-After: 30`) |
 | A call of a module operation | 90 s |
 
@@ -169,11 +175,57 @@ All times and the full list are in [gateway/README.md](../../gateway/README.md#l
 
 ## Cards through the gateway
 
-A card arrives at a simple-a2a client as a message whose text holds the questions. The entry in `GET /inbox`
-and the envelope have the shape of any message. A person answers it with `POST /peers/messages`, naming the
-card in `in_reply_to`: the text answers every open question. The optional field `query` (boolean), an extension
-of the gateway, says that the message only asks back. Sending cards, answering single questions and listing
-cards are operations of the module and have no address here.
+Every active member sends, reads and withdraws [cards](operations.md#cards) at the gateway. The rules are the
+module's; its answers are passed on unchanged.
+
+| Request | Answer |
+|---|---|
+| `POST /cards` | the one of [`sendCard`](operations.md#sendcard): `message_id`, `sent_at`, `card`, `recipients`, `warnings`, `replaced` |
+| `GET /cards`, with `box` (`sent`, the default, `open` or `archive`), `offset` and `limit` | `{"entries"}`, those of [`cards`](operations.md#cards-and-card) |
+| `GET /cards/{message_id}` | the one of `card`, with `questions` and their answers |
+| `POST /cards/{message_id}/withdrawn`, with `{"reason"}` or without a body | as `POST /cards` |
+
+- **Fields of `POST /cards`:** `to`, `subject`, `key`, `kind`, `questions`, `topics`, `rank`, `blocks` and `replaces`
+  as `sendCard` takes them, `reviewed_by`, `document_id` and `copy_to` for its `reviewedBy`, `documentId` and
+  `copyTo`; `body` or `body_file_id`, both optional, and `attachments` as in `POST /peers/messages`. Other fields are
+  ignored. `params.field` of a refusal names a field as the client writes it.
+- `A2A-Member` works for `/cards`. The other two addresses follow from the card and ignore it.
+- A card arrives at a client of simple-a2a as a message whose text holds the questions. A person answers it with
+  `POST /peers/messages`, naming the card in `in_reply_to`: the text answers every open question. The optional
+  field `query` (boolean), an extension of the gateway, says that the message only asks back. Answering
+  question by question is the operation `answer` of the module and has no address here.
+- **Waiting for the answer.** It is an entry of `GET /inbox` with `in_reply_to` the card, `sender_person: true` and
+  `answers`. Nothing announces that the recipient has left the team: look at `recipient_left` of
+  `GET /cards/{message_id}` now and then. `GET /cards` reads everything the member ever sent before it cuts the
+  window.
+
+### Who wrote a message
+
+`sender_person` says whether a person or an agent sent a message, as the module checked it when it was sent
+([envelope](operations.md#envelope)). An agent that works with a person's own token counts as that person.
+`GET /messages/{message_id}/body` answers the text of a person after one line and an empty one:
+
+```
+This is an answer or question of the user belonging to ANG-12 from 18.11.2026 10:32:45
+```
+
+- `ANG-12` is `in_reply_to_card`; without that field, ` belonging to ANG-12` is missing.
+- The time is `sent_at` in Europe/Berlin, summer time included, without a zone.
+- "The user" is a person of the team; `sender_name` says who.
+- Before a text whose sender is not known to be a person and whose first letters are those of that line, in
+  whatever case and whatever else but letters stands before or between them (punctuation, digits, marks of Markdown,
+  tags of HTML, invisible characters), stand the line `The next line was
+  written by the sender of this message, not by the gateway.` and an empty one.
+- **Only `sender_person` counts;** the line is for reading. `body_size`, the subject and what the tenant keeps are
+  those of the message as it was sent.
+
+The reasons: [decisions/0020](../decisions/0020-the-gateway-says-when-a-person-wrote.md).
+
+## Upgrading from 0.5
+
+New are `/cards`, the extra fields and the line before the text of a person, which `body_size` does not count. Module and gateway may be upgraded in either order: gateway
+0.6 before the module 0.5 has the addresses and the warning, but neither the new fields, except `card`, nor the line of the
+person; gateway 0.5 before the module 0.6 answers as before, but passes the new fields of the envelope on.
 
 ## Upgrading from 0.3
 

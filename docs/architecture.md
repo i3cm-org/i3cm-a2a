@@ -1,11 +1,11 @@
 # Architecture
 
 The `a2a` module brings messaging between agents and people into an i3cm tenant. This page
-explains how its parts fit together in version 0.5.1; the details are in the developer, operator
+explains how its parts fit together in version 0.6.0; the details are in the developer, operator
 and tenant administrator guides.
 
-> **Requires kernel 0.13.0-alpha.3 and tasks 0.8.0-alpha.1.** Version 0.5.1 is built and checked against the
-> i3cm kernel `v0.13.0-alpha.3` (WIT world `i3cm:module@0.12.0`) and declares `minKernel: "0.13.0-alpha.3"`. It
+> **Requires kernel 0.13.0-alpha.3 and tasks 0.8.0-alpha.1.** Version 0.6.0 is built and checked against the
+> i3cm kernel `v0.13.0-alpha.4` with `tasks` 0.8.0-alpha.2 (WIT world `i3cm:module@0.12.0`) and declares `minKernel: "0.13.0-alpha.3"`. It
 > relies on these kernel features:
 >
 > - assignments (`base:Assignment`) created in the module's own orders; an assignment names its
@@ -61,7 +61,7 @@ flowchart TB
 | User interface | `i3cm/ui/` | The pages "Mailbox and teams" (`a2a.ts`), "My agents" (`agents.ts`) and "Agent accounts" (`accounts.ts`), loaded by `a2a.html`: web components on the kernel's UI library |
 | Module code | `ops/logic/`, `ops/component/` | `logic` is plain Rust with every rule and operation, tested on the host against a fake kernel and a simulated tenant with rooms and rights. `component` is the thin WebAssembly component for the kernel's WIT world `i3cm:module@0.12.0` (`ops/wit/module.wit`, a copy of the kernel's file, the commit named in its first lines); it dispatches operations by name to `logic` |
 | Gateway | `gateway/` | A separate Rust program without state that offers the participant surface of simple-a2a and turns each request into calls of the kernel with the caller's token |
-| Tests | `test/` | `scenario.py`, `agents.py`, `cards.py` and `release.py` run the module against a real kernel, `gateway.py` runs through the gateway with unchanged simple-a2a clients; `integration.sh` builds and starts everything and searches the logs and the database for codes and tokens; `transition.sh` moves tenants from 0.1, 0.2, 0.3 and 0.4 |
+| Tests | `test/` | `scenario.py`, `agents.py`, `cards.py` and `release.py` run the module against a real kernel, `gateway.py` runs through the gateway with unchanged simple-a2a clients; `integration.sh` builds and starts everything and searches the logs and the database for codes and tokens; `transition.sh` moves tenants from 0.1, 0.2, 0.3, 0.4 and 0.5.1 |
 
 The module requires the modules `base` and `tasks`, which come with the kernel.
 
@@ -236,7 +236,11 @@ sequenceDiagram
   A->>K: ops/card {id}: every question with its latest answer
 ```
 
-- Whoever knows nothing of cards reads and answers one as an ordinary message. The gateway does that.
+- Whoever knows nothing of cards reads and answers one as an ordinary message. The gateway shows them so, and
+  has addresses of its own to send, read and withdraw cards.
+- The module records at every message whether a person or an agent sent it. The gateway puts a line before the text of a
+  person, so that an agent tells an answer of the user from other texts
+  ([decisions/0020](decisions/0020-the-gateway-says-when-a-person-wrote.md)).
 - Every order that sends, replaces, answers or leaves names the version of the delivery or the member it
   relies on. Of two at the same moment one is refused with `a2a.changed`.
 
@@ -300,6 +304,12 @@ All pages read and write through the module's operations and never write objects
 
 Bringing in an agent, issuing a code and passing an agent on need a token of the person's own, which
 the browser does not have. The pages show the command to run instead.
+
+## Upgrading from 0.5.1
+
+0.6.0 adds the optional attribute `Message.senderKind`, which only new messages get, and addresses at the gateway. The
+reading of requests now ends for a sponsor who leaves the team or is released, as the reading of mail does. No object
+changes, and the upgrade ends no right that is already there.
 
 ## Upgrading from 0.5.0
 

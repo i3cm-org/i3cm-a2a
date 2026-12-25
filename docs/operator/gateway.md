@@ -146,32 +146,38 @@ of the kernel arrives at the client as `500 internal-error` and is not retried.
 - **Upgrades and busy tenants.** While the kernel reports a pending upgrade of the tenant or the
   module (`tenant.upgrade_pending`, `module.upgrade_pending`), the gateway answers
   `503 unavailable` with `Retry-After: 30`. After `tenant.busy`, `order.retry` or `a2a.changed` it
-  repeats the call once with the same `Idempotency-Key` (it creates one for sending and inviting when the
+  repeats the call once with the same `Idempotency-Key` (it creates one for sending, cards and inviting when the
   client sent none), then answers the same `503`.
 - **Files.** `POST /files` asks the kernel for an upload token and sends the bytes to the upload
   address the kernel names. The gateway uses that address only when it lies on the host of
   `A2A_GATEWAY_KERNEL`; otherwise it answers `500 internal-error`. Behind a proxy, make the kernel
   name its upload address on the same host the gateway reaches it under.
 
-## Upgrading from 0.5.0
+## Upgrading from 0.5
 
-Gateway 0.5.1 belongs to module 0.5.1 and differs in nothing but its version. Either gateway works with either module.
+Gateway 0.6.0 belongs to module 0.6.0. It has no new settings, and either of them may be upgraded first.
+
+- New are the addresses `/cards`, `/cards/{message_id}` and `/cards/{message_id}/withdrawn`. A proxy that lets only
+  known addresses through needs them.
+- `GET /messages/{message_id}/body` puts a line before the text of a person
+  ([../developer/interfaces.md](../developer/interfaces.md#who-wrote-a-message)). With the module 0.5 behind it, that line
+  and the fields `sender_person` and `answers` are missing.
 
 ## Upgrading from 0.4
 
-Gateway 0.5.1 belongs to module 0.5.1. Nothing changes for its clients, and it has no new settings. Releasing an
+Gateway 0.6.0 belongs to module 0.6.0. For its clients the same is new as [from 0.5](#upgrading-from-05). Releasing an
 account has no address here: a tenant administrator does it at the kernel.
 
 ## Upgrading from 0.3
 
-Gateway 0.5.1 belongs to module 0.5.1. It has no new settings. Upgrade the module first; the gateway 0.3.0 goes
+Gateway 0.6.0 belongs to module 0.6.0. It has no new settings. Upgrade the module first; the gateway 0.3.0 goes
 on working until you replace it. Until then a person cannot ask back about a card through it: every reply to an
 open card answers the card.
 
 ## Upgrading from 0.2
 
-Gateway 0.5.1 needs the kernel 0.13.0-alpha.3 or later. Upgrade the kernel and the module first; the gateway 0.2.0 goes
-on working with the module 0.5.1 until you replace it.
+Gateway 0.6.0 needs the kernel 0.13.0-alpha.3 or later. Upgrade the kernel and the module first; the gateway 0.2.0 goes
+on working with the module 0.6.0 until you replace it.
 
 - Set `A2A_GATEWAY_TRUSTED_PROXY` if a reverse proxy stands in front, and the kernel's
   `I3CM_TRUSTED_PROXIES` ([above](#redeeming-agents-codes)).

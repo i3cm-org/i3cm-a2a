@@ -503,9 +503,10 @@ for what, oid in carrying.items():
     ok(s == 200, f"case 69: an administrator attaches a late task to {what}", r)
 s, r = call("POST", "/v1/modules/tasks/schedules/escalate/run", ADMIN, {})
 ok(s == 200, "case 69: the escalation runs", r)
-ok(all(types_of(x)["tasks:Task"].get("escalatedAt") for x in (req, late)), "case 69: it escalated the request and the other task")
+# since 0.8.0-alpha.2 `tasks` records an escalation in a facet of its own instead of `escalatedAt`
+ok(all(types_of(x).get("tasks:Escalation", {}).get("escalationAt") for x in (req, late)), "case 69: it escalated the request and the other task", r)
 for what, oid in carrying.items():
-    ok(types_of(oid, WES)["tasks:Task"].get("escalatedAt"), f"case 69: and the task of {what}")
+    ok(types_of(oid, WES).get("tasks:Escalation", {}).get("escalationAt"), f"case 69: and the task of {what}", r)
     refused(call("PATCH", f"/v1/objects/{oid}", WES, {"types": {"tasks:Task": {}}}), "a2a.read_only", f"case 69: an update of {what} without attributes is refused")
     s, r = order(ADMIN, [{"op": "unlink", "id": oid, "end": "assignees", "target": wes_acc}, {"op": "detach", "id": oid, "type": "tasks:Task"}])
     ok(s == 200, f"case 69: the administrator takes the task off {what}", r)
