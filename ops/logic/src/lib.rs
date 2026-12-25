@@ -634,7 +634,14 @@ pub fn create_team(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Value
         json!({ "op": "place", "id": "member", "room": "mb" }),
     ];
     ops.extend(rooms::assignment_ops("ar", TEAM_READER, "g", "tr"));
-    let done = sys.order(&Value::Array(ops))?;
+    // a team deleted past the hooks left its members' names taken
+    let done = sys.order(&Value::Array(ops)).map_err(|e| {
+        if held_by_deleted(&e) {
+            name_taken(&member_name)
+        } else {
+            e
+        }
+    })?;
     // the mailbox assignment of the member's account and its membership each in an order of its
     // own, in the same operation: only a refusal of such an order says that the kernel gives the
     // account no rights

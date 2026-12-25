@@ -18,7 +18,7 @@ export class Team {
 export class Member {
   @indexed name!: string;
   /** `<team key>/<name key>`, unique in the tenant. Set by the module. A name stays taken for good, also
-   * when somebody deletes the member while the module is switched off. */
+   * when somebody deletes the member past the hooks of the module. */
   @unique @identifying key!: string;
   /** `invited` until the account joins, `active` while it takes part, `left` afterwards. */
   @indexed state!: Enum<"invited" | "active" | "left">;
