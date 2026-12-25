@@ -1,8 +1,8 @@
-import { ns, indexed, unique, identifying, texts, hasContent, partOf, inheritsRights, autoFreeze, requires, Ref, DateTime, Enum, Int } from "@i3cm/lib";
+import { ns, indexed, unique, identifying, texts, hasContent, partOf, inheritsRights, autoFreeze, notClonable, requires, Ref, DateTime, Enum, Int } from "@i3cm/lib";
 import { Account, AgentAccount } from "@i3cm/base";
 
 /** A team: members that write to each other. Member names are unique per team. */
-@ns("a2a")
+@ns("a2a") @notClonable
 export class Team {
   @indexed name!: string;
   /** Normalised name (lower case), unique in the tenant. Set by the module. */
@@ -14,7 +14,7 @@ export class Team {
  * several. Invited members join or decline themselves, and members leave; only an agent with a
  * sponsor is removed. Only a member that has left may be without its account.
  * A member lies in its team's room and in its own mailbox room. */
-@ns("a2a")
+@ns("a2a") @notClonable
 export class Member {
   @indexed name!: string;
   /** `<team key>/<name key>`, unique in the tenant. Set by the module. A name stays taken for good, also
@@ -40,7 +40,7 @@ export class Member {
  * It exists once and lies in the mailbox of its sender and of each recipient; each recipient has a
  * delivery pointing at it. Written only by the module, and frozen with its body and attachments at
  * the end of the order that sends it. */
-@ns("a2a") @autoFreeze @texts("body:text/markdown")
+@ns("a2a") @notClonable @autoFreeze @texts("body:text/markdown")
 export class Message {
   @indexed subject!: string;
   sentAt!: DateTime;
@@ -66,7 +66,7 @@ export class Message {
 /** Makes a message a card: structured questions, or a piece of information, for one person.
  * Created together with its message and frozen with it. Whether its questions are answered and
  * whether it is replaced say the ends `answers` and `replacedBy`; no attribute repeats it. */
-@ns("a2a") @requires(Message)
+@ns("a2a") @notClonable @requires(Message)
 export class Card {
   /** The sender's own reference, such as "ANG-12". Not unique. */
   @indexed key!: string;
@@ -86,7 +86,7 @@ export class Card {
 }
 
 /** One question of a card: a part of its message, frozen with it. */
-@ns("a2a")
+@ns("a2a") @notClonable
 export class CardQuestion {
   /** "1", "2", … or the sender's own short key; unique within the card. */
   key!: string;
@@ -103,7 +103,7 @@ export class CardQuestion {
 }
 
 /** The answer to one question: a part of the answering message, frozen with it. */
-@ns("a2a")
+@ns("a2a") @notClonable
 export class Answer {
   /** One of the question's options, word for word. */
   choice?: string;
@@ -116,7 +116,7 @@ export class Answer {
 /** One entry in a recipient's inbox; it lies in the recipient's mailbox. Only the recipient reads
  * it. Not frozen: its state changes when it is handled. The delivery of a card carries a
  * `tasks:Task` while a question is open and the recipient has not left. */
-@ns("a2a")
+@ns("a2a") @notClonable
 export class Delivery {
   @indexed state!: Enum<"open" | "handled">;
   handledAt?: DateTime;
@@ -130,7 +130,7 @@ export class Delivery {
 /** An entry of a message's attachment list: a file (the object's content) or a reference to
  * another message (`ref`). A part of its message: it lies where the message lies, is read with the
  * rights the reader has on the message and is frozen with it. */
-@ns("a2a") @hasContent()
+@ns("a2a") @notClonable @hasContent()
 export class Attachment {
   /** File name, or the label under which the body refers to the referenced message. */
   name!: string;
@@ -146,19 +146,19 @@ export class Attachment {
 
 /** Marker type: `create` on it (profile `a2a:founder`) means "may start a team". No object of it
  * ever exists; its creation is refused for everybody. */
-@ns("a2a")
+@ns("a2a") @notClonable
 export class Founding {}
 
 /** Marker type: `create` on it (profile `a2a:agentHost`) means "may bring an agent into a team". No
  * object of it ever exists; its creation is refused for everybody. */
-@ns("a2a")
+@ns("a2a") @notClonable
 export class Hosting {}
 
 /** An agent a person brought into a team: ties the member to the agent account the module made for
  * it. It keeps no state of its own: it is removed when its member has left, and whether its account
  * is switched off and who sponsors it says the kernel. It lies in a room of its own below
  * `a2a/agents`, together with its account and its requests. */
-@ns("a2a")
+@ns("a2a") @notClonable
 export class Agent {
   member!: Ref<Member, "agent", "0..1">;
   /** Gone once the account of the removed agent was released or deleted. */
@@ -167,7 +167,7 @@ export class Agent {
 
 /** A request of an agent for a profile at a room. It is open while it carries `tasks:Task` and
  * decided once it carries `a2a:Decision`; the module sees to it that it carries exactly one. */
-@ns("a2a")
+@ns("a2a") @notClonable
 export class RightsRequest {
   /** `<module>:<name>`; whether the profile exists shows when the sponsor approves. */
   profile!: string;
@@ -180,7 +180,7 @@ export class RightsRequest {
 
 /** The decision on a request: attached once and never changed. Whether the right still exists says
  * the assignment alone. */
-@ns("a2a") @requires(RightsRequest)
+@ns("a2a") @notClonable @requires(RightsRequest)
 export class Decision {
   @indexed result!: Enum<"approved" | "denied" | "withdrawn">;
   decidedAt!: DateTime;
