@@ -24,14 +24,16 @@ export interface Envelope {
   body?: string;
 }
 
-/** An entry of `agents`; `agent` is null for an account an administrator made. */
+/** An entry of `agents`; `agent` is null for an account an administrator made, `account` once the
+ * account of a removed agent was released or deleted. */
 export interface Agent {
   agent: string | null;
   member: string;
-  account: string;
+  account: string | null;
   name: string;
   team: string;
   removed: boolean;
+  released: boolean;
   active: boolean;
   deactivatedBy?: string | null;
   sponsor: { account: string; member: string | null; name: string | null } | null;
@@ -42,7 +44,7 @@ export interface Agent {
   tokens?: number | null;
   tokenExpires?: string | null;
   lastUsed?: string | null;
-  may: { issueCode: boolean; removeAgent: boolean; transferSponsor: boolean };
+  may: { issueCode: boolean; removeAgent: boolean; transferSponsor: boolean; releaseAccount: boolean };
 }
 
 /** An entry of `requests`. */
@@ -168,8 +170,10 @@ export class A2aElement extends I3cmElement {
     }
   }
 
-  /** What stands at an agent beside its name: removed, or its account switched off and by whom. */
+  /** What stands at an agent beside its name: its account released, removed, or its account switched off
+   * and by whom. */
   protected marks(a: Agent): string {
+    if (a.released) return this.t("a2a-ui-released");
     if (a.removed) return this.t("a2a-ui-removed");
     return a.active ? "" : this.t("a2a-ui-switched-off", { by: this.t(`a2a-ui-by-${a.deactivatedBy || "admin"}`) });
   }

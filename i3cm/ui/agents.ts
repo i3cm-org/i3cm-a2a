@@ -71,7 +71,7 @@ class Agents extends A2aElement {
     const more = el("div", {});
     const box = el("section", { class: "a2a-agent" },
       el("h3", {}, el("a", { href: objectHref(id) }, a.name), ` · ${this.teams.get(a.team) ?? a.team}`, marks ? ` · ${marks}` : ""),
-      this.access(a));
+      a.released ? null : this.access(a));
     const tools = el("div", { class: "a2a-tools" }, this.button("a2a-ui-mail", () => this.mail(a, more)));
     if (a.may.removeAgent) {
       tools.append(this.button("a2a-ui-remove", async () => {
@@ -84,7 +84,8 @@ class Agents extends A2aElement {
       box.append(el("details", {}, el("summary", {}, this.t("a2a-ui-issue-code")),
         el("p", {}, this.t("a2a-ui-issue-code-hint")), this.commandBox("issueCode", { agent: id })));
     }
-    const requests = await this.all<RightsRequest>("requests", { agent: id });
+    // the requests of an agent without its account are nobody's but an administrator's
+    const requests = a.released ? [] : await this.all<RightsRequest>("requests", { agent: id });
     if (requests.length > 0) {
       box.append(el("h4", {}, this.t("a2a-ui-requests")), el("ul", {}, ...await Promise.all(requests.map((r) => this.request(r)))));
     }

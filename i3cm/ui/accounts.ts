@@ -1,6 +1,6 @@
 // The page "Agent accounts" (a2a/accounts), for tenant administrators: every agent of the module with
-// its sponsor, its access and its rights. An administrator ends rights here and removes agents;
-// passing an agent to another sponsor runs on a command line only.
+// its sponsor, its access and its rights. An administrator ends rights here, removes agents and releases
+// the accounts of removed ones; passing an agent to another sponsor runs on a command line only.
 import { el, objectHref } from "@i3cm/ui";
 import { A2aElement, type Agent, type RightsRequest } from "./common.ts";
 
@@ -20,6 +20,8 @@ const LIMIT = 50;
 class Accounts extends A2aElement {
   private loaded = false;
   private shown: Agent[] = [];
+  /** The accounts released on this page, by agent: the module does not know them any more. */
+  private released = new Map<string, string>();
 
   override update(): void {
     if (!this.loaded) {
@@ -56,18 +58,33 @@ class Accounts extends A2aElement {
       return box;
     }
     const id = a.agent;
+    if (a.released || !a.account) {
+      const account = this.released.get(id);
+      if (account) box.append(el("p", {}, el("a", { href: objectHref(account) }, this.t("a2a-ui-delete-account"))));
+      return box;
+    }
+    const account = a.account;
     const sponsor = a.sponsor ? (a.sponsor.name ?? a.sponsor.account) : this.t("a2a-ui-no-sponsor");
     box.append(el("p", {}, `${this.t("a2a-ui-sponsor")}: ${sponsor}`), this.access(a));
     if (!a.removed && !a.active && (a.deactivatedBy === "sponsor" || a.deactivatedBy === "admin")) {
-      box.append(el("p", {}, el("a", { href: objectHref(a.account) }, this.t("a2a-ui-open-account"))));
+      box.append(el("p", {}, el("a", { href: objectHref(account) }, this.t("a2a-ui-open-account"))));
     }
     if (a.removed) box.append(el("p", {}, this.t("a2a-ui-removed-rights")));
     const rights = el("div", {});
-    const tools = el("div", { class: "a2a-tools" }, this.button("a2a-ui-rights", () => this.rights(a, rights)));
+    const tools = el("div", { class: "a2a-tools" }, this.button("a2a-ui-rights", () => this.rights(a, account, rights)));
     if (a.may.removeAgent) {
       tools.append(this.button("a2a-ui-remove", async () => {
         if (!confirm(this.t("a2a-ui-remove-confirm", { name: a.name }))) return;
         await this.act(() => this.op("removeAgent", { agent: id }), () => this.reload());
+      }));
+    }
+    if (a.may.releaseAccount) {
+      tools.append(this.button("a2a-ui-release", async () => {
+        if (!confirm(this.t("a2a-ui-release-confirm", { name: a.name, login: await this.login(account) }))) return;
+        await this.act(async () => {
+          const r = await this.op<{ account: string }>("releaseAccount", { account });
+          this.released.set(id, r.account);
+        }, () => this.reload());
       }));
     }
     box.append(tools, rights);
@@ -79,11 +96,21 @@ class Accounts extends A2aElement {
     return box;
   }
 
+  /** The login of an account, or its id when it cannot be read: the command line takes both. */
+  private async login(account: string): Promise<string> {
+    try {
+      const o = (await (await this.api(`/v1/objects/${encodeURIComponent(account)}`)).json()) as { parts: { attributes: Record<string, unknown> }[] };
+      return String(o.parts.map((p) => p.attributes.login).find((l) => l) ?? account);
+    } catch {
+      return account;
+    }
+  }
+
   /** The rights of an agent's account. What a request gave ends with the module's operation, any
    * other assignment with the kernel's; the module's own keep the agent working and stay. */
-  private async rights(a: Agent, into: HTMLElement): Promise<void> {
+  private async rights(a: Agent, account: string, into: HTMLElement): Promise<void> {
     try {
-      const r = await this.api(`/v1/assignments?carrier=${encodeURIComponent(a.account)}`);
+      const r = await this.api(`/v1/assignments?carrier=${encodeURIComponent(account)}`);
       const held = (await r.json()) as Assignment[];
       const approved = await this.all<RightsRequest>("requests", { agent: a.agent, state: "approved" });
       const from = new Map(approved.map((x) => [x.assignmentId, x.request]));
@@ -97,7 +124,7 @@ class Accounts extends A2aElement {
         const end = () => request
           ? this.op("revokeRights", { request })
           : this.api(`/v1/assignments/${encodeURIComponent(h.id)}`, { method: "DELETE" });
-        item.append(this.button("a2a-ui-revoke", () => this.act(end, () => this.rights(a, into))));
+        item.append(this.button("a2a-ui-revoke", () => this.act(end, () => this.rights(a, account, into))));
         return item;
       }));
       into.replaceChildren(items.length > 0 ? el("ul", {}, ...items) : el("p", {}, this.t("a2a-ui-no-rights")));
