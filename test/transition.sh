@@ -30,11 +30,11 @@
 #    agent comes, and its request for rights fails and writes nothing (test/transition.py old-tasks);
 # 4. the same with the tasks module it needs: the request goes (test/transition.py finished).
 #
-# from-0.3 (case 96): a tenant that runs the module 0.3.0 on kernel 0.13, with an agent, mail and a
-# delivery that carries a task of somebody else.
+# from-0.3 (case 96): a tenant that runs the module 0.3.0 on kernel 0.13 with tasks 0.7, with an agent,
+# its open request, mail and a delivery that carries a task of somebody else.
 # 1. the stock with the module 0.3.0 (test/transition.py agents; needs OUT/prev of prebuild.sh);
-# 2. the module 0.4 on the same kernel: nothing of the stock has changed, and the members there send
-#    and answer cards (test/transition.py cards).
+# 2. the module 0.4 and tasks 0.8 on the same kernel: nothing of the stock has changed, the request is
+#    decided, and the members there send and answer cards (test/transition.py cards).
 #
 # Each run needs a database of its own. Needs python3, curl and, but for from-0.2 and from-0.3, psql (see
 # test/lib.sh), and docker unless DATABASE_URL names an empty database for this test.
@@ -86,7 +86,7 @@ if [ $way = from-0.2 ] || [ $way = from-0.3 ]; then
   }
   if [ $way = from-0.3 ]; then
     [ -f "$pre/prev/a2a.wasm" ] || { echo "$pre/prev is missing: run test/prebuild.sh with PREV_SHA256" >&2; exit 2; }
-    install "$pre/prev/catalog.json" "$pre/prev/a2a.wasm" "$pre/tasks.wasm"
+    install "$pre/prev/catalog.json" "$pre/prev/a2a.wasm" "$pre/prev/tasks.wasm"
     "$new" init-tenant it > "$work/tenant.json"
     step "$new" server-prev.log agents "$url" "$work/tenant.json" "$work/state.json"
     install "$pre/new/catalog.json" "$pre/a2a.wasm" "$pre/tasks.wasm"

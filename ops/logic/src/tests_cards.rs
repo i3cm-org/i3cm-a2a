@@ -172,13 +172,39 @@ fn a_card_lies_with_its_questions_in_both_mailboxes_and_is_a_task_of_the_person(
         assert!(!w.reads(&h.c.bob, q) && !w.reads(&h.c.carol, q));
     }
     let task = &w.objs[&d];
-    assert_eq!(task.types, ["a2a:Delivery", TASK]);
+    assert_eq!(task.types, ["a2a:Delivery", TASK, KEPT_BY_TASKS[0]]);
     assert_eq!(task.attrs["state"], "open");
     assert_eq!(task.attrs["status"], "open");
     assert_eq!(task.attrs["role"], MAILBOX);
     assert_eq!(task.attrs["subject"], "Discount");
     assert_eq!(w.targets(&d, "assignees"), std::slice::from_ref(&h.c.alice));
     assert!(!w.reads(&h.account, &d) && !w.reads(&h.c.carol, &d));
+}
+
+/// The asker reads nothing of the delivery its card makes. `tasks` before 0.8 checks a new task at the end of
+/// the operation as the account that called it, and so refuses every card with questions; later versions
+/// check as their own account, and keep a mark at the task.
+#[test]
+fn a_card_with_questions_needs_a_tasks_that_checks_as_its_own_account() {
+    let h = desk();
+    h.c.w.borrow_mut().old_tasks = true;
+    h.no(
+        &h.account,
+        send_card,
+        asking(&h, "alice", 1),
+        "object.not_found",
+    );
+    h.card(telling(&h, "alice"));
+    // the agent reads its own request
+    let p = json!({ "profile": "files:reader", "roomId": h.files });
+    h.ok(&h.account, requests::request_rights, p);
+    h.c.w.borrow_mut().old_tasks = false;
+
+    let id = h.card(asking(&h, "alice", 1));
+    let d = h.delivery(&id);
+    assert!(h.has(&d, KEPT_BY_TASKS[0]));
+    h.ok(&h.account, withdraw_card, json!({ "card": id }));
+    assert!(!h.has(&d, TASK) && !h.has(&d, KEPT_BY_TASKS[0]));
 }
 
 #[test]
@@ -1417,6 +1443,17 @@ fn nobody_writes_past_the_operations() {
     refusal(ask(&h.admin, off(&ordinary, DELIVERY)), "a2a.read_only");
     ask(&h.admin, off(&ordinary, TASK)).unwrap();
     ask(&carrier, off(&d, TASK)).unwrap();
+    // what `tasks` keeps at a task passes, there alone; whether somebody may write it, the rights say
+    for t in KEPT_BY_TASKS {
+        for on in ["attach", "detach"] {
+            let p = |of: &str| json!({ "on": on, "type": of, "id": d, "typeName": t });
+            ask("tasks", p(DELIVERY)).unwrap();
+            ask("tasks", p(requests::REQUEST)).unwrap();
+            refusal(ask("tasks", p("a2a:Agent")), "a2a.read_only");
+        }
+        let freeze = json!({ "on": "freeze", "type": DELIVERY, "id": d, "typeName": t });
+        refusal(ask("tasks", freeze), "a2a.read_only");
+    }
     for (on, t) in [
         ("attach", DELIVERY),
         ("freeze", DELIVERY),

@@ -112,7 +112,15 @@ pub struct World {
     pub changed: BTreeMap<String, Change>,
     /// The objects the running operation has given a new version.
     pub locked: BTreeSet<String>,
+    /// The module `tasks` before 0.8: it keeps no mark on open tasks and checks a task at the end of the
+    /// operation with the rights of the account that called it (see [`finish`]).
+    pub old_tasks: bool,
 }
+
+/// The account of the module `tasks`.
+pub const TASKS: &str = "tasks-system";
+const TASK: &str = "tasks:Task";
+const OPEN: &str = "tasks:Open";
 
 /// The opposite end of a reference, seen from its target.
 fn reverse(reference: &str) -> &'static str {
@@ -241,6 +249,7 @@ fn attributes_of(t: &str) -> &'static [&'static str] {
         "tasks:Task" => &["subject", "status", "role", "due", "escalatedAt"],
         "a2a:Decision" => &["result", "decidedAt", "reason", "assignmentId"],
         "tasks:Deadline" => &["direction"],
+        OPEN | "tasks:Escalation" => &[],
         "a2a:Card" => &["key", "kind", "topics", "rank"],
         other => panic!("type not attached in the simulation: {other}"),
     }
@@ -627,6 +636,17 @@ impl World {
     /// What the module's before-hook and the kernel's rights refuse at the module's types and at
     /// assignments; the task part of a request is open to others.
     fn refuse(&self, by: &str, op: &str, t: &str, id: &str) -> Result<(), String> {
+        if matches!(op, "attach" | "detach") && crate::KEPT_BY_TASKS.contains(&t) {
+            let let_through = ["a2a:Delivery", "a2a:RightsRequest", "a2a:Agent"]
+                .iter()
+                .filter(|of| self.is(id, of))
+                .all(|of| crate::marks_a_task(&json!({ "on": op, "type": of, "typeName": t })));
+            return match (let_through, by == TASKS) {
+                (false, _) => Err(err("a2a.read_only")),
+                (_, false) => Err(err("rights.denied")),
+                _ => Ok(()),
+            };
+        }
         // a hook that `module.ts` does not declare refuses nothing
         let at_object = |on: &str| {
             let types = self.objs.get(id).map(|o| o.types.as_slice());
@@ -679,6 +699,32 @@ impl World {
             return Err(err("tasks.status_reserved"));
         }
         Ok(())
+    }
+
+    /// What the module `tasks` does after each step at a task: it keeps its mark on it while it is open
+    /// or has a role, and takes the mark off with the task.
+    fn mark(&mut self, id: &str, written: &mut BTreeSet<String>) -> Result<(), String> {
+        let Some(o) = self.objs.get(id).filter(|_| !self.old_tasks) else {
+            return Ok(());
+        };
+        let closed = matches!(
+            o.attrs.get("status").and_then(Value::as_str),
+            Some("done" | "cancelled")
+        );
+        let wanted = self.is(id, TASK) && (!closed || o.attrs.contains_key("role"));
+        let op = match (wanted, self.is(id, OPEN)) {
+            (true, false) => "attach",
+            (false, true) => "detach",
+            _ => return Ok(()),
+        };
+        let ops = json!([{ "op": op, "id": id, "type": OPEN }]);
+        self.apply_ops(
+            TASKS,
+            &ops,
+            &mut BTreeMap::new(),
+            &mut BTreeMap::new(),
+            written,
+        )
     }
 
     fn apply_ops(
@@ -734,6 +780,7 @@ impl World {
                         self.to_freeze.insert(id.clone());
                     }
                     self.wrote(by, &id, "create", written);
+                    self.mark(&id, written)?;
                     if let Some(r) = op.get("ref").and_then(Value::as_str) {
                         if local.contains_key(r) {
                             return Err(err("order.duplicate_ref"));
@@ -768,6 +815,7 @@ impl World {
                         }
                     }
                     self.wrote(by, &id, "update", written);
+                    self.mark(&id, written)?;
                 }
                 "attach" => {
                     let id = self.resolve(local, &s("id"));
@@ -787,6 +835,7 @@ impl World {
                         .extend(op["values"].as_object().cloned().unwrap_or_default());
                     self.wrote(by, &id, "attach", written);
                     self.changed.get_mut(&id).unwrap().attached.insert(t);
+                    self.mark(&id, written)?;
                 }
                 "detach" => {
                     let id = self.resolve(local, &s("id"));
@@ -815,6 +864,7 @@ impl World {
                     }
                     self.wrote(by, &id, "detach", written);
                     self.changed.get_mut(&id).unwrap().detached.insert(t);
+                    self.mark(&id, written)?;
                 }
                 "text" => {
                     let id = self.resolve(local, &s("id"));
@@ -1117,11 +1167,25 @@ fn hooked(t: &str, on: &str) -> bool {
 /// Ends an operation as the kernel does: an error of an order or host function the module caught
 /// still refuses it, then the transaction hook checks the end state, then it is committed. The
 /// types and kinds are those `module.ts` declares.
+///
+/// Before that, the hooks of the phase `commit` run, and other than the transaction hooks they run as the
+/// account that called the operation, whoever wrote the object. `tasks` before 0.8 has one that reads each
+/// task written: it refuses a task the caller reads nothing of.
 pub fn finish(w: &RefCell<World>) -> Result<(), String> {
     if let Some(e) = &w.borrow().failed {
         return Err(e.clone());
     }
     let changed = w.borrow().changed.clone();
+    if w.borrow().old_tasks {
+        let w = w.borrow();
+        for (id, c) in changed.iter().filter(|(_, c)| !c.deleted) {
+            let task = w.is(id, TASK) || c.detached.contains(TASK);
+            let written = ["create", "update", "attach"];
+            if task && written.iter().any(|k| c.kinds.contains(k)) && !w.reads(&w.requester, id) {
+                return Err(err("object.not_found"));
+            }
+        }
+    }
     let sys = Handle {
         w,
         me: w.borrow().carrier.clone(),

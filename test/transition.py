@@ -229,15 +229,20 @@ def expect_reads(st, when):
 
 
 def unchanged(st, case):
-    """The upgrade wrote to no object of the stock and gave no new right."""
+    """The upgrade wrote to no object of the stock and gave no new right. `tasks` 0.8 puts its mark on the
+    tasks that are open, and changes nothing else at them."""
     # `rooms` and `parts` in any order; what a newer kernel adds to an answer is no change
-    def essence(o):
-        return {"version": o["_version"], "rooms": sorted(o["rooms"]), "frozen": o["frozen"],
-                "parts": sorted(json.dumps(p, sort_keys=True) for p in o["parts"])}
+    def essence(o, marked):
+        return {"version": None if marked else o["_version"], "rooms": sorted(o["rooms"]), "frozen": o["frozen"],
+                "parts": sorted(json.dumps(p, sort_keys=True) for p in o["parts"] if not (marked and p["type"] == "tasks:Open"))}
+    carries = lambda o, t: any(p["type"] == t for p in o.get("parts", []))
     for i, before in st["objects"].items():
         s, o = call("GET", f"/v1/objects/{i}", ADMIN)
-        if s != 200 or essence(o) != essence(before):
+        marked = carries(before, "tasks:Task") and carries(o, "tasks:Open")
+        if s != 200 or essence(o, marked) != essence(before, marked):
             ok(False, f"{case}: the upgrade changes no object", {"before": before, "after": o})
+        if carries(before, "tasks:Task"):
+            ok(marked, f"{case}: tasks marks the open task at an object of the stock", o)
     ok(True, f"{case}: the upgrade wrote to none of the {len(st['objects'])} objects of the stock")
     now = assigned()
     ours = {i: a for i, a in now.items() if a["profile"].startswith("a2a:") and i not in st["assignments"]}
@@ -591,8 +596,15 @@ if MODE == "cards":
     agent, members = st["agent"], st["members"]
     token = lambda login: st["accounts"][login]["token"]
     detach = [{"op": "detach", "id": st["delivery"], "type": "tasks:Task"}]
+    # since 0.7.0-alpha.12 `tasks` lets only whoever may write the whole object take its task off
     s, r = call("POST", "/v1/orders", token("wes"), {"ops": detach})
-    ok(s == 200, "case 96: the worker takes the task of 0.3 off the delivery", r)
+    ok(s >= 400 and r.get("error_id") in ("tasks.part_reserved", "object.not_found"), "case 96: a worker does not take the task of 0.3 off the delivery", r)
+    s, r = call("POST", "/v1/orders", ADMIN, {"ops": detach})
+    ok(s == 200, "case 96: an administrator does", r)
+    s, r = op(token("pat"), "requests", {"state": "open"})
+    ok(s == 200 and len(r["entries"]) == 1, "case 96: the request of 0.3 waits for its sponsor", r)
+    s, r = op(token("pat"), "decide", {"request": r["entries"][0]["request"], "result": "denied"})
+    ok(s == 200, "case 96: who decides it", r)
     s, r = call("POST", "/v1/orders", token("wes"), {"ops": [
         {"op": "attach", "id": st["delivery"], "type": "tasks:Task", "values": {"subject": "late", "status": "open"}}]})
     ok(s >= 400 and r.get("error_id") == "a2a.read_only", "case 96: and puts none there any more", r)

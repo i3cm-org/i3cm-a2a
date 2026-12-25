@@ -401,6 +401,10 @@ for who, token in (("a worker", WES), ("an administrator", ADMIN)):
     for role in (None, "a2a:sponsor"):
         refused(call("PATCH", f"/v1/objects/{delivery}", token, {"types": {"tasks:Task": {"role": role}}}), "a2a.read_only", f"case 90: {who} does not set its role to {role}")
 ok(types_of(delivery)["tasks:Task"]["role"] == "a2a:mailbox", "case 90: the role stands")
+# the module lets `tasks` put its mark on the task and take it off; nobody else has the right to put it on
+ok("tasks:Open" in types_of(delivery), "case 90: tasks marks the task as open")
+s, r = call("DELETE", f"/v1/objects/{delivery}/types/tasks:Open", ADMIN)
+ok("tasks:Open" in types_of(delivery) and has_task(delivery), "case 90: and puts the mark back when somebody takes it off", r)
 # the tenant administrator holds every right below the root, also to freeze: a caller without that right
 # would be refused by the kernel, before it runs the module's hook
 for what, oid in (("the delivery of a card", delivery), ("another delivery", plain), ("a member", quinn)):
@@ -419,7 +423,7 @@ ok(s == 200 and types_of(delivery)["tasks:Task"].get("escalatedAt"), "case 90: t
 refused(op(WES, "card", {"id": card}), "a2a.unknown_card", "case 90: a worker reads the task, not the card")
 ok(see(QUINN, card)["state"] == "open", "case 90: which still waits")
 done(QUINN, "answer", choose(card, "1"), "case 90: the person answers all the same")
-ok(not has_task(delivery), "case 90: and the task is off with every end")
+ok(not has_task(delivery) and "tasks:Open" not in types_of(delivery), "case 90: and the task is off with every end")
 
 # --- case 91: the boxes
 low, high, info = ask("quinn", rank=10), ask("quinn", 3, rank=80), tell("quinn", rank=20)

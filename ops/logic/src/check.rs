@@ -13,8 +13,8 @@ use crate::cards::{self, ANSWER, ASKS, Card, DELIVERY, INFO};
 use crate::requests::{APPROVED, DECISION, REQUEST, TASK};
 use crate::rooms::SPONSOR;
 use crate::{
-    ACTIVE, Host, LEFT, agents, all_ends, attr, attr_str, error, first_ref, has_type, param_str,
-    refs, requests,
+    ACTIVE, Host, KEPT_BY_TASKS, LEFT, agents, all_ends, attr, attr_str, error, first_ref,
+    has_type, param_str, refs, requests,
 };
 
 /// The refusal: ids only, because the hook's list of changes is not filtered by rights.
@@ -146,8 +146,11 @@ fn request(sys: &dyn Host, id: &str, c: &Value) -> Result<(), String> {
     if decided {
         let approved = attr_str(&r, DECISION, "result") == APPROVED;
         let assigned = attr(&r, DECISION, "assignmentId").is_some_and(|a| !a.is_null());
-        // a decision made in this order was written by the carrier and nobody else
-        let own = param_str(c, "by") == Some(carrier.as_str());
+        // a decision made in this order was written by the carrier and nobody else, but for `tasks`, which
+        // takes its mark off with the task
+        let writers = c.get("by").and_then(Value::as_array).map_or(1, Vec::len);
+        let marks = usize::from(lists(c, "detached", KEPT_BY_TASKS[0]));
+        let own = wrote(c, &carrier) && writers <= 1 + marks;
         if approved != assigned || (lists(c, "attached", DECISION) && !own) {
             return Err(wrong());
         }
@@ -321,7 +324,8 @@ fn answer(
 }
 
 /// A type put onto the delivery of a card or taken off it: only the carrier does, only the task is
-/// ever there, and it is there while a question waits. Other deliveries are left to `guard`.
+/// ever there, and it is there while a question waits. What `tasks` keeps at a task may hang beside it,
+/// and `tasks` writes that itself. Other deliveries are left to `guard`.
 fn delivery(sys: &dyn Host, id: &str, c: &Value) -> Result<(), String> {
     let wrong = || inconsistent("delivery", id);
     let d = sys.get(id).map_err(|_| wrong())?;
@@ -334,8 +338,14 @@ fn delivery(sys: &dyn Host, id: &str, c: &Value) -> Result<(), String> {
         .iter()
         .find(|x| x.id == id)
         .ok_or_else(wrong)?;
-    let foreign = own.types.iter().any(|t| t != DELIVERY && t != TASK);
-    if !wrote(c, &sys.me()) || foreign || !task_fits(sys, &card)? {
+    let kept = |t: &str| KEPT_BY_TASKS.contains(&t);
+    let foreign = (own.types.iter()).any(|t| t != DELIVERY && t != TASK && !(own.task && kept(t)));
+    let marked_only = ["attached", "detached"]
+        .iter()
+        .filter_map(|f| c.get(f).and_then(Value::as_array))
+        .flatten()
+        .all(|t| t.as_str().is_some_and(kept));
+    if !(marked_only || wrote(c, &sys.me())) || foreign || !task_fits(sys, &card)? {
         return Err(wrong());
     }
     Ok(())

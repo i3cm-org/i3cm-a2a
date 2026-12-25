@@ -1470,18 +1470,34 @@ pub fn mark_handled(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Valu
     Ok(json!({ "handled": handled }))
 }
 
+/// Types the module `tasks` itself hangs at an object that carries a task and takes off again: its mark on
+/// open tasks, and the record of an escalation that a later version of it writes. Only the account of
+/// `tasks` has the right to put them on; refused here, no request and no card could carry a task.
+pub const KEPT_BY_TASKS: [&str; 2] = ["tasks:Open", "tasks:Escalation"];
+
+/// Whether `tasks` puts one of its own types onto the object of a task of this module, or takes it off.
+fn marks_a_task(p: &Value) -> bool {
+    matches!(param_str(p, "on"), Some("attach" | "detach"))
+        && matches!(
+            param_str(p, "type"),
+            Some(cards::DELIVERY | requests::REQUEST)
+        )
+        && param_str(p, "typeName").is_some_and(|t| KEPT_BY_TASKS.contains(&t))
+}
+
 /// Before-hook on every write to the module's objects: only the module's carrier writes them. No
 /// object of the marker types `a2a:Founding` and `a2a:Hosting` is ever created and no decision is
 /// ever changed or taken off its request, not even by the carrier. The carrier's update that writes
 /// nothing (`requests::hold`) passes at a decided request: the kernel runs the hooks before it compares
 /// versions, and the caller is to learn that the request changed. An update of nothing but parts of
-/// other modules passes everywhere (`writes_foreign_parts_only`). Others may take the part of another
-/// module off a delivery, but not off that of a card.
+/// other modules passes everywhere (`writes_foreign_parts_only`), and so do the types `tasks` keeps
+/// at a task (`KEPT_BY_TASKS`): the kernel's rights and the hooks of `tasks` decide on them. Others may take
+/// the part of another module off a delivery, but not off that of a card.
 pub fn guard(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Value, String> {
     let on = param_str(p, "on").unwrap_or_default();
     let by_carrier = caller.me() == sys.me();
     // an update runs the hooks of every type of the object, whichever part it writes
-    if on == "update" && writes_foreign_parts_only(p) {
+    if marks_a_task(p) || (on == "update" && writes_foreign_parts_only(p)) {
         return Ok(json!({}));
     }
     let never = match param_str(p, "type").unwrap_or_default() {

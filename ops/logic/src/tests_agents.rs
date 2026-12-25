@@ -22,7 +22,7 @@ pub struct Hosted {
     pub account: String,
     code: String,
     /// A room outside the module where Alice may give rights, and one where she may not.
-    files: String,
+    pub files: String,
     vault: String,
 }
 
