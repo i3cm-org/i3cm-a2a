@@ -138,9 +138,9 @@ export const pages: PageDef[] = [
  * agent or a request or takes one off, whichever module it belongs to; a decision stands, also for
  * the carrier. Nor does anybody attach anything to a delivery or freeze a delivery or a member: a
  * card could not be answered any more. What another module put on the delivery of an ordinary message
- * before may be taken off. What `tasks` itself keeps at a task, its mark `tasks:Open`, passes. The task of a request or a card stays open to others at its own attributes and ends: the
- * escalation of the tasks module writes there. Placing, removing and moving run no hook (see the
- * documentation).
+ * before may be taken off. What `tasks` itself keeps at a task, its mark `tasks:Open`, passes. The task
+ * of a request or a card stays open to others at its own attributes and ends: the escalation of the
+ * tasks module writes there. Placing, removing and moving run no hook (see the documentation).
  *
  * `check` runs at the end of every order that changed such an object, whoever wrote it, and
  * refuses the whole order when the objects do not fit together. */

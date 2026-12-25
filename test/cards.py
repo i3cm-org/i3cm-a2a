@@ -407,8 +407,9 @@ s, r = call("DELETE", f"/v1/objects/{delivery}/types/tasks:Open", ADMIN)
 ok("tasks:Open" in types_of(delivery) and has_task(delivery), "case 90: and puts the mark back when somebody takes it off", r)
 # the tenant administrator holds every right below the root, also to freeze: a caller without that right
 # would be refused by the kernel, before it runs the module's hook
-for what, oid in (("the delivery of a card", delivery), ("another delivery", plain), ("a member", quinn)):
-    refused(order(ADMIN, [{"op": "freeze", "id": oid}]), "a2a.read_only", f"case 90: nobody freezes {what}")
+# the kernel itself refuses, before that hook, where the mark of `tasks` hangs, which is declared @noFreeze
+for what, oid, error_id in (("the delivery of a card", delivery, "object.no_freeze"), ("another delivery", plain, "a2a.read_only"), ("a member", quinn, "a2a.read_only")):
+    refused(order(ADMIN, [{"op": "freeze", "id": oid}]), error_id, f"case 90: nobody freezes {what}")
     ok(not read(oid)["frozen"], f"case 90: {what} stays as it is")
 refused(call("PATCH", f"/v1/objects/{delivery}", ADMIN, {"types": {"a2a:Delivery": {"state": "handled"}}}), "a2a.read_only", "case 90: nobody changes its state")
 for t, values in (("a2a:Card", {"key": "x", "kind": "info", "rank": 0, "topics": []}), ("a2a:CardQuestion", {**question(1), "key": "1", "position": 0}), ("a2a:Answer", {"text": "x"})):
