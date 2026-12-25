@@ -437,6 +437,17 @@ fn a_new_code_ends_the_tokens_and_is_for_the_sponsor_only() {
 }
 
 #[test]
+fn a_sponsor_overtaken_by_a_transfer_gets_no_code_and_no_error_of_the_kernel() {
+    let h = hosted().joined();
+    let ahead = || h.transfer(&h.c.carol);
+    let p = json!({ "agent": h.agent });
+    let r = overtaken(&h.c.w, &h.c.alice, issue_code, p, &ahead);
+    assert_eq!(refusal(r, "a2a.unknown_agent"), json!({ "agent": h.agent }));
+    // the tokens the old sponsor would have ended stay
+    assert_eq!(h.c.w.borrow().accounts[&h.account].tokens, 1);
+}
+
+#[test]
 fn a_switched_off_account_gets_no_code() {
     let h = hosted().joined();
     for by in ["admin", "sponsor"] {

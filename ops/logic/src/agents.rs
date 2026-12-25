@@ -349,7 +349,13 @@ pub fn issue_code(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Value,
         ));
     }
     sys.revoke_tokens(&a.account)?;
-    let code = sys.issue_redeem_code(&a.account, CODE_TTL_MINUTES)?;
+    // the kernel looks at the sponsor again, under its lock: the agent was passed on meanwhile
+    let code = sys
+        .issue_redeem_code(&a.account, CODE_TTL_MINUTES)
+        .map_err(|e| match kernel_error_id(&e).as_deref() {
+            Some("agent.not_sponsor") => unknown_agent(id),
+            _ => e,
+        })?;
     Ok(json!({ "code": code["secret"], "expires": code["expires"] }))
 }
 
