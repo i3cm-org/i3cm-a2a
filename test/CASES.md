@@ -101,7 +101,8 @@ Numbers that are missing are not used by these tests; much of the rest is checke
 | 105 | Releasing an account at the same moment as inviting, deleting or releasing it leaves the old member without it; a new one has it, or has left as well (`ROUNDS`). |
 | 106 | A released account counts among the agents of its sponsor until it is deleted; a task of others that names a released account is left alone. |
 | 109 | Releasing the account of somebody who is still active or invited ends that as `leave` does: the open card loses its task, the asker sees it, the name stays taken, and nobody reads along any more. |
-| 107 | Of other calls at the same moment the loser gets an error of the module, never one of the kernel (`ROUNDS`); a former sponsor holds no code that works after a transfer, and at the end no member that has not left is without an account. |
+| 107 | Of other calls at the same moment the loser gets an error of the module, never one of the kernel (`ROUNDS`); a former sponsor holds no code that works after a transfer. |
+| 110 | When all these calls are through, no member that has not left is without an account. |
 
 ## The gateway (`gateway.py`)
 
