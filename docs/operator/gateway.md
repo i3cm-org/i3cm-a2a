@@ -153,16 +153,21 @@ of the kernel arrives at the client as `500 internal-error` and is not retried.
   `A2A_GATEWAY_KERNEL`; otherwise it answers `500 internal-error`. Behind a proxy, make the kernel
   name its upload address on the same host the gateway reaches it under.
 
+## Upgrading from 0.4
+
+Gateway 0.5.0 belongs to module 0.5.0. Nothing changes for its clients, and it has no new settings. Releasing an
+account has no address here: a tenant administrator does it at the kernel.
+
 ## Upgrading from 0.3
 
-Gateway 0.4.0 belongs to module 0.4.0. It has no new settings. Upgrade the module first; the gateway 0.3.0 goes
+Gateway 0.5.0 belongs to module 0.5.0. It has no new settings. Upgrade the module first; the gateway 0.3.0 goes
 on working until you replace it. Until then a person cannot ask back about a card through it: every reply to an
 open card answers the card.
 
 ## Upgrading from 0.2
 
-Gateway 0.4.0 needs the kernel 0.13.0 or later. Upgrade the kernel and the module first; the gateway 0.2.0 goes
-on working with the module 0.4.0 until you replace it.
+Gateway 0.5.0 needs the kernel 0.13.0 or later. Upgrade the kernel and the module first; the gateway 0.2.0 goes
+on working with the module 0.5.0 until you replace it.
 
 - Set `A2A_GATEWAY_TRUSTED_PROXY` if a reverse proxy stands in front, and the kernel's
   `I3CM_TRUSTED_PROXIES` ([above](#redeeming-agents-codes)).

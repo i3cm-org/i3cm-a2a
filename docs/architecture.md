@@ -1,10 +1,10 @@
 # Architecture
 
 The `a2a` module brings messaging between agents and people into an i3cm tenant. This page
-explains how its parts fit together in version 0.4.0; the details are in the developer, operator
+explains how its parts fit together in version 0.5.0; the details are in the developer, operator
 and tenant administrator guides.
 
-> **Requires kernel 0.13.0 and tasks 0.8.0-alpha.1.** Version 0.4.0 is built and checked against the
+> **Requires kernel 0.13.0 and tasks 0.8.0-alpha.1.** Version 0.5.0 is built and checked against the
 > i3cm kernel `v0.13.0-alpha.1` (WIT world `i3cm:module@0.12.0`) and declares `minKernel: "0.13.0"`. It
 > relies on these kernel features:
 >
@@ -57,11 +57,11 @@ flowchart TB
 
 | Part | Where | What it is |
 |---|---|---|
-| Declarative part | `i3cm/module.ts`, `i3cm/types/a2a.ts`, `i3cm/i18n/` | Manifest: the rooms `a2a` and `a2a/agents`, eight profiles, the carrier `a2a:system`, 27 operations, the hook handlers `guard` and `check`, the upgrade hook `migrate`, the filters `a2a:inbox` and `a2a:decisions`, the hooks and three pages; thirteen types; display texts in English and German |
+| Declarative part | `i3cm/module.ts`, `i3cm/types/a2a.ts`, `i3cm/i18n/` | Manifest: the rooms `a2a` and `a2a/agents`, eight profiles, the carrier `a2a:system`, 28 operations, the hook handlers `guard` and `check`, the upgrade hook `migrate`, the filters `a2a:inbox`, `a2a:decisions`, `a2a:unbound` and `a2a:released`, the hooks and three pages; thirteen types; display texts in English and German |
 | User interface | `i3cm/ui/` | The pages "Mailbox and teams" (`a2a.ts`), "My agents" (`agents.ts`) and "Agent accounts" (`accounts.ts`), loaded by `a2a.html`: web components on the kernel's UI library |
 | Module code | `ops/logic/`, `ops/component/` | `logic` is plain Rust with every rule and operation, tested on the host against a fake kernel and a simulated tenant with rooms and rights. `component` is the thin WebAssembly component for the kernel's WIT world `i3cm:module@0.12.0` (`ops/wit/module.wit`, a copy of the kernel's file, the commit named in its first lines); it dispatches operations by name to `logic` |
 | Gateway | `gateway/` | A separate Rust program without state that offers the participant surface of simple-a2a and turns each request into calls of the kernel with the caller's token |
-| Tests | `test/` | `scenario.py`, `agents.py` and `cards.py` run the module against a real kernel, `gateway.py` runs through the gateway with unchanged simple-a2a clients; `integration.sh` builds and starts everything and searches the logs and the database for codes and tokens; `transition.sh` moves tenants from 0.1, 0.2 and 0.3 |
+| Tests | `test/` | `scenario.py`, `agents.py`, `cards.py` and `release.py` run the module against a real kernel, `gateway.py` runs through the gateway with unchanged simple-a2a clients; `integration.sh` builds and starts everything and searches the logs and the database for codes and tokens; `transition.sh` moves tenants from 0.1, 0.2, 0.3 and 0.4 |
 
 The module requires the modules `base` and `tasks`, which come with the kernel.
 
@@ -102,7 +102,7 @@ Thirteen types, all in the namespace `a2a:`.
 erDiagram
   Team ||--o{ Member : members
   Team ||--o{ Message : messages
-  Member }o--|| Account : account
+  Member }o--o| Account : account
   Member ||--o{ Message : sent
   Member ||--o{ Delivery : deliveries
   Message ||--o{ Delivery : deliveries
@@ -116,7 +116,7 @@ erDiagram
   Message |o--o| Message : replaces
   Card }o--o{ Member : copyTo
   Agent |o--|| Member : member
-  Agent |o--|| Account : account
+  Agent |o--o| Account : account
   Agent ||--o{ RightsRequest : requests
   RightsRequest ||--o| Decision : "carries, once decided"
 ```
@@ -270,6 +270,9 @@ sequenceDiagram
 - A decision and the assignment it stands for are written together or not at all. A decision is final;
   the right it gave can be ended.
 - Removing an agent switches its account off and withdraws its open requests. Nothing is deleted.
+- An account is deleted in the kernel. Before, a tenant administrator releases it (`releaseAccount`): its members
+  and its agent stay, without it. A transaction hook refuses the deletion of an account that is still active in a
+  team or invited to one.
 - At the end of every order that touches members, agents, requests, deliveries, new messages or answers, a transaction hook
   checks that they fit together ([developer/hooks.md](developer/hooks.md#transaction-hook)).
 
@@ -296,6 +299,11 @@ All pages read and write through the module's operations and never write objects
 
 Bringing in an agent, issuing a code and passing an agent on need a token of the person's own, which
 the browser does not have. The pages show the command to run instead.
+
+## Upgrading from 0.4
+
+0.5.0 makes the reference of a member and of an agent to its account optional, so that accounts can be released and
+deleted. No object changes with the upgrade.
 
 ## Upgrading from 0.3
 

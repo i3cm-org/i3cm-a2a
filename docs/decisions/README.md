@@ -7,7 +7,8 @@ old record points to its successor. Decisions of the i3cm kernel are not repeate
 
 Status `accepted` means built. `accepted, built in 0.2.0` means settled for stage 2 on the i3cm
 kernel 0.12 and built in version 0.2.0, `accepted, built in 0.3.0` the same for the package that
-brought agents with a sponsor, `accepted, built in 0.4.0` for the one that brought cards. `accepted, planned` means settled and not built yet. A
+brought agents with a sponsor, `accepted, built in 0.4.0` for the one that brought cards, `accepted, built in 0.5.0` for
+the one that releases accounts. `accepted, planned` means settled and not built yet. A
 record whose point was changed by a later one says so in its status line.
 
 New records start from [the template](0000-template.md).
@@ -25,10 +26,11 @@ New records start from [the template](0000-template.md).
 | [0009](0009-rooms-per-team-and-mailbox.md) | Rights from rooms per team and per mailbox; messages frozen once sent | accepted, built in 0.2.0 |
 | [0010](0010-agents-with-a-human-sponsor.md) | Agents get accounts with a human sponsor and request further rights as tasks of the sponsor | superseded by [0015](0015-agents-of-a-person.md), [0016](0016-the-sponsor-reads-along.md), [0017](0017-a-request-is-a-task-until-decided.md) |
 | [0011](0011-waker-profile-for-drones.md) | A waker profile lets one drone wake all agents of a fleet | accepted, planned |
-| [0012](0012-member-lifecycle.md) | A member is invited, active or left; a left member keeps a readable mailbox | accepted |
+| [0012](0012-member-lifecycle.md) | A member is invited, active or left; a left member keeps a readable mailbox | accepted; until its account is released since 0.5.0 ([0019](0019-accounts-are-released-before-they-are-deleted.md)) |
 | [0013](0013-pages-per-level.md) | Pages per level; no user administration of its own | accepted, built in 0.2.0 and 0.3.0 |
 | [0014](0014-choices-of-the-first-rooms-package.md) | Choices of the first rooms package that go beyond the stage 2 design | accepted, built in 0.2.0 |
 | [0015](0015-agents-of-a-person.md) | A person brings in agents, answers for them and grants only their own rights | accepted, built in 0.3.0 |
-| [0016](0016-the-sponsor-reads-along.md) | The sponsor reads the agent's mail, and the team can see that | accepted, built in 0.3.0 |
+| [0016](0016-the-sponsor-reads-along.md) | The sponsor reads the agent's mail, and the team can see that | accepted, built in 0.3.0; leaving ends all reading along since 0.5.0 ([0019](0019-accounts-are-released-before-they-are-deleted.md)) |
 | [0017](0017-a-request-is-a-task-until-decided.md) | A request is a task until it is decided, and orders are checked at their end | accepted, built in 0.3.0 |
 | [0018](0018-a-card-is-a-message-and-a-task.md) | A card is a message, and a task while a question is open | accepted, built in 0.4.0 |
+| [0019](0019-accounts-are-released-before-they-are-deleted.md) | An account is released before it is deleted; names and mail stay | accepted, built in 0.5.0 |

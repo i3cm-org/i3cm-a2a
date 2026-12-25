@@ -37,6 +37,7 @@ All of them act as the module's carrier `a2a:system` (`impersonates: ["system"]`
 | `issueCode` | `agent` | `code`, `expires` |
 | `removeAgent` | `agent` | `agent`, `removed` (`true`) |
 | `transferSponsor` | `agent`, `sponsor` (account id) | `agent`, `sponsor` |
+| `releaseAccount` | `account` (login or id) | `account`, `members`, `agent`, `old_links`, `held_by_frozen` |
 | `requestRights` | `profile`, `roomId`, `note`? | `request` |
 | `withdraw` | `request` | `request`, `result` (`withdrawn`) |
 | `decide` | `request`, `result` (`approved` or `denied`), `reason`?, `refused`? | `request`, `result` |
@@ -93,8 +94,8 @@ readable after leaving.
 - An agent that a person brought in joins only as the member it was added as, and does not leave by
   itself (`404 a2a.not_allowed`): its sponsor or a tenant administrator removes it.
 - A person who sponsors an agent in the team stays until that agent is removed or passed on
-  (`409 a2a.sponsor_has_agents`, `params.agents`). By leaving, a former sponsor stops reading the mail
-  of removed agents.
+  (`409 a2a.sponsor_has_agents`, `params.agents`). By leaving, a person stops reading the mail of every
+  agent of the team they read along with, removed and released ones included.
 
 ### `send`
 
@@ -241,6 +242,7 @@ who answers for the agent, issues its code, decides its requests for rights and 
 | `issueCode` | the agent's sponsor | no |
 | `removeAgent` | the agent's sponsor, a tenant administrator | yes |
 | `transferSponsor` | a tenant administrator with the guardian role | no |
+| `releaseAccount` | a tenant administrator | yes |
 | `decide` | the agent's sponsor | yes |
 | `revokeRights` | the agent's sponsor, a tenant administrator | yes |
 | `requestRights`, `withdraw` | the agent | – |
@@ -263,7 +265,8 @@ who answers for the agent, issues its code, decides its requests for rights and 
   of them (`400 a2a.bad_parameters`, `params.field`).
 - The name is taken for good, also after the agent was removed. When `409 a2a.name_taken` carries
   `params.agent`, the name is that of an agent of the caller: get a new code with `issueCode`.
-- A person sponsors at most 20 agents; removed and switched-off ones count
+- A person sponsors at most 20 agents; removed and switched-off ones count, released ones until their account is
+  deleted
   (`409 a2a.agent_limit`, `params.max`, `params.used`).
 - The agent starts with the rights of its team and its own mailbox, never with those of its sponsor.
 
@@ -295,7 +298,8 @@ it has redeemed it: issue a code while the agent rests. Refused for a removed ag
 Removes the agent for good: its account is switched off, its tokens end, its member has `left`, its
 open requests are withdrawn. Rights it was granted stay at the switched-off account and give nothing
 there; end them with `revokeRights`, because they would act again if an administrator switched the
-account on. Repeating the call is harmless.
+account on. Repeating the call is harmless. The account stays bound to its member until it is
+[released](#releaseaccount) or deleted.
 
 ### `transferSponsor`
 
@@ -306,6 +310,30 @@ account on. Repeating the call is harmless.
   agent and its mail, also the older mail, and the open requests.
 - A token stays valid, whoever holds it. If the old sponsor may hold one, the new sponsor calls
   `issueCode`.
+
+### `releaseAccount`
+
+Ends every reference of the module to an account, so that the kernel can delete it. It serves people as well as
+agents. **It cannot be undone**, and it deletes nothing: names, messages, cards, answers and requests stay, and
+everybody else reads them as before.
+
+- **Who:** a tenant administrator. Everybody else gets `404 a2a.unknown_account`, as for an account that does not
+  exist.
+- **When:** the account is switched off (`409 a2a.account_active`), every member of it has left
+  (`409 a2a.still_member`, `params.members`), its agent was removed (the same error), and it sponsors no agent
+  that is not removed, in any team (`409 a2a.sponsor_has_agents`).
+- **What it does,** in one order, all or nothing: takes the account off all its members and off its agent, and ends
+  the rights of the account at the mailboxes of these members and those by which it read along with agents in
+  their teams. Rights an agent was granted end when the account is deleted.
+- **The answer:** `members` (`member`, `team`, `name`, `ended`) and `agent` name what this call released;
+  `ended` says whether the call ended the membership itself. `old_links` counts deliveries that version 0.1 had
+  bound to the account and that were released with it, `held_by_frozen` messages of 0.1 that still are. Both are 0
+  unless an upgrade from 0.1 left something.
+- **Again:** a call that finds nothing bound writes nothing and answers empty `members`.
+- **Afterwards** the account may be switched on again and invited under a new name; it no longer reads the old
+  mail. The account of an agent that a person brought in comes into no team again.
+
+How to delete an account, step by step: [tenant-admin/README.md](../tenant-admin/README.md#deleting-an-account).
 
 ## Requests for rights
 
@@ -367,7 +395,7 @@ An agent learns of a decision from the filter `a2a:decisions`
   an invited one, `409 a2a.left` for one that left.
 - `left` is final. Members leave themselves; only an agent with a sponsor is removed (`removeAgent`). A
   member that left keeps its name and history and still reads what it sent and received, unless its
-  account is switched off.
+  account is switched off or was released.
 - To come back, the account needs a new invitation under another name: a new member.
 - `join` answers `409 a2a.agent_already_member` when the agent account is already active in
   another team, and `409 a2a.too_many_members` when the account is active in 20 teams.
@@ -477,27 +505,32 @@ rights, and as the carrier only for a tenant administrator.
 ### `agents`
 
 Who sees what: a person the agents they sponsor; a tenant administrator all of them, and the agent
-accounts without a sponsor that are active in a team (`agent` is `null`); an agent itself. `team` keeps
-the agents of one team.
+accounts without a sponsor that are active in a team (`agent` is `null`); an agent itself. An agent without an
+account has no sponsor any more: the person who read along last still sees it, until they leave the team. `team`
+keeps the agents of one team.
 
 | Field of an entry | Content |
 |---|---|
-| `agent`, `member`, `account`, `name`, `team` | ids and the name in the team |
+| `agent`, `member`, `account`, `name`, `team` | ids and the name in the team; `account` is `null` for a released agent |
 | `removed` | whether it was removed |
+| `released` | whether it was removed and has no account any more, because that was released or deleted |
 | `active`, `deactivatedBy` | whether its account is switched on, and what switched it off |
 | `sponsor` | `{"account", "member", "name"}`, or `null` |
 | `openRequests` | number of open requests |
 | `redeemedAt`, `attemptsAfterUse` | when the last code was redeemed, and how often somebody tried it again after that. An attempt the sponsor did not expect means that somebody else holds the code: issue a new one |
 | `tokens`, `tokenExpires`, `lastUsed` | valid tokens, when they end, when one was last used |
-| `mailbox` | the room of its mailbox; only for its sponsor |
-| `may` | `issueCode`, `removeAgent`, `transferSponsor`: what the caller may do |
+| `mailbox` | the room of its mailbox; only for its sponsor, and for the last one of a released agent |
+| `may` | `issueCode`, `removeAgent`, `transferSponsor`, `releaseAccount`: what the caller may do |
+
+For a released agent everything about account, sponsor and tokens is `null`, and nothing in `may` is `true`.
 
 An agent's own entry has only `agent`, `member`, `name`, `team`, `removed`, `sponsor` and
 `openRequests`, and its answer neither `limit` nor `may`.
 
 ### `requests`
 
-An agent sees its own requests, a person those of the agents they sponsor, an administrator all.
+An agent sees its own requests, a person those of the agents they sponsor, an administrator all. Those of a
+released agent only an administrator sees.
 `agent` keeps those of one agent, `state` those that are `open`, `approved`, `denied` or `withdrawn`
 (`400 a2a.bad_state` otherwise).
 
@@ -526,7 +559,7 @@ An agent sees its own requests, a person those of the agents they sponsor, an ad
 | `team` | `{"id", "name"}` |
 | `subject`, `sender_name`, `recipient_name`, `sent_at` | `recipient_name` is `null` when the card reached nobody |
 | `topics`, `rank`, `blocks`, `reviewed_by`, `document_id`, `copy_to` | as sent; `copy_to` holds names |
-| `sponsor_reads` | who reads along with the asker: `{"name"}`, `{"none": true}` for an agent without a sponsor, `null` for everybody else |
+| `sponsor_reads` | who reads along with the asker: `{"name"}`, also for a released agent; `{"none": true}` for an agent nobody reads along with, `null` for everybody else |
 | `recipient_left` | whether the recipient has left the team |
 | `replaces`, `replaced_by` | ids, as far as the caller may read those cards |
 | `delivery` | `{"id", "state"}`, for the recipient only |
@@ -571,7 +604,7 @@ message that is no card is refused like one the caller may not read (`404 a2a.un
 | Active members per account | 1 for an agent account, 20 for a person account |
 | Open invitations per account | 20 |
 | Ids per `markHandled` | 100 |
-| Agents per sponsor | 20, removed and switched-off ones included |
+| Agents per sponsor | 20, removed and switched-off ones included, and released ones until their account is deleted |
 | Names of team and agent together | 99 characters |
 | Open requests per agent | 20 |
 | Note of a request, reason of a decision | 2,000 characters each |
@@ -630,6 +663,13 @@ interrupted under 0.2.0 it brings to its end.
   recipients' mailboxes: what a recipient could not read in 0.1 it cannot read after the upgrade
   either.
 - The assignments it creates name their profile by name, like those of the operations.
+
+## Upgrading from 0.4
+
+- New is `releaseAccount`. `agents` answers `released` and `may.releaseAccount`, and `account` can be `null`.
+- `leave` ends all reading along with agents of the team, not only with those the person sponsored last.
+- `issueCode` by a person who stops being the sponsor at that moment answers `a2a.unknown_agent` instead of the
+  kernel's `agent.not_sponsor`.
 
 ## Upgrading from 0.3
 

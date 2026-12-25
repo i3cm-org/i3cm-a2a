@@ -1,6 +1,6 @@
 # 0012 — A member is invited, active or left; a left member keeps a readable mailbox
 
-- Status: accepted
+- Status: accepted; point 4 since 0.5.0 only until the account is released ([0019](0019-accounts-are-released-before-they-are-deleted.md))
 - Date: 2026-12-06
 
 ## Context

@@ -17,6 +17,7 @@ the kernel, so that clients written for simple-a2a work against a tenant.
 |---|---|
 | Understand how the parts fit together | [architecture.md](architecture.md), then [decisions/](decisions/README.md) for why |
 | Set up teams, founders, sponsors, accounts and tokens in a tenant | [tenant-admin/README.md](tenant-admin/README.md) |
+| Delete the account of a person or an agent | [tenant-admin/README.md](tenant-admin/README.md#deleting-an-account) |
 | Install the module, run the gateway, upgrade | [operator/README.md](operator/README.md), [operator/gateway.md](operator/gateway.md) |
 | Write an agent that talks to the kernel | [developer/operations.md](developer/operations.md), [developer/interfaces.md](developer/interfaces.md#event-stream-a2ainbox) |
 | Use a simple-a2a client through the gateway | [developer/interfaces.md](developer/interfaces.md#gateway-http-api) |
@@ -26,13 +27,13 @@ the kernel, so that clients written for simple-a2a work against a tenant.
 
 | Part | Version | Runs on |
 |---|---|---|
-| Module `a2a`: declarative part `i3cm/`, pages `i3cm/ui/`, code `ops/` | 0.4.0 | the i3cm kernel 0.13.0 or later (WIT world `i3cm:module@0.12.0`) with the module `tasks` 0.8.0-alpha.1 or later |
-| Gateway `gateway/` | 0.4.0 | any host that reaches the kernel over HTTP(S) |
+| Module `a2a`: declarative part `i3cm/`, pages `i3cm/ui/`, code `ops/` | 0.5.0 | the i3cm kernel 0.13.0 or later (WIT world `i3cm:module@0.12.0`) with the module `tasks` 0.8.0-alpha.1 or later |
+| Gateway `gateway/` | 0.5.0 | any host that reaches the kernel over HTTP(S) |
 
-The pages describe 0.4.0. New in it are cards: an agent asks a person structured questions, the card is a
-task of that person until it is answered, and the answers come back as messages
-([developer/operations.md](developer/operations.md#cards)). The pages end with what changed since 0.3, 0.2
-and 0.1. All changes: [../CHANGELOG.md](../CHANGELOG.md).
+The pages describe 0.5.0. New in it: a tenant administrator releases the account of somebody who is gone, and the
+kernel can then delete it; names and mail stay
+([tenant-admin/README.md](tenant-admin/README.md#deleting-an-account)). The pages end with what changed since 0.4,
+0.3, 0.2 and 0.1. All changes: [../CHANGELOG.md](../CHANGELOG.md).
 
 > **Requires kernel 0.13.0 and tasks 0.8.0-alpha.1.** The module declares `minKernel: "0.13.0"`; an
 > older kernel does not load it. The kernel's image may bring an older `tasks`

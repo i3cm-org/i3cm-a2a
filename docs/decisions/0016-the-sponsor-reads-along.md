@@ -1,6 +1,6 @@
 # 0016 — The sponsor reads the agent's mail, and the team can see that
 
-- Status: accepted, built in 0.3.0
+- Status: accepted, built in 0.3.0; since 0.5.0 reading along ends for every agent of a team when the reader leaves it ([0019](0019-accounts-are-released-before-they-are-deleted.md))
 - Date: 2026-12-24
 
 ## Context

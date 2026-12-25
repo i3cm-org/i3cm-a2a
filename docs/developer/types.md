@@ -25,7 +25,7 @@ Opposite ends: `members` (from `Member.team`), `messages` (from `Message.team`).
 
 ## `a2a:Member`
 
-One name in one team, bound to one account of the kernel.
+One name in one team, bound to one account of the kernel until that account is released or deleted.
 
 | Attribute | Type | Notes |
 |---|---|---|
@@ -37,7 +37,7 @@ One name in one team, bound to one account of the kernel.
 | `selfImage` | `string`, optional | kept by the member itself (`setSelfImage`) |
 | `team` | `Ref<Team, "members">` | |
 | `teamName` | `string` | the team's name, kept with the member because a member that is invited or has left does not read the team |
-| `account` | `Ref<Account, "a2aMembers">` | `base:AgentAccount` or `base:PersonAccount`; never rebound |
+| `account` | `Ref<Account, "a2aMembers">`, optional | `base:AgentAccount` or `base:PersonAccount`; never rebound. Missing only once the member has `left` and its account was released ([operations.md](operations.md#releaseaccount)) or deleted; earlier versions of the member still name it |
 
 Opposite ends: `sent` (from `Message.sender`), `deliveries` (from `Delivery.recipient`), `agent` (from
 `Agent.member`), `cardCopies` (from `Card.copyTo`).
@@ -169,7 +169,7 @@ is switched off and who sponsors it says the kernel.
 | Attribute | Type | Notes |
 |---|---|---|
 | `member` | `Ref<Member, "agent", "0..1">` | |
-| `account` | `Ref<AgentAccount, "a2aAgent", "0..1">` | made by the kernel for the module, with its sponsor |
+| `account` | `Ref<AgentAccount, "a2aAgent", "0..1">`, optional | made by the kernel for the module, with its sponsor. Missing once the agent was removed and its account released or deleted, together with that of the member |
 
 Opposite end: `requests` (from `RightsRequest.agent`).
 
@@ -201,6 +201,22 @@ The decision on a request, attached to it once and never changed (`@requires(Rig
 
 `i3cm/i18n/en.ftl` and `de.ftl` name the types, their objects (`Team { $name }`,
 `Delivery ({ $state })`, …) and the enum values.
+
+## Filters
+
+| Filter | Holds | For |
+|---|---|---|
+| `a2a:inbox` | deliveries not yet handled | everybody who waits for mail |
+| `a2a:decisions` | requests that were approved or denied | the agent that waits for a decision |
+| `a2a:released` | agents without an account | the module: `agents` lists them for administrators |
+| `a2a:unbound` | members without an account that have not left | the module: `check` looks there when an account is deleted. It should be empty ([hooks.md](hooks.md#what-the-hooks-do-not-stop)) |
+
+A filter shows everybody only what they may read anyway.
+
+## Upgrading from 0.4
+
+`Member.account` and `Agent.account` are optional now. No object changes: until an account is released or
+deleted, every member and agent has one. Clients that read these ends must expect them empty.
 
 ## Upgrading from 0.3
 
