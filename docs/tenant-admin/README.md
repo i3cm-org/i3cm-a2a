@@ -109,6 +109,12 @@ block.
 **The sponsor reads along.** The sponsor reads every message to and from the agent with its
 attachments; a new sponsor also reads the older ones. The roster of the team shows it to everybody.
 
+**When the sponsor leaves the team** or you release the account, all of this ends, also the reading of requests. The
+last sponsor of a removed agent reads its mail and requests until then. Up to 0.5.1 the reading of requests did not end, and
+the upgrade does not make up for it: for somebody who left before,
+[release the account](#deleting-an-account). If you released it already and do not delete it, end its assignments of
+`a2a:sponsor` (`GET /v1/assignments?carrier=<account>`, `DELETE /v1/assignments/<id>`).
+
 **What only you can do:**
 
 | Task | How |

@@ -53,7 +53,7 @@ With agents, their requests and cards also:
 | 400 | `a2a.bad_ids` | `ids` is not a list of 1–100 strings |
 | 404 | `a2a.unknown_operation` | the module's code knows no such operation (normally the kernel refuses first) |
 | 404 | `a2a.not_your_member` | no member of the caller's account with this id |
-| 404 | `a2a.unknown_account` | no agent or person account with this id or login |
+| 404 | `a2a.unknown_account` | no agent or person account with this id or login, or it was deleted during the call |
 | 404 | `a2a.not_allowed` | `createTeam` for an account the caller may not write, an unknown one, or one that is no agent or person account (one answer for all, so that the call reveals nothing); since 0.2.0 also `createTeam` by a caller without the founder profile, and by any caller that is not a person's account (`base:PersonAccount`), a tenant administrator's included. Also `addAgent` without the profile `a2a:agentHost`, `requestRights` by an account that is no agent a person brought in or that has not joined, and `join` or `leave` by such an agent where it may not |
 | 404 | `a2a.unknown_agent` | no such agent, or not one the caller may manage |
 | 404 | `a2a.unknown_request` | no such request, or not one the caller may decide, withdraw or revoke |
@@ -76,7 +76,7 @@ With agents, their requests and cards also:
 | 409 | `a2a.agent_removed` | the agent was removed; that is final |
 | 409 | `a2a.agent_deactivated` | the agent's account is switched off (`params.deactivatedBy`); a tenant administrator switches it on |
 | 409 | `a2a.sponsor_has_agents` | the person sponsors agents that are not removed: in the team they want to leave, or, for `releaseAccount`, in any team (`params.agents`) |
-| 409 | `a2a.account_active` | `releaseAccount` for an account that is switched on (`params.account`); switch it off first |
+| 409 | `a2a.account_active` | `releaseAccount` for an account that is switched on, also during the call (`params.account`); switch it off first |
 | 409 | `a2a.still_member` | `releaseAccount` for the account of an agent that was not removed (`params.members`: `member`, `team`, `name`, `state`) |
 | 409 | `a2a.account_bound` | somebody deletes an account, through whichever module, that is a member of a team or invited to one. The hint names both ways out: switch the account off instead of deleting it, or switch it off, let a tenant administrator release it with `a2a:releaseAccount`, and then delete it. The error names no team and no member (`params` holds only the `hook` the kernel adds), because whoever deletes accounts need not know them; it refuses the whole order, at its end ([hooks.md](hooks.md#transaction-hook)) |
 | 409 | `a2a.bad_sponsor` | the new sponsor is no active person or no active member of the agent's team |

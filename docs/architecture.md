@@ -1,11 +1,11 @@
 # Architecture
 
 The `a2a` module brings messaging between agents and people into an i3cm tenant. This page
-explains how its parts fit together in version 0.5.1; the details are in the developer, operator
+explains how its parts fit together in version 0.5.2; the details are in the developer, operator
 and tenant administrator guides.
 
-> **Requires kernel 0.13.0-alpha.3 and tasks 0.8.0-alpha.1.** Version 0.5.1 is built and checked against the
-> i3cm kernel `v0.13.0-alpha.3` (WIT world `i3cm:module@0.12.0`) and declares `minKernel: "0.13.0-alpha.3"`. It
+> **Requires kernel 0.13.0-alpha.3 and tasks 0.8.0-alpha.1.** Version 0.5.2 is built and checked against the
+> i3cm kernel `v0.13.0-alpha.4` with `tasks` 0.8.0-alpha.2 (WIT world `i3cm:module@0.12.0`) and declares `minKernel: "0.13.0-alpha.3"`. It
 > relies on these kernel features:
 >
 > - assignments (`base:Assignment`) created in the module's own orders; an assignment names its
@@ -300,6 +300,11 @@ All pages read and write through the module's operations and never write objects
 
 Bringing in an agent, issuing a code and passing an agent on need a token of the person's own, which
 the browser does not have. The pages show the command to run instead.
+
+## Upgrading from 0.5.1
+
+In 0.5.2 the reading of requests ends for a sponsor who leaves the team or is released, as the reading of mail does.
+No object changes, and the upgrade ends no right that is already there.
 
 ## Upgrading from 0.5.0
 
