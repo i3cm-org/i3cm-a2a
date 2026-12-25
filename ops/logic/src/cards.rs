@@ -808,7 +808,7 @@ fn addressed(
     if named.id == me.id {
         return Err(wrong_recipient("self"));
     }
-    if !is_person(&sys.get(&named.account)?) {
+    if named.account.is_empty() || !is_person(&sys.get(&named.account)?) {
         return Err(wrong_recipient("not_a_person"));
     }
     let r = versioned(sys, &named.id)?;
@@ -1140,7 +1140,8 @@ pub fn card(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Value, Strin
         .filter(|o| has_type(o, CARD))
         .ok_or_else(|| unknown_card(id))?;
     let card = load(sys, id)?.ok_or_else(|| unknown_card(id))?;
-    let mut e = entry(caller, sys, &card, &seen)?;
+    let reads = sponsor_reads(sys, &card.sender)?;
+    let mut e = entry(caller, sys, &card, &seen, reads)?;
     let mut questions = Vec::new();
     for q in &card.questions {
         let o = caller.get(&q.id)?;
@@ -1182,8 +1183,24 @@ fn answers_to(
     Ok((latest, earlier))
 }
 
-/// What a card shows besides its questions. `seen` is the card as the caller reads it.
-fn entry(caller: &dyn Host, sys: &dyn Host, card: &Card, seen: &Value) -> Result<Value, String> {
+/// Who reads along with the sender of a card.
+fn sponsor_reads(sys: &dyn Host, sender: &str) -> Result<Value, String> {
+    Ok(match agents::peer_sponsor(sys, sender)? {
+        None => Value::Null,
+        Some(Value::Null) => json!({ "none": true }),
+        Some(s) => json!({ "name": s["name"] }),
+    })
+}
+
+/// What a card shows besides its questions. `seen` is the card as the caller reads it, `reads` what
+/// [`sponsor_reads`] says of its sender.
+fn entry(
+    caller: &dyn Host,
+    sys: &dyn Host,
+    card: &Card,
+    seen: &Value,
+    reads: Value,
+) -> Result<Value, String> {
     let to = match card.delivery() {
         Some(d) => Some((d, recipient(sys, &d.recipient)?)),
         None => None,
@@ -1201,11 +1218,6 @@ fn entry(caller: &dyn Host, sys: &dyn Host, card: &Card, seen: &Value) -> Result
     for c in &card.copy_to {
         copies.push(recipient(sys, c)?.peer.name);
     }
-    let sponsor = match agents::peer_sponsor(sys, &card.sender)? {
-        None => Value::Null,
-        Some(Value::Null) => json!({ "none": true }),
-        Some(s) => json!({ "name": s["name"] }),
-    };
     // whoever has left the team no longer reads its name there, only at the own member
     let team = attr_str(&sys.get(&card.team)?, "a2a:Team", "name");
     let of_card = |name: &str| attr(seen, CARD, name);
@@ -1219,7 +1231,7 @@ fn entry(caller: &dyn Host, sys: &dyn Host, card: &Card, seen: &Value) -> Result
         "sent_at": of_message("sentAt").and_then(Value::as_str).map(rules::utc_z),
         "topics": of_card("topics"), "rank": of_card("rank"), "blocks": of_card("blocks"),
         "reviewed_by": of_card("reviewedBy"), "document_id": of_card("documentId"),
-        "copy_to": copies, "sponsor_reads": sponsor,
+        "copy_to": copies, "sponsor_reads": reads,
         "recipient_left": to.as_ref().is_none_or(|(_, r)| r.left),
         "replaces": readable(&card.replaces), "replaced_by": readable(&card.replaced_by),
         "delivery": own.map(|d| json!({ "id": d.id, "state": d.state })),
@@ -1327,8 +1339,14 @@ pub fn cards(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Value, Stri
         hits.sort_by(|a, b| (&b.sent, &b.card.id).cmp(&(&a.sent, &a.card.id)));
     }
     let mut entries = Vec::new();
+    // once for each sender: for an agent without its account every sponsor's assignment is looked at
+    let mut readers: BTreeMap<&str, Value> = BTreeMap::new();
     for h in hits.iter().skip(offset).take(limit) {
-        let mut e = entry(caller, sys, &h.card, &h.seen)?;
+        let sender = h.card.sender.as_str();
+        if !readers.contains_key(sender) {
+            readers.insert(sender, sponsor_reads(sys, sender)?);
+        }
+        let mut e = entry(caller, sys, &h.card, &h.seen, readers[sender].clone())?;
         let open = if h.card.is_open() {
             h.card.open().count()
         } else {

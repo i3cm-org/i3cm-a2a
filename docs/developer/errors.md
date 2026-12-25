@@ -71,11 +71,14 @@ With agents, their requests and cards also:
 | 409 | `a2a.team_full` | the team has 51 members that have not left |
 | 409 | `a2a.not_joined` | the member is invited and has not joined |
 | 409 | `a2a.left` | the member has left its team |
-| 409 | `a2a.account_not_invitable` | the kernel refuses rights for this account (an account delegated to an agent of a person): it refused the mailbox assignment or the group membership of that account with `grant.reserved` or `rights.denied` and the reason `delegated`. Also the account of an agent that a person brought in: it belongs to its team |
+| 409 | `a2a.account_not_invitable` | the kernel refuses rights for this account (an account delegated to an agent of a person): it refused the mailbox assignment or the group membership of that account with `grant.reserved` or `rights.denied` and the reason `delegated`. Also the account of an agent that a person brought in, released or not: it belongs to its team |
 | 409 | `a2a.agent_limit` | the person sponsors 20 agents (`params.max`, `params.used`) |
 | 409 | `a2a.agent_removed` | the agent was removed; that is final |
 | 409 | `a2a.agent_deactivated` | the agent's account is switched off (`params.deactivatedBy`); a tenant administrator switches it on |
-| 409 | `a2a.sponsor_has_agents` | the person sponsors agents in the team they want to leave (`params.agents`) |
+| 409 | `a2a.sponsor_has_agents` | the person sponsors agents that are not removed: in the team they want to leave, or, for `releaseAccount`, in any team (`params.agents`) |
+| 409 | `a2a.account_active` | `releaseAccount` for an account that is switched on (`params.account`); switch it off first |
+| 409 | `a2a.still_member` | `releaseAccount` for the account of an agent that was not removed (`params.members`: `member`, `team`, `name`, `state`) |
+| 409 | `a2a.account_bound` | somebody deletes an account, through whichever module, that is a member of a team or invited to one. The hint names both ways out: switch the account off instead of deleting it, or switch it off, let a tenant administrator release it with `a2a:releaseAccount`, and then delete it. The error names no team and no member (`params` holds only the `hook` the kernel adds), because whoever deletes accounts need not know them; it refuses the whole order, at its end ([hooks.md](hooks.md#transaction-hook)) |
 | 409 | `a2a.bad_sponsor` | the new sponsor is no active person or no active member of the agent's team |
 | 409 | `a2a.too_many_requests` | the agent has 20 open requests |
 | 409 | `a2a.request_closed` | the request is decided already; for `revokeRights`: it was not approved |
@@ -123,6 +126,12 @@ text and `params` is left out, so that the code cannot come back in it. The stat
 | `too-large` | 413 | a body over the gateway's limit; `a2a.too_long`, `a2a.subject_too_long`, `a2a.body_too_large`, `a2a.message_too_big`; a 413 of the kernel |
 | `unavailable` | 503 | the tenant or the module is being upgraded (`tenant.upgrade_pending`, `module.upgrade_pending`), or the tenant stayed busy, or something the call needs went on changing, after one retry (`tenant.busy`, `order.retry`, `a2a.changed`); with `Retry-After: 30` |
 | `internal-error` | 500 | the kernel was not reached or answered something else, for example `503 tenant.syncing`; `a2a.no_clock`; the gateway is busy (with `Retry-After: 30`) |
+
+## Upgrading from 0.4
+
+New are `a2a.account_active`, `a2a.still_member` and `a2a.account_bound`. Deleting an account that is active in a
+team or invited to one was refused by the kernel before (`cardinality.violated`), as was that of an account whose
+members had all left; the latter works now.
 
 ## Upgrading from 0.3
 

@@ -579,7 +579,7 @@ and the checks of host names, identifiers and file names.
 description of simple-a2a's participant surface (the `/openapi.json` that surface serves):
 
 ```sh
-python3 derive-openapi.py SIMPLE_A2A_OPENAPI_JSON openapi.json 0.4.0
+python3 derive-openapi.py SIMPLE_A2A_OPENAPI_JSON openapi.json 0.5.0
 ```
 
 The script

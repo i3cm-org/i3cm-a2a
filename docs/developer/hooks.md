@@ -65,9 +65,11 @@ not fit.
 
 | Type | Runs on | What must hold | Refused with |
 |---|---|---|---|
-| `a2a:Member` | `update`, when the carrier wrote | a person who has left sponsors no agent in that team that is not removed | `a2a.sponsor_has_agents` |
-| `a2a:Member` | the same | an agent that has left has a switched-off account and no open request | `a2a.inconsistent` |
-| `a2a:Agent` | `create`, `link`, `unlink` | member and account are set, belong together, and the account is one the module made; a new agent's sponsor is an active member of its team | `a2a.inconsistent` |
+| `base:Account` | `delete`, whoever deletes it | no member that has not left was bound to it | `a2a.account_bound` |
+| `a2a:Member` | `update`, `unlink`, when the carrier wrote | it has an account unless it has left | `a2a.inconsistent` |
+| `a2a:Member` | the same | a person who has left sponsors no agent in that team that is not removed | `a2a.sponsor_has_agents` |
+| `a2a:Member` | the same | an agent that has left has a switched-off account or none, the same as its agent entry, and no open request | `a2a.inconsistent` |
+| `a2a:Agent` | `create`, `link`, `unlink` | the member is set and has the same account, one the module made; only a removed agent is without one, and then its member too; a new agent's sponsor is an active member of its team | `a2a.inconsistent` |
 | `a2a:RightsRequest` | `create`, `attach`, `detach`, `link`, `unlink` | it carries either its task or its decision; an approval names its assignment, and no other result does; the decision was written by the carrier | `a2a.inconsistent` |
 | `a2a:RightsRequest` | the same, when the carrier wrote | an open request's task has the role `a2a:sponsor`, the sponsor is among its assignees, the agent is not removed | `a2a.inconsistent` |
 | `a2a:Member` | the same | no delivery of a member who has left carries the task of a card | `a2a.inconsistent` |
@@ -75,6 +77,12 @@ not fit.
 | `a2a:Message` | the same | a card has the questions its kind asks for, in the right form, and one recipient, a person; it replaces only an unanswered card of the same sender to the same recipient; no other message has questions or replaces anything | `a2a.inconsistent` |
 | `a2a:Answer` | `create` | it answers a question of the card its message replies to, once in that message, by the recipient of the card, with one of the options or a text | `a2a.inconsistent` |
 | `a2a:Message`, `a2a:Answer`, `a2a:Delivery` | `create`; of a delivery `attach`, `detach` | the delivery of a card carries its task exactly while a question is open, the card is not replaced and the recipient has not left | `a2a.inconsistent` |
+
+**Deleting an account.** The kernel ends the links of what it deletes, and does not report the members that lose
+one. `check` therefore runs when an account is deleted, of a person, an agent or a drone, and looks for members
+that lost it (filter `a2a:unbound`); the `slot` of a member names its account. An invitation made at the same
+moment is seen, or does not find the account any more. The members of an account that all have left do not stop
+the deletion; they stay without an account, as if it had been released.
 
 The operations check the same before they write and give more exact errors; the hook is the net behind
 them. A hook sees the account that wrote, which is the carrier, not the person who called. That only
@@ -88,6 +96,11 @@ sections ([operations.md](operations.md#migrate-upgrade-hook)).
 
 ## What the hooks do not stop
 
+- **Accounts deleted where no hook runs.** Three ways leave a member that has not left without its account: the
+  operator purges the account; it is deleted while `a2a` is switched off in the tenant; it goes as a part of
+  something else that is deleted. The others in the team go on as before: they read the mail of that member and
+  see its name, but nobody can act for it. It keeps its place in the team until the operator helps;
+  `GET /v1/types/a2a:Member/objects?where=@a2a:unbound` lists such members.
 - **Parts of other modules at teams and members.** Whoever holds a right to attach a type of
   another module there may attach, write and detach it, as far as that module's hooks let them: `tasks` lets
   only whoever may write the whole object attach and detach a `tasks:Task`. The module's own data stays as it is.
@@ -108,6 +121,14 @@ sections ([operations.md](operations.md#migrate-upgrade-hook)).
   (`a2a.read_only`), and the sponsor still finds the request on the page "My agents" and decides it.
 - **Rights are not the module's.** An assignment that an approval gave is an ordinary assignment: a
   tenant administrator can end it at any time.
+
+## Upgrading from 0.4
+
+New are the transaction hook on `base:Account` and `unlink` in the one of a member. `Member.account` and
+`Agent.account` are optional, so the kernel alone no longer refuses the deletion of their account: the hook does,
+for members that have not left. A later version of the kernel lets references protect their target; it will then
+refuse the deletion of every account that is still bound to a member, also one that has left, until the account
+is released. Install 0.5.0 before such a kernel: 0.4 cannot release an account.
 
 ## Upgrading from 0.3
 

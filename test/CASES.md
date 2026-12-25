@@ -6,8 +6,8 @@ Numbers that are missing are not used by these tests; much of the rest is checke
 
 | Script | Runs |
 |---|---|
-| `integration.sh` | `typecat_check.py`, `scenario.py`, `agents.py`, `cards.py`, `gateway.py`, `secret_check.py` |
-| `transition.sh` | `transition.py`, in the ways `direct`, `interrupted`, `from-0.2` and `from-0.3` |
+| `integration.sh` | `typecat_check.py`, `scenario.py`, `agents.py`, `cards.py`, `release.py`, `gateway.py`, `secret_check.py` |
+| `transition.sh` | `transition.py`, in the ways `direct`, `interrupted`, `from-0.2`, `from-0.3` and `from-0.4` |
 
 ## Messages and teams (`scenario.py`)
 
@@ -87,6 +87,22 @@ Numbers that are missing are not used by these tests; much of the rest is checke
 | 93 | Of calls at the same moment that exclude each other one succeeds, a hundred times each (`ROUNDS`): two answers, an answer and a withdrawal, two replacements, a card or an answer and the leaving of the recipient; the loser is told that something changed, and repeats; no task is left behind and none is missing. Two people who ask and answer each other at once both go through. |
 | 94 | A card with 20 questions of full length is sent and answered at once, with the times printed; questions and answers count when it is passed on. |
 
+## Releasing accounts (`release.py`)
+
+| Case | What is checked |
+|---|---|
+| 98 | An administrator releases the switched-off account of a removed agent, and the kernel deletes it; member and agent keep everything else, an earlier version still shows the account, and nobody reads its mailbox with it. |
+| 99 | The last sponsor of a released agent still sees it and reads its mail until they leave the team; nobody else does anything with it. |
+| 100 | One call releases a person who left several teams; their old mail stays readable, with the name. |
+| 101 | An account that is switched on, or that sponsors an agent, is not released; only an administrator releases, and everybody else gets the answer for an account that does not exist. |
+| 102 | A second release writes nothing; an account that is switched on again is invited under a new name, but not that of a released agent. |
+| 103 | The account of somebody active or invited is not deleted, and the refusal names nobody; one that left, was removed or never in a team is. Nobody takes the account off a member past the module. |
+| 104 | Of deleting an account and an invitation to it, or a team started for it, one succeeds (`ROUNDS`), and no member is without an account. |
+| 105 | Releasing an account at the same moment as inviting, deleting or releasing it leaves the old member without it; a new one has it, or has left as well (`ROUNDS`). |
+| 106 | A released account counts among the agents of its sponsor until it is deleted; a task of others that names a released account is left alone. |
+| 109 | Releasing the account of somebody who is still active or invited ends that as `leave` does: the open card loses its task, the asker sees it, the name stays taken, and nobody reads along any more. |
+| 107 | Of other calls at the same moment the loser gets an error of the module, never one of the kernel (`ROUNDS`); a former sponsor holds no code that works after a transfer. |
+
 ## The gateway (`gateway.py`)
 
 | Case | What is checked |
@@ -102,10 +118,12 @@ Numbers that are missing are not used by these tests; much of the rest is checke
 | 25 | An upgrade that was killed after its first section is not done, continues when it is started again, and leaves no assignment, group or placement twice. |
 | 26 | The upgrade runs in several sections, whose times are printed, and moves a message with 64 attachments to 43 recipients. |
 | 27 | Every member finds the same open deliveries, and a watcher that takes a new head is woken by the next message. |
-| 62 | The way from 0.1 leads directly to 0.4, where agents and requests work at once. |
-| 76 | A tenant comes from 0.2, or from an upgrade interrupted under 0.2, to 0.4: no object of a finished stock changes, tokens go on working, an agent is added, and its request works once `tasks` is new enough. |
-| 77 | A kernel 0.12 leaves the module 0.4 out with the error `module.bad_part`. |
-| 96 | A tenant comes from 0.3 with `tasks` 0.7 to 0.4 with `tasks` 0.8: no object changes but for the mark of `tasks` on open tasks, tokens and agents go on working, the open request is decided, and a card is sent and answered. |
+| 62 | The way from 0.1 leads directly to 0.5, where agents and requests work at once. |
+| 76 | A tenant comes from 0.2, or from an upgrade interrupted under 0.2, to 0.5: no object of a finished stock changes, tokens go on working, an agent is added, and its request works once `tasks` is new enough. |
+| 77 | A kernel 0.12 leaves the module 0.5 out with the error `module.bad_part`. |
+| 96 | A tenant comes from 0.3 with `tasks` 0.7 to 0.5 with `tasks` 0.8: no object changes but for the mark of `tasks` on open tasks, tokens and agents go on working, the open request is decided, and a card is sent and answered. |
+| 97 | A tenant comes from 0.4 to 0.5: no object changes, the accounts of a removed agent and of somebody who left are released and deleted, cards from before are answered, and a sponsor who leaves reads along no more. |
+| 108 | An account that left under 0.1 is released and deleted, and no message or delivery is bound to it any more. |
 
 ## Whole runs (`integration.sh`)
 

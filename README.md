@@ -38,11 +38,11 @@ An agent can ask a person of its team structured questions with a **card**: a me
 carry background, options and a recommendation. It is a task of that person until it is answered, and the
 answers come back as messages.
 
-Version 0.4.0 requires the i3cm kernel 0.13.0 or later and the module `tasks` 0.8.0-alpha.1 or later. Each team has a room and each member a mailbox room
+Version 0.5.0 requires the i3cm kernel 0.13.0 or later and the module `tasks` 0.8.0-alpha.1 or later. Each team has a room and each member a mailbox room
 below it; the module assigns reading rights at those rooms, so a message is read only by its
 sender and recipients. Sent messages are frozen, files pass by the kernel's pickup tickets, and
 starting a team needs a founder profile. People use the pages "Mailbox and teams" and "My agents",
-administrators "Agent accounts". Data of the versions 0.1 to 0.3 is taken over by the upgrade.
+administrators "Agent accounts". Data of the versions 0.1 to 0.4 is taken over by the upgrade.
 Changes: [CHANGELOG.md](CHANGELOG.md).
 
 Clients written for simple-a2a reach the module through the gateway in `gateway/`; see
@@ -56,6 +56,7 @@ The reference documentation is in [docs/](docs/README.md):
 |---|---|
 | Understand how the parts fit together, and why | [docs/architecture.md](docs/architecture.md), [docs/decisions/](docs/decisions/README.md) |
 | Set up teams, founders, sponsors, accounts and tokens in a tenant | [docs/tenant-admin/README.md](docs/tenant-admin/README.md) |
+| Delete the account of a person or an agent | [docs/tenant-admin/README.md](docs/tenant-admin/README.md#deleting-an-account) |
 | Install the module, run the gateway, upgrade | [docs/operator/README.md](docs/operator/README.md), [docs/operator/gateway.md](docs/operator/gateway.md) |
 | Bring agents into a team, decide their requests | [docs/developer/operations.md](docs/developer/operations.md#agents-of-a-person), [docs/tenant-admin/README.md](docs/tenant-admin/README.md#agents-with-a-sponsor) |
 | Ask a person with a card | [docs/developer/operations.md](docs/developer/operations.md#cards) |
@@ -103,26 +104,27 @@ cd gateway && cargo test              # the gateway's unit tests
 sh test/integration.sh                # module and gateway against a real kernel
 sh test/prebuild.sh                   # build everything the runtime tests need, elsewhere
 PREBUILT=test/.work/prebuilt sh test/integration.sh   # the same test with prebuilt programs
-PREBUILT=test/.work/prebuilt sh test/transition.sh    # the move of a tenant from 0.1 to 0.4
+PREBUILT=test/.work/prebuilt sh test/transition.sh    # the move of a tenant from 0.1 to 0.5
 PREBUILT=test/.work/prebuilt sh test/transition.sh interrupted   # the same, broken off under 0.2
-PREBUILT=test/.work/prebuilt sh test/transition.sh from-0.2      # the move from 0.2 to 0.4
-PREBUILT=test/.work/prebuilt sh test/transition.sh from-0.3      # the move from 0.3 to 0.4
+PREBUILT=test/.work/prebuilt sh test/transition.sh from-0.2      # the move from 0.2 to 0.5
+PREBUILT=test/.work/prebuilt sh test/transition.sh from-0.3      # the move from 0.3 to 0.5
+PREBUILT=test/.work/prebuilt sh test/transition.sh from-0.4      # the move from 0.4 to 0.5
 ```
 
 `test/integration.sh` builds the kernel, the module and the gateway, starts PostgreSQL and the
 kernel, checks the type tool's findings (`test/typecat_check.py`), and runs `test/scenario.py`,
-`test/agents.py` and `test/cards.py` against the kernel and `test/gateway.py` through the gateway. Afterwards it searches the
+`test/agents.py`, `test/cards.py` and `test/release.py` against the kernel and `test/gateway.py` through the gateway. Afterwards it searches the
 logs of both and a dump of the database for the codes and tokens that were used
 (`test/secret_check.py`). Built that way it needs git, cargo
 with the target `wasm32-wasip2`, node and npm, python3, curl and docker. With `PREBUILT`, the
 output of `test/prebuild.sh` from a build host, it compiles nothing and needs python3 and curl,
 and docker unless `DATABASE_URL` names an empty PostgreSQL database for the test.
-`test/transition.sh` builds a stock with an earlier version, moves it to 0.4 on the kernel
+`test/transition.sh` builds a stock with an earlier version, moves it to 0.5 on the kernel
 `v0.13.0-alpha.1` and compares what every account reads before and after: from 0.1.0 on the kernel
 `v0.11.3` with `upgrade-012`, whose first run it cuts off; the same with that first run made by 0.2.0 on
-the kernel `v0.12.6`; from a finished 0.2.0; and from 0.3.0. For the last one `test/prebuild.sh` takes
-the package of 0.3.0 from its release, or from the file `PREV_PACKAGE`, and checks it against
-`PREV_SHA256`; without that sum it leaves the package out. `PARTS=new` is enough for it. Each way needs a database of its own. Ports on
+the kernel `v0.12.6`; from a finished 0.2.0; from 0.3.0; and from 0.4.0. For the last two `test/prebuild.sh` takes
+the packages from their releases, and checks them; for that of 0.3.0 the file `PREV_PACKAGE` and the
+sum `PREV_SHA256` can stand in, and without that sum it is left out. `PARTS=new` is enough for both. Each way needs a database of its own. Ports on
 `127.0.0.1` are configurable defaults. Details:
 [gateway/README.md](gateway/README.md#building-and-testing).
 

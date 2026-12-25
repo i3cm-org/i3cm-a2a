@@ -1,6 +1,6 @@
 import type { ProfileDef, OperationDef, HookDef, CarrierDef, FilterDef, PageDef } from "@i3cm/lib";
 
-export const module = { name: "a2a", requires: ["base", "tasks"], version: "0.4.0", minKernel: "0.13.0" };
+export const module = { name: "a2a", requires: ["base", "tasks"], version: "0.5.0", minKernel: "0.13.0" };
 
 /** The module's own rooms. Below `a2a` the module's carrier creates, at run time, one room per team
  * and below each team room one room per member (its mailbox); below `a2a/agents` one room per agent,
@@ -86,6 +86,9 @@ export const operations: OperationDef[] = [
   { name: "issueCode", impersonates: ["system"], humanOnly: true, secretResult: true },
   { name: "removeAgent", impersonates: ["system"], humanOnly: true },
   { name: "transferSponsor", impersonates: ["system"], humanOnly: true },
+  /** Ends every reference of the module to a switched-off account, for a tenant administrator, so that
+   * the kernel can delete it. It cannot be undone. */
+  { name: "releaseAccount", impersonates: ["system"], humanOnly: true },
   /** Requests of an agent for rights, and their decision by its sponsor. */
   { name: "requestRights", impersonates: ["system"] },
   { name: "withdraw", impersonates: ["system"] },
@@ -116,10 +119,14 @@ export const operations: OperationDef[] = [
 
 /** `inbox`: deliveries not yet handled. Subscribers get events only for deliveries they may read,
  * that is those in their own mailboxes: `GET /v1/filters/a2a:inbox/events`. `decisions`: requests
- * the sponsor decided, for the agent that waits. */
+ * the sponsor decided, for the agent that waits. `unbound` and `released` serve the module itself: members
+ * that have not left and agents, both without an account. Only a named filter may ask for a reference that
+ * is not there; everybody sees through them what they read anyway. */
 export const filters: Record<string, FilterDef> = {
   inbox: { type: "a2a:Delivery", where: "state = 'open'" },
   decisions: { type: "a2a:Decision", where: "result in ('approved', 'denied')" },
+  unbound: { type: "a2a:Member", where: "state != 'left' and account.empty()" },
+  released: { type: "a2a:Agent", where: "account.empty()" },
 };
 
 /** Pages of the module, per level; within a level they appear in the order declared here. */
@@ -143,7 +150,8 @@ export const pages: PageDef[] = [
  * tasks module writes there. Placing, removing and moving run no hook (see the documentation).
  *
  * `check` runs at the end of every order that changed such an object, whoever wrote it, and
- * refuses the whole order when the objects do not fit together. */
+ * refuses the whole order when the objects do not fit together. At an account it runs when somebody deletes
+ * one: a member that has not left keeps its account. */
 export const hooks: HookDef[] = [
   { type: "a2a:Team", on: "create", phase: "before", op: "guard" },
   { type: "a2a:Team", on: "update", phase: "before", op: "guard" },
@@ -223,11 +231,12 @@ export const hooks: HookDef[] = [
   { type: "a2a:Decision", on: "create", phase: "before", op: "guard" },
   { type: "a2a:Decision", on: "update", phase: "before", op: "guard" },
   { type: "a2a:Decision", on: "delete", phase: "before", op: "guard" },
-  { type: "a2a:Member", on: ["update"], phase: "transaction", op: "check" },
+  { type: "a2a:Member", on: ["update", "unlink"], phase: "transaction", op: "check" },
   { type: "a2a:Agent", on: ["create", "link", "unlink"], phase: "transaction", op: "check" },
   { type: "a2a:RightsRequest", on: ["create", "attach", "detach", "link", "unlink"], phase: "transaction", op: "check" },
   { type: "a2a:Message", on: ["create"], phase: "transaction", op: "check" },
   { type: "a2a:Answer", on: ["create"], phase: "transaction", op: "check" },
   { type: "a2a:Delivery", on: ["attach", "detach"], phase: "transaction", op: "check" },
+  { type: "base:Account", on: ["delete"], phase: "transaction", op: "check" },
   { on: "upgrade", op: "migrate" },
 ];

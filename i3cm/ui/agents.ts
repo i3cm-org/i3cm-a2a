@@ -29,6 +29,8 @@ interface Mail {
   sentAt: string;
   sender: string;
   recipients: string[];
+  /** The message is a card. */
+  card?: Envelope["card"];
 }
 
 class Agents extends A2aElement {
@@ -69,7 +71,7 @@ class Agents extends A2aElement {
     const more = el("div", {});
     const box = el("section", { class: "a2a-agent" },
       el("h3", {}, el("a", { href: objectHref(id) }, a.name), ` · ${this.teams.get(a.team) ?? a.team}`, marks ? ` · ${marks}` : ""),
-      this.access(a));
+      a.released ? null : this.access(a));
     const tools = el("div", { class: "a2a-tools" }, this.button("a2a-ui-mail", () => this.mail(a, more)));
     if (a.may.removeAgent) {
       tools.append(this.button("a2a-ui-remove", async () => {
@@ -82,7 +84,8 @@ class Agents extends A2aElement {
       box.append(el("details", {}, el("summary", {}, this.t("a2a-ui-issue-code")),
         el("p", {}, this.t("a2a-ui-issue-code-hint")), this.commandBox("issueCode", { agent: id })));
     }
-    const requests = await this.all<RightsRequest>("requests", { agent: id });
+    // the requests of an agent without its account are nobody's but an administrator's
+    const requests = a.released ? [] : await this.all<RightsRequest>("requests", { agent: id });
     if (requests.length > 0) {
       box.append(el("h4", {}, this.t("a2a-ui-requests")), el("ul", {}, ...await Promise.all(requests.map((r) => this.request(r)))));
     }
@@ -169,8 +172,10 @@ class Agents extends A2aElement {
     }
     const objects = await loadBatches<{ id: string; parts: { type: string; attributes: Record<string, unknown> }[] }>(this.api, ids);
     return objects.map((o) => {
-      const v = o.parts.find((p) => p.type === "a2a:Message")?.attributes ?? {};
-      return { id: o.id, subject: String(v.subject ?? ""), sentAt: String(v.sentAt ?? ""), sender: String(v.senderName ?? ""), recipients: (v.recipientNames ?? []) as string[] };
+      const part = (type: string) => o.parts.find((p) => p.type === type)?.attributes;
+      const v = part("a2a:Message") ?? {};
+      const card = part("a2a:Card") as Envelope["card"];
+      return { id: o.id, subject: String(v.subject ?? ""), sentAt: String(v.sentAt ?? ""), sender: String(v.senderName ?? ""), recipients: (v.recipientNames ?? []) as string[], card };
     }).sort((x, y) => Date.parse(y.sentAt) - Date.parse(x.sentAt));
   }
 
@@ -189,7 +194,7 @@ class Agents extends A2aElement {
       el("td", {}, this.t(this.way(a, m))),
       el("td", {}, m.sender),
       el("td", {}, m.recipients.join(", ")),
-      el("td", {}, this.link(m.subject || "—", () => void this.read(m.id, into, () => this.list(a, mails, into, shown)))),
+      el("td", {}, this.link(m.subject || "—", () => void this.read(m.id, into, () => this.list(a, mails, into, shown))), this.cardMark(m)),
       el("td", {}, this.when(m.sentAt))));
     const head = ["a2a-ui-way", "a2a-ui-from", "a2a-ui-to", "a2a-ui-subject", "a2a-ui-date"].map((k) => el("th", {}, this.t(k)));
     into.replaceChildren(el("table", { class: "a2a-list" }, el("thead", {}, el("tr", {}, ...head)), el("tbody", {}, ...rows)));

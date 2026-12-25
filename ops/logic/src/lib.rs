@@ -7,11 +7,12 @@ pub mod agents;
 pub mod cards;
 pub mod check;
 pub mod migrate;
+pub mod release;
 pub mod requests;
 pub mod rooms;
 pub mod rules;
 
-use rooms::{MAILBOX, MODULE_ROOM, SPONSOR_READER, TEAM_READER};
+use rooms::{MAILBOX, MODULE_ROOM, TEAM_READER};
 use rules::{Attach, Limits};
 use serde_json::{Value, json};
 
@@ -343,6 +344,21 @@ struct Me {
     version: Value,
 }
 
+impl Me {
+    /// `None` for a member without its team, which the module never writes.
+    fn of(id: &str, obj: &Value) -> Option<Me> {
+        let t = "a2a:Member";
+        Some(Me {
+            id: id.to_string(),
+            name: attr_str(obj, t, "name"),
+            team: first_ref(obj, "team")?,
+            state: attr_str(obj, t, "state"),
+            key: attr_str(obj, t, "key"),
+            version: obj["_version"].clone(),
+        })
+    }
+}
+
 fn own_member(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Me, String> {
     let id = required(p, "member")?;
     let not_yours = || {
@@ -362,16 +378,16 @@ fn own_member(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Me, String
     if first_ref(&obj, "account").as_deref() != Some(caller.me().as_str()) {
         return Err(not_yours());
     }
-    let team = first_ref(&obj, "team").ok_or_else(not_yours)?;
-    let t = "a2a:Member";
-    Ok(Me {
-        id: id.to_string(),
-        name: attr_str(&obj, t, "name"),
-        team,
-        state: attr_str(&obj, t, "state"),
-        key: attr_str(&obj, t, "key"),
-        version: obj["_version"].clone(),
-    })
+    Me::of(id, &obj).ok_or_else(not_yours)
+}
+
+/// An object whose version the operation relies on, read twice: the kernel reads the version of an
+/// object after its attributes, so those of a single read may be older than the version beside them.
+fn settled(sys: &dyn Host, id: &str) -> Result<Value, String> {
+    let version = sys.get(id)?["_version"].clone();
+    let mut o = sys.get(id)?;
+    o["_version"] = version;
+    Ok(o)
 }
 
 /// The caller's member, which has to be active (joined, not left).
@@ -396,17 +412,19 @@ fn active_member(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Me, Str
     }
 }
 
+/// The answer for an account that is unknown, or that the caller learns nothing about.
+fn unknown_account(given: &str) -> String {
+    error(
+        "a2a.unknown_account",
+        404,
+        "no agent or person account with this id or login",
+        "Ask a tenant administrator for the account of the agent or person.",
+        json!({ "account": given }),
+    )
+}
+
 /// An agent or person account by id or login, read as the carrier. Not the carrier itself.
 fn account(sys: &dyn Host, given: &str) -> Result<(String, Value), String> {
-    let unknown = || {
-        error(
-            "a2a.unknown_account",
-            404,
-            "no agent or person account with this id or login",
-            "Ask a tenant administrator for the account of the agent or person.",
-            json!({ "account": given }),
-        )
-    };
     let found = if rules::looks_like_uuid(given) {
         sys.get(given)
             .ok()
@@ -437,9 +455,9 @@ fn account(sys: &dyn Host, given: &str) -> Result<(String, Value), String> {
         hit
     };
     match found {
-        Some((id, _)) if id == sys.me() => Err(unknown()),
+        Some((id, _)) if id == sys.me() => Err(unknown_account(given)),
         Some(f) => Ok(f),
-        None => Err(unknown()),
+        None => Err(unknown_account(given)),
     }
 }
 
@@ -570,7 +588,7 @@ pub fn create_team(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Value
     if !is_account(&account_obj) {
         return Err(not_allowed(param_str(p, "account").unwrap_or("")));
     }
-    if first_ref(&account_obj, "a2aAgent").is_some() {
+    if agents::of_module(&account_obj) {
         return Err(rooms::not_invitable_agent());
     }
     let agent = is_agent(&account_obj);
@@ -668,8 +686,9 @@ pub fn invite(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Value, Str
         })?;
     let mission = rules::mission(&mission, "mission")?;
     let (account_id, account_obj) = account(sys, required(p, "account")?)?;
-    // an agent brought in with `addAgent` belongs to the member it was made for, also once removed
-    if first_ref(&account_obj, "a2aAgent").is_some() {
+    // an agent brought in with `addAgent` belongs to the member it was made for, also once removed or
+    // released
+    if agents::of_module(&account_obj) {
         return Err(rooms::not_invitable_agent());
     }
     let held = members_of(sys, &account_id)?;
@@ -810,12 +829,39 @@ pub fn join(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Value, Strin
     Ok(json!({ "member": me.id, "state": ACTIVE }))
 }
 
+/// What ends the membership of an account in one team. Nothing of it is written yet.
+pub(crate) struct Ending {
+    /// The member has left. Its name stays taken.
+    pub update: Value,
+    /// The deliveries of cards nobody will answer any more: their tasks come off, the cards stay readable.
+    pub asked: Vec<cards::Delivered>,
+    /// The deletions that take the account out of the team's group and end its reading along.
+    pub ends: Vec<Value>,
+}
+
+/// How a member leaves its team, by itself or because its account is released.
+pub(crate) fn end_membership(sys: &dyn Host, me: &Me, account: &str) -> Result<Ending, String> {
+    let mut ends = Vec::new();
+    if me.state == ACTIVE {
+        ends = rooms::membership_end_ops(sys, &me.key, &me.team, account)?;
+    }
+    let tr = team_room(sys, &me.team)?;
+    for id in rooms::reading_along(sys, account, &[tr])? {
+        ends.push(json!({ "op": "delete", "id": id }));
+    }
+    Ok(Ending {
+        update: json!({ "op": "update", "id": me.id, "types": { "a2a:Member": { "state": LEFT, "slot": left_slot(&me.id) } } }),
+        asked: cards::open_tasks_of(sys, &me.id)?,
+        ends,
+    })
+}
+
 /// Leaves the team, or declines an invitation. The account leaves the team's group, so it no
 /// longer reads the team and its members; its mailbox stays readable, and nothing more arrives.
 /// The member keeps its name and its history. Repeating it changes nothing.
 ///
 /// A person who sponsors an agent of the team stays until the agent is removed or passed on, and
-/// stops reading the mail of the removed ones by leaving. An agent brought in with `addAgent` does
+/// stops reading the mail of the removed ones by leaving, also of those without an account. An agent brought in with `addAgent` does
 /// not leave: its sponsor removes it. The open cards of somebody who leaves stay unanswered.
 pub fn leave(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Value, String> {
     let me = own_member(caller, sys, p)?;
@@ -827,8 +873,7 @@ pub fn leave(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Value, Stri
         ));
     }
     if me.state != LEFT {
-        let sponsored = agents::sponsored_in_team(sys, &account_id, &me.team)?;
-        let held: Vec<Value> = sponsored
+        let held: Vec<Value> = agents::sponsored_in_team(sys, &account_id, &me.team)?
             .iter()
             .filter(|a| !a.removed())
             .map(|a| json!({ "id": a.id, "name": a.name }))
@@ -836,37 +881,15 @@ pub fn leave(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Value, Stri
         if !held.is_empty() {
             return Err(agents::sponsor_has_agents(held));
         }
-        let mut ops = vec![
-            json!({ "op": "update", "id": me.id, "types": { "a2a:Member": { "state": LEFT, "slot": left_slot(&me.id) } } }),
-        ];
-        // the cards nobody will answer any more: their tasks come off, the cards stay readable
-        let asked = cards::open_tasks_of(sys, &me.id)?;
-        for d in &asked {
+        let ending = end_membership(sys, &me, &account_id)?;
+        let mut ops = vec![ending.update];
+        for d in &ending.asked {
             ops.extend(d.update_ops(None, true));
         }
-        if me.state == ACTIVE {
-            ops.extend(rooms::membership_end_ops(
-                sys,
-                &me.key,
-                &me.team,
-                &account_id,
-            )?);
-        }
-        if !sponsored.is_empty() {
-            let tr = team_room(sys, &me.team)?;
-            let mut boxes = Vec::new();
-            for a in &sponsored {
-                boxes.push(mailbox_room(sys, &a.member, &tr)?);
-            }
-            for a in rooms::assignments_of(sys, SPONSOR_READER, &[&account_id])? {
-                if boxes.contains(&a.room) {
-                    ops.push(json!({ "op": "delete", "id": a.id }));
-                }
-            }
-        }
+        ops.extend(ending.ends);
         // a member that joined meanwhile is in the team's group, which `ops` would not know
         let mut versions = vec![(me.id.as_str(), &me.version)];
-        versions.extend(asked.iter().map(|d| (d.id.as_str(), &d.version)));
+        versions.extend(ending.asked.iter().map(|d| (d.id.as_str(), &d.version)));
         sys.order(&expecting(ops, &versions))?;
     }
     Ok(json!({ "member": me.id, "state": LEFT }))
@@ -1906,5 +1929,7 @@ mod tests;
 mod tests_agents;
 #[cfg(test)]
 mod tests_cards;
+#[cfg(test)]
+mod tests_release;
 #[cfg(test)]
 mod tests_rooms;

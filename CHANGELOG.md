@@ -1,5 +1,48 @@
 # Changelog
 
+## 0.5.0 (2026-12-25)
+
+Accounts can be released and then deleted. On the same kernel and with the same `tasks` as 0.4.0.
+
+### Added
+
+- **`releaseAccount`.** A tenant administrator releases a switched-off account; an agent is removed first. Members and
+  agent lose the account, its rights at their mailboxes end, and the kernel can delete it. Memberships and
+  invitations that still run end in the same order, as with `leave`.
+  Names, messages, cards and requests stay. It cannot be undone.
+- The page "Agent accounts" offers it at a removed agent and then links to the account. "My agents" goes on showing a
+  released agent to its last sponsor, who reads its mail until they leave the team.
+- `agents` answers `released` and `may.releaseAccount`; errors `a2a.account_active`, `a2a.still_member` and
+  `a2a.account_bound`; filters `a2a:released` and `a2a:unbound`.
+- Decision record 0019, and the steps in the tenant administrator's guide.
+
+### Changed
+
+- **`Member.account` and `Agent.account` are optional.** `agents` can answer `account: null`. No object changes with
+  the upgrade.
+- **Deleting an account:** one that is active in a team or invited to one is refused with `a2a.account_bound`, whose
+  hint names the ways out, instead of the kernel's `cardinality.violated`. One whose members have all left can be
+  deleted now, also without a release.
+- `leave` ends all reading along with agents of the team, not only with those the person sponsored last.
+- Tests: `test/release.py` on a running kernel, and the way `from-0.4` of `test/transition.sh`.
+
+### Fixed
+
+- "Mailbox and teams": the form for a reply names who gets it only when card and roster are loaded; until then, and
+  when loading fails, it shows no half list. The fields of forms no longer reach beyond the page.
+- "My agents" marks cards in the mail of an agent.
+- `issueCode` by a person who stops being the sponsor at that moment answers `a2a.unknown_agent` instead of the
+  kernel's `agent.not_sponsor`.
+
+### Notes
+
+- **For tests only until the kernel 0.13.0-alpha.2**, like 0.4.0 and for the same reasons. In production stay with
+  0.2.0 on the kernel 0.12.
+- Install 0.5.0 before a later version of the kernel in which references protect their target: with 0.4.0 no account
+  that ever was in a team could be deleted there.
+- **No way back to 0.4.0** once an account was released or deleted: 0.4.0 cannot read an agent without an account.
+- The gateway does not change but for its version.
+
 ## 0.4.0 (2026-12-25)
 
 Cards: an agent asks a person structured questions, or tells them something, and gets the answers back.

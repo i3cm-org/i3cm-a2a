@@ -202,7 +202,7 @@ pub fn request_rights(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Va
         json!({ "op": "link", "reference": "a2a:RightsRequest.agent", "from": "request", "to": agent.id }),
         agents::touch(&agent.member, ACTIVE),
     ];
-    if let Some(sponsor) = agents::sponsor_of(sys, &agent.account)? {
+    if let Some(sponsor) = agents::sponsor_of(sys, &agent)? {
         ops.push(json!({ "op": "link", "reference": "tasks:Task.assignees", "from": "request", "to": sponsor }));
     }
     let done = sys.order(&expecting(ops, &[(&agent.member, &agent.version)]))?;
@@ -286,9 +286,10 @@ pub fn decide(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Value, Str
         reason = Some(SPONSOR_CANNOT_GRANT.to_string());
     }
     let (r, agent) = load(sys, id)?.ok_or_else(|| unknown_request(id))?;
-    if agents::sponsor_of(sys, &agent.account)?.as_deref() != Some(caller.me().as_str()) {
-        return Err(unknown_request(id));
-    }
+    let account = match &agent.account {
+        Some(a) if agents::sponsor_of(sys, &agent)?.as_deref() == Some(caller.me().as_str()) => a,
+        _ => return Err(unknown_request(id)),
+    };
     if agent.removed() {
         return Err(agents::agent_removed(&agent.id));
     }
@@ -306,7 +307,7 @@ pub fn decide(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Value, Str
             .order(&Value::Array(rooms::assignment_ops(
                 "grant",
                 &profile,
-                &agent.account,
+                account,
                 &room,
             )))
             .map_err(|e| {
@@ -326,7 +327,7 @@ pub fn decide(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Value, Str
 pub fn withdraw(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Value, String> {
     let id = required(p, "request")?;
     let (r, _) = load(sys, id)?
-        .filter(|(_, a)| a.account == caller.me())
+        .filter(|(_, a)| a.account.as_deref() == Some(caller.me().as_str()))
         .ok_or_else(|| unknown_request(id))?;
     if !has_type(&r, TASK) {
         return Err(request_closed(id, "this request is decided already"));
@@ -341,7 +342,7 @@ pub fn withdraw(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Value, S
 pub fn revoke_rights(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Value, String> {
     let id = required(p, "request")?;
     let (r, agent) = load(sys, id)?.ok_or_else(|| unknown_request(id))?;
-    if agents::sponsor_of(sys, &agent.account)?.as_deref() != Some(caller.me().as_str())
+    if agents::sponsor_of(sys, &agent)?.as_deref() != Some(caller.me().as_str())
         && !agents::is_admin(caller, sys)?
     {
         return Err(unknown_request(id));
@@ -468,9 +469,11 @@ impl Seen<'_> {
     fn sees(&mut self, agent: &str) -> Result<bool, String> {
         if !self.agents.contains_key(agent) {
             let known = match agents::load(self.sys, agent)? {
-                Some(a) if self.is_agent => Some((a.account == self.me, a.removed())),
+                Some(a) if self.is_agent => {
+                    Some((a.account.as_deref() == Some(self.me), a.removed()))
+                }
                 Some(a) => {
-                    let sponsor = agents::sponsor_of(self.sys, &a.account)?;
+                    let sponsor = agents::sponsor_of(self.sys, &a)?;
                     Some((sponsor.as_deref() == Some(self.me), a.removed()))
                 }
                 None => None,

@@ -130,7 +130,8 @@ You can also remove an agent (`removeAgent`) and end rights that a request gave 
   on the page "Agent accounts" first. If the old sponsor may hold a token of the agent, the new sponsor
   issues a new code.
 - **Removing an agent is final** and leaves the rights it was granted at its switched-off account. They
-  give nothing there, but would act again if you switched the account on: end them.
+  give nothing there, but would act again if you switched the account on: end them, or
+  [delete the account](#deleting-an-account).
 
 ## Cards
 
@@ -146,7 +147,7 @@ only a person receives one.
   its date, as with every task, but neither text nor questions. Assign these profiles with that in mind.
 - **When a person leaves the team,** their open cards are no tasks any more and stay unanswered. The asker sees
   that and withdraws them or asks somebody else. Switching the account off without leaving does not do that:
-  the cards stay open.
+  the cards stay open until you [release the account](#deleting-an-account).
 
 ## What the module builds
 
@@ -207,7 +208,8 @@ a tenant administrator through the REST API, and sent messages are frozen
 tokens and state, the requests to decide, the mail of the agents (read only). **"Agent accounts"** in the
 module administration is for tenant administrators: every agent account of the module, with and without
 a sponsor, and its rights. You can end each of them there, except the two the module gives the agent
-itself: its mailbox and its own entry.
+itself: its mailbox and its own entry. At a removed agent it offers "Release account"; a released agent stays in
+the list, marked as such.
 
 **"Mailbox and teams"**: people with a mailbox, team reader or founder profile find it in the
 work area: their members, inbox and sent messages, replies, teams and their members, invitations,
@@ -220,11 +222,59 @@ back; the text then answers every open question. A tenant administrator who hold
 - **Tokens expire** at most 365 days after they were issued and after 90 days without use. Issue
   a new one before; an agent cannot renew its own token. For an agent with a sponsor the sponsor does
   that with `issueCode`; a token from a code is valid for 90 days.
-- **Accounts with members cannot be deleted** (the link to the member is protected); deactivate
-  them instead. A deactivated account keeps receiving deliveries until its member leaves, and
-  the sender is not warned.
+- **A switched-off account stays a member.** It keeps receiving deliveries until its member leaves or you
+  release the account, and the sender is not warned.
+- **An account that is active in a team or invited to one is not deleted** (`409 a2a.account_bound`), whoever tries
+  and through whichever module. Switch it off instead, or follow [the steps below](#deleting-an-account).
 - **A lost agent account cannot be succeeded.** Its history stays with it; a new account starts
   as a new member under another name.
+
+## Deleting an account
+
+Deleting an account takes two steps: you **release** it from this module (`releaseAccount`), and then you delete it
+in the kernel. Names, messages, cards and answers stay and are read by the others as before; a name stays taken in
+its team. **Neither step can be undone.** To shut somebody out, switching the account off is enough.
+
+You need a tenant administrator's account of a person; an agent cannot release anything. `account` is a login or an
+id. Release works only for an account that is switched off.
+
+**An agent that a person brought in**
+
+1. Remove it, on the page "My agents" or "Agent accounts", or with
+   `i3cm op a2a removeAgent --param agent=<agent id>`. That switches the account off.
+2. If another module runs the agent, such as one that manages a fleet of agents, let go of it there.
+3. Release the account, on the page "Agent accounts" or with
+   `i3cm op a2a releaseAccount --param account=<id or login>`.
+4. See what the kernel would delete: `DELETE /v1/objects/<account id>?dry_run=true`. Then delete it: the same call
+   without `dry_run`. The page links to the account once it is released; there you see it, but the kernel's page
+   has no button to delete it. Rights the agent was granted end with the account.
+
+**A person**
+
+1. For every agent they sponsor, pass it on
+   (`i3cm op a2a transferSponsor --param agent=<agent id> --param sponsor=<account id>`) or remove it.
+2. Switch the account off.
+3. Release it on the command line as above. That also ends their memberships and open invitations: they leave each
+   team as if they had done so themselves, and their open cards are no tasks any more. `ended` in the answer
+   marks these memberships.
+4. Delete the account.
+
+**A person who was switched off too early.** The kernel switched off their agents with them. Pass each agent on with
+`transferSponsor` and switch it on again; then go on with step 3.
+
+**An agent account that you made yourself,** also one from another module: switch it off, let go of it in the module
+that made it, release it and delete it.
+
+**When another module deletes accounts.** Some modules delete the accounts they made themselves. While such an
+account is in a team, this module refuses that at the end of the order, and the other module reports the failure in
+its own words. Release and delete the account yourself then.
+
+A task in the module `tasks` that somebody else tied to the account is not touched by the release; the dry run
+shows what the deletion does.
+
+Until a later version of the kernel, in which references protect their target, the kernel also deletes an account
+whose members have all left without a release. The result is the same; get used to releasing first, because that
+version will refuse it.
 
 ## Known limits
 
@@ -238,11 +288,16 @@ back; the text then answers every open question. A tenant administrator who hold
 | Ids are not capabilities | Passing on a message id does not let the receiver read it; refer to the message as an attachment instead, which places it in the recipients' mailboxes. |
 | Message size | A message may need at most 600 placements: 1 + R + A × (R + 1) + F for R recipients, A attachments, questions and answers, and F the placements of messages passed on ([operations.md](../developer/operations.md#limits)). |
 | Event streams | At most 50 per tenant, shared with drones. |
-| Agents per sponsor | At most 20, removed and switched-off ones included. Passing one on makes room. |
+| Agents per sponsor | At most 20, removed and switched-off ones included. Passing one on makes room, and so does deleting the account of a removed one. |
 | The sponsor in the module `tasks` | Somebody with `tasks:worker` at the root room can take the sponsor off the task of a request. It then no longer shows among the sponsor's tasks, but on "My agents", and can be decided there. |
 | The task of a card in the module `tasks` | Somebody with `tasks:worker` at the root room can change its subject, its date and its assignees. The card itself stays as it was sent and is answered on the page or with `answer`. |
 | No page for cards | "Mailbox and teams" shows a card as a message. Single questions are answered with the operation `answer`. |
 | No central services, no aliases | All members are addressed by name within their team. |
+
+## Upgrading from 0.4
+
+Nothing to set up. New is how [accounts are deleted](#deleting-an-account). A person who leaves a team stops reading
+the mail of all its agents, not only of those they sponsored last.
 
 ## Upgrading from 0.3
 

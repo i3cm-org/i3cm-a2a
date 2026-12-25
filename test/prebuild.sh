@@ -31,20 +31,22 @@
 #   OUT/prev/a2a.wasm       the component of the module 0.3.0
 #   OUT/prev/tasks.wasm     the component of tasks 0.7.0-alpha.11: the module 0.3.0 refuses the mark
 #                           tasks 0.8 puts on an open request
+#   OUT/prev4/              the same three files for the module 0.4.0, with tasks 0.8.0-alpha.1
 #   OUT/versions.txt        what was built from which commit
 #
 # PARTS=new leaves out OUT/mid and OUT/old, which only test/transition.sh needs.
 #
 # The module 0.3.0 comes from the package of its release, or from the file PREV_PACKAGE names; PREV_SHA256
 # is its SHA-256 when it is another one. The way from-0.3 of test/transition.sh needs OUT/new and OUT/prev
-# alone:
+# alone, the way from-0.4 OUT/new and OUT/prev4:
 #
 #   PARTS=new sh test/prebuild.sh
 #   PREBUILT=test/.work/prebuilt sh test/transition.sh from-0.3
+#   PREBUILT=test/.work/prebuilt sh test/transition.sh from-0.4
 #
 # The module 0.1.0 comes from its package: $OLD_PACKAGE, default dist/a2a-0.1.0.tar.gz, or
 # test/a2a-0.1.0.tar.gz when the repository was copied without dist/. The packages of the module
-# 0.2.0 and of tasks come from their releases. Each is checked against the SHA-256 given here. The
+# 0.2.0, of the module 0.4.0 and of tasks come from their releases. Each is checked against the SHA-256 given here. The
 # binaries need a C library at least as new as the build host's.
 set -eu
 
@@ -154,18 +156,24 @@ earlier() { # stage, ref, package
   cp target/release/i3cm-server "$out/$1/i3cm-server"
   cp "$work/a2a-$1/module.wasm" "$out/$1/a2a.wasm"
 }
-rm -rf "$out/prev"
-if [ -n "$prev_sha" ]; then
-  # the same kernel as the new module, with the tasks of its time
-  [ -n "$prev" ] || { package i3cm-a2a/releases/download/v0.3.0/a2a-0.3.0.tar.gz "$prev_sha"; prev=$package; }
-  mkdir -p "$out/prev"
-  unpacked "$prev" "$work/a2a-prev"
-  grep -q 'name: "a2a".*version: "0\.3\.0"' "$work/a2a-prev/src/module.ts" || { echo "$prev is not the module 0.3.0" >&2; exit 1; }
+# an earlier module on the same kernel as the new one, with the tasks of its time
+previous() { # stage, package, version, package of tasks
+  mkdir -p "$out/$1"
+  unpacked "$2" "$work/a2a-$1"
+  grep -qF "version: \"$3\"" "$work/a2a-$1/src/module.ts" || { echo "$2 is not the module $3" >&2; exit 1; }
   cd "$work/kernel"
-  node tools/typecat/typecat.mjs types --module "$tasks7" --module "$work/a2a-prev/src" --out "$out/prev/catalog.json"
-  cp "$work/a2a-prev/module.wasm" "$out/prev/a2a.wasm"
-  unpacked "$tasks7" "$work/tasks-0.7" && cp "$work/tasks-0.7/module.wasm" "$out/prev/tasks.wasm"
+  node tools/typecat/typecat.mjs types --module "$4" --module "$work/a2a-$1/src" --out "$out/$1/catalog.json"
+  cp "$work/a2a-$1/module.wasm" "$out/$1/a2a.wasm"
+  unpacked "$4" "$work/tasks-$1" && cp "$work/tasks-$1/module.wasm" "$out/$1/tasks.wasm"
+}
+rm -rf "$out/prev" "$out/prev4"
+if [ -n "$prev_sha" ]; then
+  [ -n "$prev" ] || { package i3cm-a2a/releases/download/v0.3.0/a2a-0.3.0.tar.gz "$prev_sha"; prev=$package; }
+  previous prev "$prev" 0.3.0 "$tasks7"
 fi
+package i3cm-a2a/releases/download/v0.4.0/a2a-0.4.0.tar.gz \
+  228e53a46f6fcf0bbf7026bfd3e4ba8c1f73bdc39cf49113f5a25339b8ca163f
+previous prev4 "$package" 0.4.0 "$tasks"
 if [ "$parts" = all ]; then
   package i3cm-a2a/releases/download/v0.2.0/a2a-0.2.0.tar.gz \
     29c8b92071cfdb9e80062fed378e469e5fa6eb3a85dd1ed982ac61941395c6ee
@@ -182,6 +190,7 @@ fi
   echo "simple-a2a $(git -C "$work/simple-a2a" rev-parse HEAD) $sa2a_ref"
   echo "module $version, tasks $(basename "$tasks"), $(basename "$tasks7") and $(basename "$tasks6")"
   [ ! -f "$out/prev/a2a.wasm" ] || echo "module-prev $(sha256sum "$out/prev/a2a.wasm" | cut -d' ' -f1) 0.3.0"
+  echo "module-prev4 $(sha256sum "$out/prev4/a2a.wasm" | cut -d' ' -f1) 0.4.0"
   [ "$parts" != all ] || echo "module-old $(sha256sum "$pkg" | cut -d' ' -f1) $(basename "$pkg")"
   echo "built $(date -u +%FT%TZ) on $(uname -m), $(ldd --version 2>/dev/null | head -1)"
 } > "$out/versions.txt"

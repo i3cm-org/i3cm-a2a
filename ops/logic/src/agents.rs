@@ -31,7 +31,9 @@ const ACCOUNT_NAME_CHARS: usize = 100;
 pub struct Agent {
     pub id: String,
     pub member: String,
-    pub account: String,
+    /// Gone once the account was released or deleted: the agent then has no sponsor either, and
+    /// counts as switched off.
+    pub account: Option<String>,
     /// The agent's own room below `a2a/agents`.
     pub room: String,
     pub name: String,
@@ -54,14 +56,13 @@ pub fn load(sys: &dyn Host, id: &str) -> Result<Option<Agent>, String> {
     let Some(a) = sys.get(id).ok().filter(|o| has_type(o, "a2a:Agent")) else {
         return Ok(None);
     };
-    let broken = || format!("agent {id} without its member, account or team");
+    let broken = || format!("agent {id} without its member or team");
     let member = first_ref(&a, "member").ok_or_else(broken)?;
-    let account = first_ref(&a, "account").ok_or_else(broken)?;
     let m = sys.get(&member)?;
     let t = "a2a:Member";
     Ok(Some(Agent {
         id: id.to_string(),
-        account,
+        account: first_ref(&a, "account"),
         room: rooms::only_room(&a, id)?,
         name: attr_str(&m, t, "name"),
         key: attr_str(&m, t, "key"),
@@ -70,6 +71,13 @@ pub fn load(sys: &dyn Host, id: &str) -> Result<Option<Agent>, String> {
         version: m["_version"].clone(),
         member,
     }))
+}
+
+/// Whether the module made the account for an agent, which belongs to one member of one team. The
+/// account of a released agent is told by its origin.
+pub fn of_module(account: &Value) -> bool {
+    first_ref(account, "a2aAgent").is_some()
+        || attr_str(account, "base:AgentAccount", "origin") == ORIGIN
 }
 
 /// The agent an account belongs to, if the module made the account.
@@ -108,17 +116,19 @@ pub fn is_admin(caller: &dyn Host, sys: &dyn Host) -> Result<bool, String> {
     }
 }
 
-/// The sponsor of an account the module made; `None` when the sponsor's account was deleted.
-pub fn sponsor_of(sys: &dyn Host, account: &str) -> Result<Option<String>, String> {
-    Ok(param_str(&sys.account_info(account)?, "sponsor").map(String::from))
+/// The sponsor of an agent; `None` when the sponsor's account was deleted, or the agent has no
+/// account any more.
+pub fn sponsor_of(sys: &dyn Host, agent: &Agent) -> Result<Option<String>, String> {
+    match &agent.account {
+        Some(a) => Ok(param_str(&sys.account_info(a)?, "sponsor").map(String::from)),
+        None => Ok(None),
+    }
 }
 
 /// An agent for its sponsor or an administrator; the same answer for a foreign and an unknown one.
 fn managed(caller: &dyn Host, sys: &dyn Host, id: &str) -> Result<Agent, String> {
     let a = load(sys, id)?.ok_or_else(|| unknown_agent(id))?;
-    if sponsor_of(sys, &a.account)?.as_deref() == Some(caller.me().as_str())
-        || is_admin(caller, sys)?
-    {
+    if sponsor_of(sys, &a)?.as_deref() == Some(caller.me().as_str()) || is_admin(caller, sys)? {
         Ok(a)
     } else {
         Err(unknown_agent(id))
@@ -143,25 +153,29 @@ fn sponsored(sys: &dyn Host, person: &str) -> Result<Vec<Value>, String> {
     Ok(out)
 }
 
-/// The agents a person sponsors in a team, removed ones included.
-pub fn sponsored_in_team(sys: &dyn Host, person: &str, team: &str) -> Result<Vec<Agent>, String> {
+/// The agents a person sponsors in any team, removed ones included.
+pub fn sponsored_agents(sys: &dyn Host, person: &str) -> Result<Vec<Agent>, String> {
     let mut out = Vec::new();
     for account in sponsored(sys, person)? {
-        if let Some(a) = of_account(sys, &account)?
-            && a.team == team
-        {
-            out.push(a);
-        }
+        out.extend(of_account(sys, &account)?);
     }
     Ok(out)
 }
 
-/// The refusal of a sponsor who leaves a team while an agent of theirs is in it.
+/// The agents a person sponsors in a team, removed ones included.
+pub fn sponsored_in_team(sys: &dyn Host, person: &str, team: &str) -> Result<Vec<Agent>, String> {
+    let mut out = sponsored_agents(sys, person)?;
+    out.retain(|a| a.team == team);
+    Ok(out)
+}
+
+/// The refusal of a sponsor who leaves a team, or whose account is released, while an agent of theirs
+/// is in one.
 pub fn sponsor_has_agents(agents: Vec<Value>) -> String {
     error(
         "a2a.sponsor_has_agents",
         409,
-        "you sponsor agents in this team that are not removed",
+        "this person sponsors agents that are not removed",
         "Remove them with a2a:removeAgent, or let an administrator pass them to another member of the team with a2a:transferSponsor.",
         json!({ "agents": agents }),
     )
@@ -189,7 +203,7 @@ pub fn is_active_in_team(sys: &dyn Host, person: &str, team: &str) -> Result<boo
     Ok(active_in_team(sys, person, team)?.is_some())
 }
 
-fn switched_off(account: &Value) -> bool {
+pub fn switched_off(account: &Value) -> bool {
     attr(account, "base:Account", "deactivated").and_then(Value::as_bool) == Some(true)
 }
 
@@ -263,7 +277,7 @@ pub fn add_agent(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Value, 
             None => None,
         };
         let mine = match agent {
-            Some(a) if sponsor_of(sys, &a.account)?.as_deref() == Some(me.as_str()) => Some(a.id),
+            Some(a) if sponsor_of(sys, &a)?.as_deref() == Some(me.as_str()) => Some(a.id),
             _ => None,
         };
         return Err(taken(mine));
@@ -328,7 +342,15 @@ pub fn add_agent(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Value, 
 pub fn issue_code(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Value, String> {
     let id = required(p, "agent")?;
     let a = load(sys, id)?.ok_or_else(|| unknown_agent(id))?;
-    let info = sys.account_info(&a.account)?;
+    let Some(account) = &a.account else {
+        // nobody sponsors it any more; only an administrator learns that there was such an agent
+        return Err(if a.removed() && is_admin(caller, sys)? {
+            agent_removed(id)
+        } else {
+            unknown_agent(id)
+        });
+    };
+    let info = sys.account_info(account)?;
     if param_str(&info, "sponsor") != Some(caller.me().as_str()) {
         return Err(unknown_agent(id));
     }
@@ -336,20 +358,23 @@ pub fn issue_code(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Value,
         return Err(agent_removed(id));
     }
     if info["active"] != json!(true) {
-        let by = attr(&sys.get(&a.account)?, "base:AgentAccount", "deactivatedBy").cloned();
+        let by = attr(&sys.get(account)?, "base:AgentAccount", "deactivatedBy").cloned();
         return Err(error(
             "a2a.agent_deactivated",
             409,
             "the account of this agent is switched off",
-            &format!(
-                "A tenant administrator switches it on: #a=_id&n=o:{}",
-                a.account
-            ),
+            &format!("A tenant administrator switches it on: #a=_id&n=o:{account}"),
             json!({ "agent": id, "deactivatedBy": by }),
         ));
     }
-    sys.revoke_tokens(&a.account)?;
-    let code = sys.issue_redeem_code(&a.account, CODE_TTL_MINUTES)?;
+    sys.revoke_tokens(account)?;
+    // the kernel looks at the sponsor again, under its lock: the agent was passed on meanwhile
+    let code =
+        sys.issue_redeem_code(account, CODE_TTL_MINUTES)
+            .map_err(|e| match kernel_error_id(&e).as_deref() {
+                Some("agent.not_sponsor") => unknown_agent(id),
+                _ => e,
+            })?;
     Ok(json!({ "code": code["secret"], "expires": code["expires"] }))
 }
 
@@ -363,8 +388,11 @@ pub fn remove_agent(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Valu
     let mut ops = Vec::new();
     if !a.removed() {
         ops.push(json!({ "op": "update", "id": a.member, "types": { "a2a:Member": { "state": LEFT, "slot": left_slot(&a.member) } } }));
-        if a.state == ACTIVE {
-            ops.extend(rooms::membership_end_ops(sys, &a.key, &a.team, &a.account)?);
+        // the membership in the team's group ended with the account
+        if a.state == ACTIVE
+            && let Some(account) = &a.account
+        {
+            ops.extend(rooms::membership_end_ops(sys, &a.key, &a.team, account)?);
         }
     }
     let open = requests::open_of(sys, &a.id)?;
@@ -375,9 +403,11 @@ pub fn remove_agent(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Valu
             ops.extend(requests::close_ops(&r.id, withdrawn));
         }
     }
-    if !a.removed() {
-        sys.deactivate_account(&a.account)?;
-        sys.revoke_tokens(&a.account)?;
+    if !a.removed()
+        && let Some(account) = &a.account
+    {
+        sys.deactivate_account(account)?;
+        sys.revoke_tokens(account)?;
     }
     if !ops.is_empty() {
         // the member is written unless the agent was removed before: an agent that joined
@@ -399,9 +429,10 @@ pub fn transfer_sponsor(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<
         Some(a) if is_admin(caller, sys)? => a,
         _ => return Err(unknown_agent(id)),
     };
-    if a.removed() {
-        return Err(agent_removed(id));
-    }
+    let account = match &a.account {
+        Some(account) if !a.removed() => account,
+        _ => return Err(agent_removed(id)),
+    };
     let new = required(p, "sponsor")?;
     let bad_sponsor = || {
         error(
@@ -418,7 +449,7 @@ pub fn transfer_sponsor(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<
         .ok_or_else(bad_sponsor)?;
     let (new_member, m) = active_in_team(sys, new, &a.team)?.ok_or_else(bad_sponsor)?;
 
-    let old = sponsor_of(sys, &a.account)?;
+    let old = sponsor_of(sys, &a)?;
     let changes = old.as_deref() != Some(new);
     // the account that hands over; on a repetition nobody does
     let old = old.filter(|_| changes);
@@ -448,7 +479,7 @@ pub fn transfer_sponsor(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<
         }
     }
     if changes {
-        sys.set_sponsor(&a.account, new)?;
+        sys.set_sponsor(account, new)?;
     }
     if changes || !ops.is_empty() {
         // first, so that whatever changed meanwhile answers `a2a.changed`; every open request,
@@ -482,7 +513,8 @@ fn sponsor_entry(sys: &dyn Host, sponsor: Option<&str>, team: &str) -> Result<Va
 
 /// What `peers` says about a member beyond its own entry: nothing for a member that is no agent of
 /// the module, else `{member, name}` of the sponsor, who reads the agent's mail, or `null` when it
-/// has none or the sponsor's account is switched off.
+/// has none or the sponsor's account is switched off. An agent without its account has no sponsor;
+/// its last one reads on while the assignment at the mailbox lasts, and is named by it.
 pub fn peer_sponsor(sys: &dyn Host, member: &str) -> Result<Option<Value>, String> {
     let Some(agent) = first_ref(&sys.get(member)?, "agent") else {
         return Ok(None);
@@ -490,7 +522,14 @@ pub fn peer_sponsor(sys: &dyn Host, member: &str) -> Result<Option<Value>, Strin
     let Some(a) = load(sys, &agent)? else {
         return Ok(None);
     };
-    let Some(sponsor) = sponsor_of(sys, &a.account)? else {
+    let sponsor = match &a.account {
+        Some(_) => sponsor_of(sys, &a)?,
+        None => {
+            let mailbox = mailbox_room(sys, &a.member, &team_room(sys, &a.team)?)?;
+            rooms::holder_at(sys, SPONSOR_READER, &mailbox)?
+        }
+    };
+    let Some(sponsor) = sponsor else {
         return Ok(Some(Value::Null));
     };
     if switched_off(&sys.get(&sponsor)?) {
@@ -514,7 +553,7 @@ pub fn agents(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Value, Str
             of_account(sys, &account)?.filter(|a| team.is_none_or(|t| t == a.team) && offset == 0);
         let entries = match own {
             Some(a) => {
-                let sponsor = sponsor_of(sys, &a.account)?;
+                let sponsor = sponsor_of(sys, &a)?;
                 vec![json!({
                     "agent": a.id, "member": a.member, "name": a.name, "team": a.team, "removed": a.removed(),
                     "sponsor": sponsor_entry(sys, sponsor.as_deref(), &a.team)?,
@@ -527,15 +566,35 @@ pub fn agents(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Value, Str
     }
     let admin = is_admin(caller, sys)?;
     let mine = sponsored(sys, &me)?;
+    // the mailboxes the caller reads along in: they tell the last sponsor of an agent without account
+    let along: Vec<String> = rooms::assignments_of(sys, SPONSOR_READER, &[&me])?
+        .into_iter()
+        .map(|a| a.room)
+        .collect();
     let ids: Vec<String> = if admin {
         query_all(sys, "a2a:Agent", json!({ "where": "", "limit": 500 }))?
             .iter()
             .filter_map(|a| param_str(a, "id").map(String::from))
             .collect()
     } else {
-        mine.iter()
+        let mut ids: Vec<String> = mine
+            .iter()
             .filter_map(|a| first_ref(a, "a2aAgent"))
-            .collect()
+            .collect();
+        if !along.is_empty() {
+            for a in query_all(
+                sys,
+                "a2a:Agent",
+                json!({ "where": "@a2a:released", "references": true, "limit": 500 }),
+            )? {
+                if let (Some(id), Some(member)) = (param_str(&a, "id"), first_ref(&a, "member"))
+                    && mailbox_among(sys, &member, &along)?.is_some()
+                {
+                    ids.push(id.to_string());
+                }
+            }
+        }
+        ids
     };
     let open = requests::open_by_agent(sys)?;
     let mut window = Window::new(offset, limit);
@@ -551,7 +610,10 @@ pub fn agents(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Value, Str
         if team.is_some_and(|t| t != a.team) || (team.is_some() && window.skip()) {
             continue;
         }
-        window.push(agent_entry(sys, &a, &me, admin, &open)?);
+        window.push(match &a.account {
+            Some(account) => agent_entry(sys, &a, account, &me, admin, &open)?,
+            None => released_entry(sys, &a, &along)?,
+        });
     }
     if admin && !window.full() {
         for m in query_all(
@@ -578,21 +640,55 @@ pub fn agents(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Value, Str
     }))
 }
 
+/// The one of `boxes` a member lies in: its mailbox, as far as it is among them.
+fn mailbox_among(sys: &dyn Host, member: &str, boxes: &[String]) -> Result<Option<String>, String> {
+    let mut lies = rooms::rooms_of(&sys.get(member)?).into_iter();
+    Ok(lies.find(|r| boxes.contains(r)))
+}
+
+/// The fields of an entry that tell about the access of the account.
+const ACCESS: [&str; 5] = [
+    "redeemedAt",
+    "attemptsAfterUse",
+    "tokens",
+    "tokenExpires",
+    "lastUsed",
+];
+
+/// The entry of an agent whose account was released or deleted. Nothing is left to do with it; its
+/// last sponsor reads its mail while the assignment at the mailbox lasts.
+fn released_entry(sys: &dyn Host, a: &Agent, along: &[String]) -> Result<Value, String> {
+    let mut e = json!({
+        "agent": a.id, "member": a.member, "account": null, "name": a.name, "team": a.team,
+        "removed": a.removed(), "released": true, "active": false, "deactivatedBy": null,
+        "sponsor": null, "openRequests": 0,
+        "may": { "issueCode": false, "removeAgent": false, "transferSponsor": false, "releaseAccount": false },
+    });
+    for k in ACCESS {
+        e[k] = Value::Null;
+    }
+    if let Some(mailbox) = mailbox_among(sys, &a.member, along)? {
+        e["mailbox"] = json!(mailbox);
+    }
+    Ok(e)
+}
+
 fn agent_entry(
     sys: &dyn Host,
     a: &Agent,
+    account_id: &str,
     me: &str,
     admin: bool,
     open: &BTreeMap<String, usize>,
 ) -> Result<Value, String> {
-    let info = sys.account_info(&a.account)?;
-    let account = sys.get(&a.account)?;
+    let info = sys.account_info(account_id)?;
+    let account = sys.get(account_id)?;
     let sponsor = param_str(&info, "sponsor");
     let own = sponsor == Some(me);
     let active = info["active"] == json!(true);
     let mut e = json!({
-        "agent": a.id, "member": a.member, "account": a.account, "name": a.name, "team": a.team,
-        "removed": a.removed(), "active": active,
+        "agent": a.id, "member": a.member, "account": account_id, "name": a.name, "team": a.team,
+        "removed": a.removed(), "released": false, "active": active,
         "deactivatedBy": attr(&account, "base:AgentAccount", "deactivatedBy"),
         "sponsor": sponsor_entry(sys, sponsor, &a.team)?,
         "openRequests": open.get(&a.id).copied().unwrap_or(0),
@@ -600,15 +696,10 @@ fn agent_entry(
             "issueCode": own && !a.removed() && active,
             "removeAgent": !a.removed(),
             "transferSponsor": admin && !a.removed(),
+            "releaseAccount": admin && a.removed() && !active,
         },
     });
-    for k in [
-        "redeemedAt",
-        "attemptsAfterUse",
-        "tokens",
-        "tokenExpires",
-        "lastUsed",
-    ] {
+    for k in ACCESS {
         e[k] = info[k].clone();
     }
     if own {
@@ -636,8 +727,8 @@ fn unsponsored_entry(
     }
     Ok(Some(json!({
         "agent": null, "member": member["id"], "account": account, "name": attr_str(member, "a2a:Member", "name"),
-        "team": in_team, "removed": false, "active": !switched_off(&o), "sponsor": null, "openRequests": 0,
-        "may": { "issueCode": false, "removeAgent": false, "transferSponsor": false },
+        "team": in_team, "removed": false, "released": false, "active": !switched_off(&o), "sponsor": null, "openRequests": 0,
+        "may": { "issueCode": false, "removeAgent": false, "transferSponsor": false, "releaseAccount": false },
     })))
 }
 

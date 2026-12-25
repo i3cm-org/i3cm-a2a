@@ -231,7 +231,9 @@ class Mailbox extends A2aElement {
     // reaches says the module, unless recipients are named
     const asked = answer?.card?.kind === "question" && answer.recipients.some((r) => r.name === m.name);
     const query = el("input", { type: "checkbox" }) as HTMLInputElement;
-    const toLabel = el("span", {}, this.t("a2a-ui-recipients"));
+    // an empty field does not reach everybody else when a card is answered: until it is known whom, no
+    // word of that
+    const toLabel = el("span", {}, this.t(asked ? "a2a-ui-recipients-plain" : "a2a-ui-recipients"));
     const to = el("input", { type: "text", value: answer && !asked ? answer.sender_name : "" }) as HTMLInputElement;
     const subject = el("input", { type: "text", value: answer ? `Re: ${answer.subject}` : "" }) as HTMLInputElement;
     const text = el("textarea", { rows: 12 }) as HTMLTextAreaElement;
@@ -240,7 +242,10 @@ class Mailbox extends A2aElement {
     let peers: Peer[] = [];
     let copies: string[] = [];
     let open = asked;
+    let known = false;
     const showAlong = () => {
+      // half of it would name too few
+      if (!known) return;
       let names = this.names(to.value);
       if (answer && asked) {
         const unnamed = query.checked ? [answer.sender_name] : [answer.sender_name, ...copies];
@@ -260,19 +265,18 @@ class Mailbox extends A2aElement {
     to.addEventListener("input", showAlong);
     query.addEventListener("change", showAlong);
     const choice = asked ? el("div", {}, el("label", {}, query, " ", this.t("a2a-ui-query")), el("p", {}, this.t("a2a-ui-query-hint"))) : null;
-    if (answer && asked) {
-      showAlong();
-      this.op<{ state: string; copy_to: string[] }>("card", { id: answer.message_id }).then((c) => {
+    const card = answer && asked
+      ? this.op<{ state: string; copy_to: string[] }>("card", { id: answer.message_id }).then((c) => {
         copies = c.copy_to;
         // nothing waits for an answer any more: an ordinary message
         if (c.state !== "open") {
           open = query.checked = false;
           choice?.remove();
         }
-        showAlong();
-      }, (e) => this.fail(e));
-    }
-    this.op<{ entries: Peer[] }>("peers", { member: m.member }).then((r) => { peers = r.entries; showAlong(); }, (e) => this.fail(e));
+      })
+      : null;
+    const others = this.op<{ entries: Peer[] }>("peers", { member: m.member }).then((r) => { peers = r.entries; });
+    Promise.all([card, others]).then(() => { known = true; showAlong(); }, (e) => this.fail(e));
     const form = el("form", { class: "a2a-form" },
       choice,
       el("label", {}, toLabel, to), along,

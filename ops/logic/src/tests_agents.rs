@@ -437,6 +437,17 @@ fn a_new_code_ends_the_tokens_and_is_for_the_sponsor_only() {
 }
 
 #[test]
+fn a_sponsor_overtaken_by_a_transfer_gets_no_code_and_no_error_of_the_kernel() {
+    let h = hosted().joined();
+    let ahead = || h.transfer(&h.c.carol);
+    let p = json!({ "agent": h.agent });
+    let r = overtaken(&h.c.w, &h.c.alice, issue_code, p, &ahead);
+    assert_eq!(refusal(r, "a2a.unknown_agent"), json!({ "agent": h.agent }));
+    // the tokens the old sponsor would have ended stay
+    assert_eq!(h.c.w.borrow().accounts[&h.account].tokens, 1);
+}
+
+#[test]
 fn a_switched_off_account_gets_no_code() {
     let h = hosted().joined();
     for by in ["admin", "sponsor"] {
@@ -1886,7 +1897,7 @@ fn agents_lists_what_concerns_the_caller() {
     );
     assert_eq!(
         e["may"],
-        json!({ "issueCode": true, "removeAgent": true, "transferSponsor": false })
+        json!({ "issueCode": true, "removeAgent": true, "transferSponsor": false, "releaseAccount": false })
     );
     assert_eq!(mine["limit"], json!({ "max": 20, "used": 1 }));
     assert_eq!(mine["may"]["addAgent"], true);
@@ -1919,8 +1930,18 @@ fn agents_lists_what_concerns_the_caller() {
     assert!(e.get("mailbox").is_none());
     assert_eq!(
         e["may"],
-        json!({ "issueCode": false, "removeAgent": true, "transferSponsor": true })
+        json!({ "issueCode": false, "removeAgent": true, "transferSponsor": true, "releaseAccount": false })
     );
+    // the account of a removed agent is released by an administrator, while it is switched off
+    h.remove(&h.c.alice);
+    let may =
+        |who: &str| h.ok(who, agents, json!({}))["entries"][0]["may"]["releaseAccount"].clone();
+    assert_eq!(
+        (may(&h.admin), may(&h.c.alice)),
+        (json!(true), json!(false))
+    );
+    h.c.w.borrow_mut().switch(&h.account, true, "");
+    assert_eq!(may(&h.admin), false);
 }
 
 #[test]
