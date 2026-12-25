@@ -1189,6 +1189,129 @@ fn envelopes_tell_cards_from_messages() {
     }
 }
 
+/// The envelope of a message as `message` answers it.
+fn enveloped(h: &Hosted, who: &str, id: &str) -> Value {
+    h.source(who, |caller, _, p| message(caller, p), json!({ "id": id }))
+        .unwrap()
+}
+
+#[test]
+fn an_envelope_says_whether_a_person_sent_the_message() {
+    let h = desk();
+    let (alice, bot) = (h.c.alice.clone(), h.account.clone());
+    let write = |who: &str, member: &str, to: &str| {
+        let p = json!({ "member": member, "to": [to], "subject": "s", "body": "b" });
+        text(&h.ok(who, send, p), "message_id")
+    };
+    let of_person = write(&alice, &h.c.m_alice, "helper");
+    let of_agent = write(&bot, &h.member, "alice");
+    assert_eq!(h.attr(&of_person, "senderKind"), "person");
+    assert_eq!(h.attr(&of_agent, "senderKind"), "agent");
+    let e = enveloped(&h, &bot, &of_person);
+    assert_eq!(e["sender_person"], true);
+    assert_eq!(e["sender_kind"], "peer");
+    assert!(e.get("answers").is_none() && e.get("in_reply_to_card").is_none());
+    assert_eq!(enveloped(&h, &alice, &of_agent)["sender_person"], false);
+    // cards of either, and what takes their place
+    let card = h.card(asking(&h, "alice", 1));
+    let gone = h.ok(&bot, withdraw_card, json!({ "card": card }));
+    for id in [card, text(&gone, "message_id")] {
+        assert_eq!(enveloped(&h, &alice, &id)["sender_person"], false);
+    }
+    let p = with(asking(&h, "carol", 1), json!({ "member": h.c.m_alice }));
+    let id = text(&h.ok(&alice, send_card, p), "message_id");
+    assert_eq!(enveloped(&h, &h.c.carol, &id)["sender_person"], true);
+    // the inbox says it as well
+    let handle = Handle {
+        w: &h.c.w,
+        me: bot.clone(),
+    };
+    let received = inbox(&handle, &json!({ "member": h.member })).unwrap();
+    assert_eq!(received["entries"][0]["sender_person"], true);
+}
+
+#[test]
+fn an_envelope_tells_an_answer_from_a_question_back() {
+    let h = desk();
+    let (alice, carol) = (h.c.alice.clone(), h.c.carol.clone());
+    let id = h.card(with(asking(&h, "alice", 3), json!({ "copyTo": ["carol"] })));
+    let sent = |a: Value| text(&a, "message_id");
+    let back = sent(h.reply(&alice, &h.c.m_alice, &id, json!({ "query": true })));
+    let e = enveloped(&h, &h.account, &back);
+    assert_eq!(e["sender_person"], true);
+    assert!(e.get("answers").is_none());
+    assert_eq!(
+        (&e["in_reply_to"], &e["in_reply_to_card"]),
+        (&json!(id), &json!("ANG-12"))
+    );
+    let p = json!({ "card": id, "answers": [{ "question": "2", "choice": "yes" }] });
+    let one = sent(h.ok(&alice, answer, p));
+    let rest = sent(h.reply(&alice, &h.c.m_alice, &id, json!({})));
+    for (m, answers) in [(&one, 1), (&rest, 2)] {
+        let e = enveloped(&h, &h.account, m);
+        assert_eq!(
+            (&e["answers"], &e["in_reply_to_card"]),
+            (&json!(answers), &json!("ANG-12"))
+        );
+        // who gets the answers as well reads how many, and nothing of the card
+        let e = enveloped(&h, &carol, m);
+        assert_eq!(
+            (&e["answers"], &e["sender_person"]),
+            (&json!(answers), &json!(true))
+        );
+        assert!(e.get("in_reply_to_card").is_none());
+    }
+    // a reply to what is no card
+    let p = json!({ "member": h.member, "to": ["alice"], "subject": "s", "body": "b", "inReplyTo": rest });
+    let thanks = sent(h.ok(&h.account, send, p));
+    let e = enveloped(&h, &alice, &thanks);
+    assert!(e["in_reply_to"] == rest && e.get("in_reply_to_card").is_none());
+}
+
+#[test]
+fn messages_from_before_say_so_only_when_they_answer() {
+    let h = desk();
+    let alice = h.c.alice.clone();
+    let id = h.card(asking(&h, "alice", 1));
+    let back = h.reply(&alice, &h.c.m_alice, &id, json!({ "query": true }));
+    let answered = h.reply(&alice, &h.c.m_alice, &id, json!({}));
+    let (back, answered) = (text(&back, "message_id"), text(&answered, "message_id"));
+    for m in [&id, &back, &answered] {
+        let mut w = h.c.w.borrow_mut();
+        assert!(
+            w.objs
+                .get_mut(m)
+                .unwrap()
+                .attrs
+                .remove("senderKind")
+                .is_some()
+        );
+    }
+    for m in [&id, &back] {
+        assert!(enveloped(&h, &alice, m).get("sender_person").is_none());
+    }
+    let e = enveloped(&h, &h.account, &answered);
+    assert_eq!(
+        (&e["sender_person"], &e["answers"]),
+        (&json!(true), &json!(1))
+    );
+}
+
+#[test]
+fn a_card_without_its_subject_key_or_kind_is_refused() {
+    let h = desk();
+    let without = |field: &str, id: &str| {
+        let p = with(asking(&h, "alice", 1), json!({ field: null }));
+        h.no(&h.account, send_card, p, id)
+    };
+    let e = without("subject", "a2a.missing_parameter");
+    assert_eq!(e["name"], "subject");
+    for field in ["key", "kind"] {
+        let e = without(field, "a2a.bad_card");
+        assert_eq!((&e["field"], &e["why"]), (&json!(field), &json!("missing")));
+    }
+}
+
 // ---------------------------------------------------------------------------------------------
 // At the same time
 

@@ -1086,6 +1086,9 @@ fn recipients(to: &[rules::Peer]) -> Vec<Value> {
         .collect()
 }
 
+/// `a2a:Message.senderKind` of a message that a person's own account sent.
+const PERSON: &str = "person";
+
 /// How the deliveries of a message come into being.
 #[derive(Clone, Copy, PartialEq)]
 enum Deliver {
@@ -1176,8 +1179,14 @@ impl<'a> Draft<'a> {
         rooms::check_weight(self.to.len(), parts, forwarded)?;
         let body_size = self.body.len() as i64;
         let names: Vec<&str> = self.to.iter().map(|m| m.name.as_str()).collect();
+        // recorded now: later the account may be released or deleted
+        let kind = if cards::is_person(&sys.get(&caller.me())?) {
+            PERSON
+        } else {
+            "agent"
+        };
         let mut types = json!({ "a2a:Message": {
-            "subject": self.subject, "sentAt": self.sent_at, "senderName": self.me.name, "recipientNames": names,
+            "subject": self.subject, "sentAt": self.sent_at, "senderName": self.me.name, "senderKind": kind, "recipientNames": names,
             "bodySize": body_size, "totalSize": body_size } });
         if let Some(card) = self.card {
             types[cards::CARD] = card;
@@ -1899,6 +1908,12 @@ pub fn message(caller: &dyn Host, p: &Value) -> Result<Value, String> {
     let id = required(p, "id")?;
     readable_message(caller, id)?;
     let mut e = envelope(caller, id)?;
+    // the key of the card it replies to, for whoever reads that card
+    if let Some(card) = e["in_reply_to"].as_str().and_then(|r| caller.get(r).ok())
+        && let Some(key) = attr(&card, cards::CARD, "key")
+    {
+        e["in_reply_to_card"] = key.clone();
+    }
     if p.get("body").and_then(Value::as_bool) == Some(true) {
         e["body"] = json!(caller.text(id, "a2a:body")?);
     }
@@ -1960,6 +1975,17 @@ pub fn envelope(h: &dyn Host, id: &str) -> Result<Value, String> {
     }
     if let Some(replaced) = first_ref(&m, "replaces") {
         e["replaces"] = json!(replaced);
+    }
+    // at most 20 answers, like the attachments in the object's references
+    let answers = refs(&m, "answers").len();
+    if answers > 0 {
+        e["answers"] = json!(answers);
+    }
+    // messages from before 0.6 do not say who sent them, but only a person answers a card
+    match attr(&m, t, "senderKind").and_then(Value::as_str) {
+        Some(kind) => e["sender_person"] = json!(kind == PERSON),
+        None if answers > 0 => e["sender_person"] = json!(true),
+        None => {}
     }
     Ok(e)
 }
