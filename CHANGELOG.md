@@ -1,8 +1,9 @@
 # Changelog
 
-## 0.6.0
+## 0.6.0 (2026-12-25)
 
-Cards and their answers for clients of the gateway. No object changes with the upgrade.
+Cards and their answers for clients of the gateway. No object changes with the upgrade. It contains the repairs of
+0.5.2, which was not released on its own.
 
 ### Added
 
@@ -23,7 +24,7 @@ Cards and their answers for clients of the gateway. No object changes with the u
   `sender_person` counts, not the line ([docs/decisions/0020](docs/decisions/0020-the-gateway-says-when-a-person-wrote.md)).
 - The guide of the gateway explains cards, how to recognise an answer and what to do when the recipient has left.
 
-## 0.5.2 (2026-12-25)
+## 0.5.2 (not released, part of 0.6.0)
 
 Small repairs around accounts that go. No object changes with the upgrade.
 

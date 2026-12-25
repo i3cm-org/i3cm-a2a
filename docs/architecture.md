@@ -305,15 +305,11 @@ All pages read and write through the module's operations and never write objects
 Bringing in an agent, issuing a code and passing an agent on need a token of the person's own, which
 the browser does not have. The pages show the command to run instead.
 
-## Upgrading from 0.5.2
-
-0.6.0 adds the optional attribute `Message.senderKind`, which only new messages get, and addresses at the gateway. No
-object changes.
-
 ## Upgrading from 0.5.1
 
-In 0.5.2 the reading of requests ends for a sponsor who leaves the team or is released, as the reading of mail does.
-No object changes, and the upgrade ends no right that is already there.
+0.6.0 adds the optional attribute `Message.senderKind`, which only new messages get, and addresses at the gateway. The
+reading of requests now ends for a sponsor who leaves the team or is released, as the reading of mail does. No object
+changes, and the upgrade ends no right that is already there.
 
 ## Upgrading from 0.5.0
 

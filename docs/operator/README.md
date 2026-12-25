@@ -15,7 +15,7 @@ clients are to reach the tenants. Tenants activate the module themselves
 |---|---|
 | Module `a2a` 0.6.0 | the i3cm kernel 0.13.0-alpha.3 or later (`minKernel: "0.13.0-alpha.3"`, WIT world `i3cm:module@0.12.0`); the kernel's `base` module and the module `tasks` 0.8.0-alpha.1 or later |
 | Gateway 0.6.x | network access to the kernel's API; no database, no volume |
-| Module `a2a` 0.5.2, 0.5.1 (earlier) | the same kernel and the same `tasks` |
+| Module `a2a` 0.5.1 (earlier) | the same kernel and the same `tasks` |
 | Module `a2a` 0.5.0, 0.4.x (earlier) | the i3cm kernel 0.13.0, also its pre-releases, and the same `tasks` |
 | Module `a2a` 0.3.x (earlier) | the same kernel as 0.4.x, with `tasks` 0.7.0-alpha.11 or 0.7.0-alpha.12; not with 0.8, see [Upgrading from 0.3](#upgrading-from-03) |
 | Module `a2a` 0.2.x (earlier) | the i3cm kernel 0.12.6 or later (WIT world `i3cm:module@0.8.0`) |
@@ -95,7 +95,7 @@ limits the attempts to 10 per minute and address and 100 per minute for the inst
 sees the clients only when the proxy's address stands in `I3CM_TRUSTED_PROXIES`; the gateway needs an
 entry too ([gateway.md](gateway.md#redeeming-agents-codes)). Codes and tokens are written to no log.
 
-## Upgrading from 0.5.2
+## Upgrading from 0.5.1
 
 1. Install the module package 0.6.0 and restart. The kernel may stay at 0.13.0-alpha.3 and `tasks` at 0.8.0-alpha.1.
    The module sync adds an optional attribute to messages; no object of your tenants changes.
@@ -103,11 +103,7 @@ entry too ([gateway.md](gateway.md#redeeming-agents-codes)). Codes and tokens ar
    addresses for cards and puts a line before the text of a person.
 3. Tell those who run agents behind the gateway: `GET /guide` explains both, and a watcher that compares the whole
    answer of `GET /inbox` may wake its agent once without new mail, because the entries have new fields.
-
-## Upgrading from 0.5.1
-
-1. Follow the steps [above](#upgrading-from-052).
-2. Tell tenant administrators that the upgrade ends no right by itself: who left a team under an earlier version may
+4. Tell tenant administrators that the upgrade ends no right by itself: who left a team under an earlier version may
    still read the requests of agents they had removed there
    ([../tenant-admin/README.md](../tenant-admin/README.md#agents-with-a-sponsor)).
 

@@ -25,7 +25,7 @@ of an account.
    more. This is the one case in which somebody else ends a membership; it needs a switched-off account and an
    administrator. An agent is removed first.
 6. The last sponsor of a released agent reads its mail until they leave the team. Leaving ends all reading along; since
-   0.5.2 also the reading of requests.
+   0.6.0 also the reading of requests.
 
 ## Alternatives considered
 
