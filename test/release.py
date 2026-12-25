@@ -285,6 +285,28 @@ def sees(oid, token):
 
 wish = denied(checker, KAY)
 
+# --- case 115: nothing of the module is cloned, by nobody
+silent = done(checker["token"], "send", {"member": checker["member"], "to": ["dan"], "subject": "s", "body": "b",
+                                         "attachments": [{"name": "the card", "message_id": asked}]}, "case 115: a message with an attachment")["message_id"]
+again = done(checker["token"], "sendCard", {"member": checker["member"], **question("dan", key="Q-2")}, "case 115: a second card")["message_id"]
+reply = done(DAN, "answer", {"card": again, "answers": [{"question": "1", "choice": "yes"}]}, "case 115: which dan answers")["message_id"]
+s, r = order(ADMIN, [{"op": "attach", "id": dan, "type": "tasks:Task", "values": {"subject": "of somebody else", "status": "open"}}])
+ok(s == 200, "case 115: a member carries the task of another module", r)
+things = {"a2a:Team": team, "a2a:Member": dan, "a2a:Message": silent, "a2a:Card": asked, "a2a:CardQuestion": ends(asked, "questions")[0],
+          "a2a:Answer": ends(reply, "answers")[0], "a2a:Delivery": ends(asked, "deliveries")[0], "a2a:Attachment": ends(silent, "attachments")[0],
+          "a2a:Agent": checker["agent"], "a2a:RightsRequest": wish}
+before = versions(things.values())
+for what, oid in things.items():
+    ok(what in types_of(oid), f"case 115: there is a {what}")
+    for room in ({}, {"room": root}):
+        r = refused(order(ADMIN, [{"op": "clone", "id": oid, "ref": "c", **room}]), "object.no_clone", f"case 115: an administrator clones no {what}", id=oid)
+        ok(r["params"].get("type", "").startswith("a2a:"), "case 115: because of a type of the module", r)
+refused(order(SUE, [{"op": "clone", "id": asked, "ref": "c", "room": root}]), "object.not_found", "case 115: who does not read a card learns nothing of it")
+refused(order(DAN, [{"op": "clone", "id": asked, "ref": "c", "room": root}]), "object.no_clone", "case 115: nor does its reader clone it")
+ok(versions(things.values()) == before, "case 115: nothing was written")
+s, r = order(ADMIN, [{"op": "detach", "id": dan, "type": "tasks:Task"}])
+ok(s == 200, "case 115: the task is taken off again", r)
+
 # --- case 98: the account of a removed agent
 refused(release(checker["account"]), "a2a.account_active", "case 98: an account that is switched on is not released")
 switch(checker["account"])
