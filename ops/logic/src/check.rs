@@ -14,11 +14,13 @@ use crate::requests::{APPROVED, DECISION, REQUEST, TASK};
 use crate::rooms::SPONSOR;
 use crate::{
     ACTIVE, Host, KEPT_BY_TASKS, LEFT, agents, all_ends, attr, attr_str, error, first_ref,
-    has_type, param_str, refs, requests,
+    has_type, param_str, query_all, refs, requests,
 };
 
+const ACCOUNT: &str = "base:Account";
+
 /// The refusal: ids only, because the hook's list of changes is not filtered by rights.
-fn inconsistent(what: &str, id: &str) -> String {
+pub(crate) fn inconsistent(what: &str, id: &str) -> String {
     error(
         "a2a.inconsistent",
         409,
@@ -30,6 +32,9 @@ fn inconsistent(what: &str, id: &str) -> String {
 
 pub fn check(sys: &dyn Host, p: &Value) -> Result<Value, String> {
     let t = param_str(p, "type").unwrap_or_default();
+    if t == ACCOUNT {
+        return accounts_gone(sys, p);
+    }
     // the answers of one message belong to one card: it is read once
     let mut answered = BTreeMap::new();
     for c in p
@@ -55,6 +60,37 @@ pub fn check(sys: &dyn Host, p: &Value) -> Result<Value, String> {
     Ok(json!({}))
 }
 
+/// Accounts deleted in this order, whoever deleted them: no member that has not left was bound to one
+/// of them. The kernel ends the links of what it deletes, so the member is found by its slot, which
+/// names the account; one that lost another account earlier stops nothing. Who deletes an account may not
+/// know of its teams: the answer names nobody.
+fn accounts_gone(sys: &dyn Host, p: &Value) -> Result<Value, String> {
+    let changed = p.get("changed").and_then(Value::as_array);
+    let gone: BTreeSet<&str> = changed
+        .into_iter()
+        .flatten()
+        .filter(|c| c.get("deleted").and_then(Value::as_bool) == Some(true))
+        .filter_map(|c| param_str(c, "id"))
+        .collect();
+    if gone.is_empty() {
+        return Ok(json!({}));
+    }
+    let unbound = json!({ "where": "@a2a:unbound", "limit": 500 });
+    for m in query_all(sys, "a2a:Member", unbound)? {
+        let slot = attr_str(&m, "a2a:Member", "slot");
+        if slot.split(':').any(|part| gone.contains(part)) {
+            return Err(error(
+                "a2a.account_bound",
+                409,
+                "this account is a member of a team, or invited to one",
+                "Switch the account off and end its memberships with a2a:releaseAccount, then delete it.",
+                json!({}),
+            ));
+        }
+    }
+    Ok(json!({}))
+}
+
 fn lists(c: &Value, field: &str, value: &str) -> bool {
     c.get(field)
         .and_then(Value::as_array)
@@ -67,29 +103,42 @@ fn wrote(c: &Value, account: &str) -> bool {
 }
 
 /// A member that has left: a person sponsors no agent in that team any more; an agent's account is
-/// switched off and none of its requests is open; no card waits for somebody who has left. Only what
-/// the module's carrier wrote is checked: others write no more than parts of other modules, and an
-/// administrator may have switched the account on again since, which is no reason to refuse their
-/// order.
+/// switched off or gone and none of its requests is open; no card waits for somebody who has left.
+/// Any other member has its account. Only what the module's carrier wrote is checked: others write no
+/// more than parts of other modules, and an administrator may have switched the account on again since,
+/// which is no reason to refuse their order.
 fn member(sys: &dyn Host, id: &str, c: &Value) -> Result<(), String> {
     if !wrote(c, &sys.me()) {
         return Ok(());
     }
     let wrong = || inconsistent("member", id);
     let m = sys.get(id).map_err(|_| wrong())?;
+    let account = first_ref(&m, "account");
     if attr_str(&m, "a2a:Member", "state") != LEFT {
-        return Ok(());
+        return if account.is_some() {
+            Ok(())
+        } else {
+            Err(wrong())
+        };
     }
     if let Some(agent) = first_ref(&m, "agent") {
         let a = agents::load(sys, &agent).ok().flatten().ok_or_else(wrong)?;
-        let off = sys.account_info(&a.account)?["active"] == json!(false);
+        if a.account != account {
+            return Err(wrong());
+        }
+        let off = match &account {
+            Some(account) => sys.account_info(account)?["active"] == json!(false),
+            None => true,
+        };
         if !off || !requests::open_of(sys, &a.id)?.is_empty() {
             return Err(wrong());
         }
         return Ok(());
     }
-    // a member of version 0.1 may lack its account
-    let (Some(account), Some(team)) = (first_ref(&m, "account"), first_ref(&m, "team")) else {
+    if !cards::open_tasks_of(sys, id)?.is_empty() {
+        return Err(wrong());
+    }
+    let (Some(account), Some(team)) = (account, first_ref(&m, "team")) else {
         return Ok(());
     };
     if !has_type(
@@ -97,9 +146,6 @@ fn member(sys: &dyn Host, id: &str, c: &Value) -> Result<(), String> {
         "base:PersonAccount",
     ) {
         return Ok(());
-    }
-    if !cards::open_tasks_of(sys, id)?.is_empty() {
-        return Err(wrong());
     }
     let left: Vec<Value> = agents::sponsored_in_team(sys, &account, &team)?
         .iter()
@@ -113,17 +159,20 @@ fn member(sys: &dyn Host, id: &str, c: &Value) -> Result<(), String> {
     }
 }
 
-/// An agent: member and account are set and belong together, the account is one the module made; a
-/// new agent's sponsor is an active member of its team.
+/// An agent: member and account belong together, the account is one the module made; a new agent's
+/// sponsor is an active member of its team. A removed agent may be without its account, together with
+/// its member.
 fn agent(sys: &dyn Host, id: &str, c: &Value) -> Result<(), String> {
     let wrong = || inconsistent("agent", id);
     let a = agents::load(sys, id).ok().flatten().ok_or_else(wrong)?;
     let m = sys.get(&a.member).map_err(|_| wrong())?;
-    if first_ref(&m, "account").as_deref() != Some(a.account.as_str()) {
+    let new = lists(c, "kinds", "create");
+    let fits = a.account.is_some() || (a.removed() && !new);
+    if first_ref(&m, "account") != a.account || !fits {
         return Err(wrong());
     }
-    let sponsor = agents::sponsor_of(sys, &a.account).map_err(|_| wrong())?;
-    if lists(c, "kinds", "create") {
+    let sponsor = agents::sponsor_of(sys, &a).map_err(|_| wrong())?;
+    if new {
         let sponsor = sponsor.ok_or_else(wrong)?;
         if !agents::is_active_in_team(sys, &sponsor, &a.team)? {
             return Err(wrong());
@@ -157,7 +206,7 @@ fn request(sys: &dyn Host, id: &str, c: &Value) -> Result<(), String> {
     } else if wrote(c, &carrier) {
         let agent = first_ref(&r, "agent").ok_or_else(wrong)?;
         let a = agents::load(sys, &agent)?.ok_or_else(wrong)?;
-        let answers = match agents::sponsor_of(sys, &a.account)? {
+        let answers = match agents::sponsor_of(sys, &a)? {
             Some(s) => all_ends(sys, id, "assignees")?.contains(&s),
             None => true,
         };

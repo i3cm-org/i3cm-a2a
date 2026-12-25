@@ -887,10 +887,18 @@ fn attachments_of_0_1_leave_a2a_for_the_senders_mailbox() {
 fn a_member_without_account_is_counted_not_fatal() {
     let old = old_data(2, 1);
     let orphan = old.members[2].clone();
-    old.w
-        .borrow_mut()
-        .links
-        .retain(|l| !(l.from == orphan && l.reference == "a2a:Member.account"));
+    {
+        // 0.1 itself could not lose the account of a member, whose reference it required; `check` takes
+        // a member without one only when it has left
+        let mut w = old.w.borrow_mut();
+        w.links
+            .retain(|l| !(l.from == orphan && l.reference == "a2a:Member.account"));
+        w.objs
+            .get_mut(&orphan)
+            .unwrap()
+            .attrs
+            .insert("state".into(), json!("left"));
+    }
     let sys_id = old.w.borrow().carrier.clone();
     let sys = Handle {
         w: &old.w,

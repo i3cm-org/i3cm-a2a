@@ -98,33 +98,49 @@ pub struct Assigned {
     pub room: String,
 }
 
-/// The assignments of one of the module's profiles to any of `holders`. Asked by the profile's name
+/// The assignments of one of the module's profiles, as a query answers them, each with its id and
+/// holder. Asked by the profile's name
 /// and not through the ends of the account: an account may hold any number of assignments the
 /// carrier cannot read, and paging through an end does not say reliably where it stops. The carrier
 /// reads only assignments in the module's rooms.
+fn assignments(sys: &dyn Host, profile: &str) -> Result<Vec<(String, String)>, String> {
+    let filter =
+        json!({ "where": format!("profile = '{profile}'"), "references": true, "limit": 500 });
+    let found = query_all(sys, "base:Assignment", filter)?;
+    Ok(found
+        .iter()
+        .filter_map(|a| Some((a.get("id")?.as_str()?.to_string(), first_ref(a, "holder")?)))
+        .collect())
+}
+
+/// The assignments of one of the module's profiles to any of `holders`.
 pub fn assignments_of(
     sys: &dyn Host,
     profile: &str,
     holders: &[&str],
 ) -> Result<Vec<Assigned>, String> {
-    let filter =
-        json!({ "where": format!("profile = '{profile}'"), "references": true, "limit": 500 });
     let mut out = Vec::new();
-    for a in query_all(sys, "base:Assignment", filter)? {
-        let (Some(id), Some(holder)) =
-            (a.get("id").and_then(Value::as_str), first_ref(&a, "holder"))
-        else {
-            continue;
-        };
+    for (id, holder) in assignments(sys, profile)? {
         if holders.contains(&holder.as_str()) {
             out.push(Assigned {
-                id: id.to_string(),
-                room: only_room(&sys.get(id)?, id)?,
+                room: only_room(&sys.get(&id)?, &id)?,
+                id,
                 holder,
             });
         }
     }
     Ok(out)
+}
+
+/// Who holds one of the module's profiles at a room. The answer of a query names no rooms, so each
+/// assignment is read until one lies there.
+pub fn holder_at(sys: &dyn Host, profile: &str, room: &str) -> Result<Option<String>, String> {
+    for (id, holder) in assignments(sys, profile)? {
+        if rooms_of(&sys.get(&id)?).iter().any(|r| r == room) {
+            return Ok(Some(holder));
+        }
+    }
+    Ok(None)
 }
 
 /// The operations that take an account out of its team's group: none when an administrator ended

@@ -1543,7 +1543,8 @@ fn the_module_declares_the_hooks_of_cards() {
     assert_eq!(at_the_end("a2a:Message"), ["create"]);
     assert_eq!(at_the_end(ANSWER), ["create"]);
     assert_eq!(at_the_end(DELIVERY), ["attach", "detach"]);
-    assert_eq!(at_the_end("a2a:Member"), ["update"]);
+    assert_eq!(at_the_end("a2a:Member"), ["update", "unlink"]);
+    assert_eq!(at_the_end("base:Account"), ["delete"]);
 }
 
 #[test]

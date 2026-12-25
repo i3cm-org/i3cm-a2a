@@ -44,6 +44,8 @@ pub struct Change {
     pub attached: BTreeSet<String>,
     pub detached: BTreeSet<String>,
     pub deleted: bool,
+    /// The types a deleted object carried.
+    pub carried: Vec<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -1020,8 +1022,12 @@ impl World {
                         self.refuse(by, "delete", &t, &id)?;
                     }
                     self.wrote(by, &id, "delete", written);
-                    self.changed.get_mut(&id).unwrap().deleted = true;
-                    self.objs.remove(&id);
+                    let types = self.objs.remove(&id).unwrap().types;
+                    let c = self.changed.get_mut(&id).unwrap();
+                    c.deleted = true;
+                    c.carried = types;
+                    // like the kernel before it counts references: the links end at both ends, and no
+                    // hook hears of them at the other one
                     self.links.retain(|l| l.from != id && l.to != id);
                 }
                 "freeze" => {
@@ -1166,6 +1172,11 @@ pub fn hooks(phase: &str) -> impl Iterator<Item = &'static Hook> {
     all.iter().filter(move |h| h.phase == phase)
 }
 
+/// Whether `t` is `base:Account` and the type one of its subtypes.
+fn is_account(of: &str, t: &str) -> bool {
+    t == "base:Account" && of.starts_with("base:") && of.ends_with("Account")
+}
+
 /// Whether the module's before-hook runs at a type.
 fn hooked(t: &str, on: &str) -> bool {
     hooks("before").any(|h| h.of == t && h.on.iter().any(|o| o == on))
@@ -1202,7 +1213,11 @@ pub fn finish(w: &RefCell<World>) -> Result<(), String> {
         let list: Vec<Value> = changed
             .iter()
             .filter(|(id, c)| {
-                w.borrow().is(id, t) && on.iter().any(|k| c.kinds.contains(k.as_str()))
+                // a hook at a type also runs for its subtypes
+                let w = w.borrow();
+                let types = w.objs.get(*id).map_or(&c.carried, |o| &o.types);
+                let of = types.iter().any(|x| x == t || is_account(x, t));
+                of && on.iter().any(|k| c.kinds.contains(k.as_str()))
             })
             .map(|(id, c)| {
                 let by: Vec<&String> = c.by.iter().collect();
@@ -1247,6 +1262,13 @@ impl Handle<'_> {
             "" => true,
             "state = 'open'" => o.attrs.get("state") == Some(&json!("open")),
             "state = 'active'" => o.attrs.get("state") == Some(&json!("active")),
+            // only a named filter follows a reference: the kernel refuses `empty()` at one in a free
+            // expression (`query.path_not_allowed`), and here it is not known
+            "@a2a:unbound" => {
+                o.attrs.get("state") != Some(&json!("left"))
+                    && self.w.borrow().targets(id, "account").is_empty()
+            }
+            "@a2a:released" => self.w.borrow().targets(id, "account").is_empty(),
             "account = %me" => self.w.borrow().targets(id, "account").contains(&self.me),
             f if f.starts_with("login = '") => {
                 o.attrs.get("login").and_then(Value::as_str)
@@ -1276,7 +1298,7 @@ impl Host for Handle<'_> {
         let w = self.w.borrow();
         let sub = |o: &Obj| {
             o.types.iter().any(|x| x == t)
-                || (t == "base:Account" && o.types[0].ends_with("Account"))
+                || is_account(&o.types[0], t)
                 || (t == "base:AgentAccount" && o.types[0] == "base:DroneAccount")
         };
         if let Some(eq) = filter.get("equals").and_then(Value::as_object) {

@@ -12,7 +12,7 @@ export class Team {
 /** An identity "agent in team": one name in one team, bound to one account of the base.
  * An agent account is an active member of at most one team; a person account may be member of
  * several. Invited members join or decline themselves, and members leave; only an agent with a
- * sponsor is removed.
+ * sponsor is removed. Only a member that has left may be without its account.
  * A member lies in its team's room and in its own mailbox room. */
 @ns("a2a")
 export class Member {
@@ -31,7 +31,8 @@ export class Member {
   /** Name of the team, set by the module: invited and former members do not read the team. */
   teamName!: string;
   team!: Ref<Team, "members">;
-  account!: Ref<Account, "a2aMembers">;
+  /** The account behind the member. Gone once the account was released or deleted. */
+  account?: Ref<Account, "a2aMembers">;
 }
 
 /** A message: envelope as attributes and references, body as the text `a2a:body`.
@@ -159,7 +160,8 @@ export class Hosting {}
 @ns("a2a")
 export class Agent {
   member!: Ref<Member, "agent", "0..1">;
-  account!: Ref<AgentAccount, "a2aAgent", "0..1">;
+  /** Gone once the account of the removed agent was released or deleted. */
+  account?: Ref<AgentAccount, "a2aAgent", "0..1">;
 }
 
 /** A request of an agent for a profile at a room. It is open while it carries `tasks:Task` and

@@ -1897,7 +1897,7 @@ fn agents_lists_what_concerns_the_caller() {
     );
     assert_eq!(
         e["may"],
-        json!({ "issueCode": true, "removeAgent": true, "transferSponsor": false })
+        json!({ "issueCode": true, "removeAgent": true, "transferSponsor": false, "releaseAccount": false })
     );
     assert_eq!(mine["limit"], json!({ "max": 20, "used": 1 }));
     assert_eq!(mine["may"]["addAgent"], true);
@@ -1930,8 +1930,18 @@ fn agents_lists_what_concerns_the_caller() {
     assert!(e.get("mailbox").is_none());
     assert_eq!(
         e["may"],
-        json!({ "issueCode": false, "removeAgent": true, "transferSponsor": true })
+        json!({ "issueCode": false, "removeAgent": true, "transferSponsor": true, "releaseAccount": false })
     );
+    // the account of a removed agent is released by an administrator, while it is switched off
+    h.remove(&h.c.alice);
+    let may =
+        |who: &str| h.ok(who, agents, json!({}))["entries"][0]["may"]["releaseAccount"].clone();
+    assert_eq!(
+        (may(&h.admin), may(&h.c.alice)),
+        (json!(true), json!(false))
+    );
+    h.c.w.borrow_mut().switch(&h.account, true, "");
+    assert_eq!(may(&h.admin), false);
 }
 
 #[test]

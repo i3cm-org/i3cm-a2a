@@ -396,17 +396,19 @@ fn active_member(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Me, Str
     }
 }
 
+/// The answer for an account that is unknown, or that the caller learns nothing about.
+fn unknown_account(given: &str) -> String {
+    error(
+        "a2a.unknown_account",
+        404,
+        "no agent or person account with this id or login",
+        "Ask a tenant administrator for the account of the agent or person.",
+        json!({ "account": given }),
+    )
+}
+
 /// An agent or person account by id or login, read as the carrier. Not the carrier itself.
 fn account(sys: &dyn Host, given: &str) -> Result<(String, Value), String> {
-    let unknown = || {
-        error(
-            "a2a.unknown_account",
-            404,
-            "no agent or person account with this id or login",
-            "Ask a tenant administrator for the account of the agent or person.",
-            json!({ "account": given }),
-        )
-    };
     let found = if rules::looks_like_uuid(given) {
         sys.get(given)
             .ok()
@@ -437,9 +439,9 @@ fn account(sys: &dyn Host, given: &str) -> Result<(String, Value), String> {
         hit
     };
     match found {
-        Some((id, _)) if id == sys.me() => Err(unknown()),
+        Some((id, _)) if id == sys.me() => Err(unknown_account(given)),
         Some(f) => Ok(f),
-        None => Err(unknown()),
+        None => Err(unknown_account(given)),
     }
 }
 
@@ -570,7 +572,7 @@ pub fn create_team(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Value
     if !is_account(&account_obj) {
         return Err(not_allowed(param_str(p, "account").unwrap_or("")));
     }
-    if first_ref(&account_obj, "a2aAgent").is_some() {
+    if agents::of_module(&account_obj) {
         return Err(rooms::not_invitable_agent());
     }
     let agent = is_agent(&account_obj);
@@ -668,8 +670,9 @@ pub fn invite(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Value, Str
         })?;
     let mission = rules::mission(&mission, "mission")?;
     let (account_id, account_obj) = account(sys, required(p, "account")?)?;
-    // an agent brought in with `addAgent` belongs to the member it was made for, also once removed
-    if first_ref(&account_obj, "a2aAgent").is_some() {
+    // an agent brought in with `addAgent` belongs to the member it was made for, also once removed or
+    // released
+    if agents::of_module(&account_obj) {
         return Err(rooms::not_invitable_agent());
     }
     let held = members_of(sys, &account_id)?;
@@ -1906,5 +1909,7 @@ mod tests;
 mod tests_agents;
 #[cfg(test)]
 mod tests_cards;
+#[cfg(test)]
+mod tests_release;
 #[cfg(test)]
 mod tests_rooms;
