@@ -358,7 +358,7 @@ ok(e["released"] is True and e["removed"] is True and e["account"] is None and e
 r = done(DAN, "peers", {"member": dan}, "case 98: peers runs")
 ok(sorted(x["name"] for x in r["entries"]) == ["kay", "sue"], "case 98: and names those that have not left", r)
 r = done(DAN, "inbox", {"member": dan}, "case 98: dan reads the inbox")
-ok([x["sender_name"] for x in r["entries"]] == ["checker"], "case 98: with the name of the agent", r)
+ok([x["sender_name"] for x in r["entries"]] == ["checker"] * 3, "case 98: with the name of the agent at all it sent", r)
 
 # --- case 99: the last sponsor of a released agent
 e = listed(KAY)[0].get(checker["agent"])
