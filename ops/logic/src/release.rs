@@ -140,7 +140,10 @@ fn release(caller: &dyn Host, sys: &dyn Host, given: &str) -> Result<Value, Stri
         sys.order(&expecting(ops, &versions))?;
         // `expectVersions` says nothing of the account, which the order does not write. But the kernel holds the
         // target of a link it ends until the operation is over: nobody switches the account on from here on,
-        // and whoever did so since it was read shows now
+        // and whoever did so since it was read shows now. Mostly it does not come to this: once the order has
+        // written something, an account changed since the operation began is `order.retry`, the kernel repeats
+        // the operation once, and that ends at the first check. In a transaction of the caller the hold ends with
+        // this call; until the end the kernel then keeps the account only from being deleted
         if !agents::switched_off(&sys.get(&id)?) {
             return Err(switched_on());
         }

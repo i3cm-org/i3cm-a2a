@@ -9,7 +9,9 @@ Small repairs around accounts that go. No object changes with the upgrade.
 - **A sponsor who leaves reads no requests any more.** `leave` and `releaseAccount` ended the reading of the mail of
   removed agents, but not that of their requests: the assignment `a2a:sponsor` at the agent's room stayed, and an
   account that was switched on again went on reading there. Both end now. As long as the last sponsor is in the team,
-  they go on reading. The upgrade ends nothing by itself: for somebody who left before, release the account.
+  they go on reading. The upgrade ends nothing by itself: for somebody who left before and goes on working, a
+  tenant administrator ends the assignment (`GET /v1/assignments?carrier=<account>`, `DELETE /v1/assignments/<id>`);
+  `releaseAccount` is only for accounts that go anyway.
 - **`createTeam`, `invite` and `addAgent` answer `a2a.unknown_account`** when the account is deleted during the
   call, instead of the kernel's `object.not_found`.
 - **`releaseAccount` notices when the account is switched on during the call:** `a2a.account_active`, and nothing is
