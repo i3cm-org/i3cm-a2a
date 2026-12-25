@@ -1,4 +1,4 @@
-"""The move of a tenant to the module 0.5 (kernel 0.13): cases 23 to 27, 62, 76, 77, 96, 97, 108 and 112
+"""The move of a tenant to the module 0.6 (kernel 0.13): cases 23 to 27, 62, 76, 77, 96, 97, 108, 112 and 136
 (test/CASES.md).
 
 Usage:
@@ -7,17 +7,17 @@ Usage:
   transition.py cut CHECK_JSON IN_A2A                     after the first "--apply" was killed
   transition.py sections SECTIONS FIRST APPLY_JSON        the sections of the upgrade hook
   transition.py after CHECK_JSON                          "upgrade-012" after "--apply"
-  transition.py verify BASE_URL TENANT_JSON STATE_JSON    the tenant on kernel 0.13 with 0.5
-  transition.py refused BASE_URL TENANT_JSON              kernel 0.12 with the module 0.5 in place
+  transition.py verify BASE_URL TENANT_JSON STATE_JSON    the tenant on kernel 0.13 with 0.6
+  transition.py refused BASE_URL TENANT_JSON              kernel 0.12 with the module 0.6 in place
   transition.py stock BASE_URL TENANT_JSON STATE_JSON     stock with the module 0.2, on kernel 0.12
-  transition.py old-tasks BASE_URL TENANT_JSON STATE_JSON that stock on 0.5, with tasks 0.6.0
-  transition.py finished BASE_URL TENANT_JSON STATE_JSON  the same with the tasks module 0.5 needs
+  transition.py old-tasks BASE_URL TENANT_JSON STATE_JSON that stock on 0.6, with tasks 0.6.0
+  transition.py finished BASE_URL TENANT_JSON STATE_JSON  the same with the tasks module 0.6 needs
   transition.py agents BASE_URL TENANT_JSON STATE_JSON    stock with the module 0.3, on kernel 0.13
-  transition.py cards BASE_URL TENANT_JSON STATE_JSON     that stock on 0.5
+  transition.py cards BASE_URL TENANT_JSON STATE_JSON     that stock on 0.6
   transition.py parted BASE_URL TENANT_JSON STATE_JSON    stock with the module 0.4, on kernel 0.13
-  transition.py release BASE_URL TENANT_JSON STATE_JSON   that stock on 0.5
+  transition.py release BASE_URL TENANT_JSON STATE_JSON   that stock on 0.6
   transition.py sponsored BASE_URL TENANT_JSON STATE_JSON stock with the module 0.5.1, on kernel 0.13
-  transition.py reading BASE_URL TENANT_JSON STATE_JSON   that stock on 0.5.2
+  transition.py reading BASE_URL TENANT_JSON STATE_JSON   that stock on 0.6.0
 
 `prepare` writes STATE_JSON: accounts with their tokens, the objects, and what each account
 reads. `verify` reads the same objects again with the same tokens. `stock`, `agents`, `parted` and `sponsored` write the objects as
@@ -423,7 +423,7 @@ if MODE == "verify":
     ok(readable(acc["dave"]["token"], [st["teams"]["Crew"]]) == [], "case 23: the invited dave no longer reads the team")
     ok(readable(acc["eve"]["token"], [st["teams"]["Crew"]]) == [], "case 23: eve, who left, no longer reads the team")
     ok(readable(acc["dave"]["token"], [st["members"]["dave"]]) == [st["members"]["dave"]], "case 23: dave reads his own member")
-    expect_reads(st, "0.5")
+    expect_reads(st, "0.6")
 
     def obj(i, token=ADMIN):
         s, o = call("GET", f"/v1/objects/{i}", token)
@@ -475,7 +475,7 @@ if MODE == "verify":
     ok(s == 200 and "next" in r, "case 27: bob takes a new head", r)
     head = r["next"]
     s, r = op(acc["alice"]["token"], "send", {"member": st["members"]["alice"], "to": ["bob"], "subject": "after", "body": "x"})
-    ok(s == 200, "alice sends with her old token on 0.5", r)
+    ok(s == 200, "alice sends with her old token on 0.6", r)
     s, r = call("GET", f"/v1/filters/a2a:inbox/events?after={head}&wait=10", acc["bob"]["token"])
     ok(s == 200 and any(e["kind"] == "enter" for e in r.get("events", [])), "case 27: bob is woken from the new head", r)
     s, r = op(acc["gus"]["token"], "message", {"id": st["messages"]["big"]})
@@ -509,7 +509,7 @@ if MODE == "refused":
     e = (m or {}).get("loadError") or {}
     ok(m is not None and m.get("loaded") is False and m.get("active") is False and e.get("error_id") == "module.bad_part"
        and "a version of the module made for kernel 0.12.6" in e.get("hint", ""),
-       "case 77: a kernel 0.12 leaves the module 0.5 out, as made for a later kernel (module.bad_part)", m or r)
+       "case 77: a kernel 0.12 leaves the module 0.6 out, as made for a later kernel (module.bad_part)", m or r)
     print(f"\n{checks} checks passed")
     sys.exit(0)
 
@@ -751,6 +751,13 @@ if MODE == "sponsored":
         requests[login] = r["request"]
         s, r = op(token(login), "decide", {"request": requests[login], "result": "denied"})
         ok(s == 200, f"{login} denies it", r)
+        s, r = op(a["token"], "send", {"member": a["member"], "to": [login], "subject": "Hello", "body": "b"})
+        ok(s == 200, "it sends a message", r)
+        s, r = op(a["token"], "sendCard", {"member": a["member"], "to": login, "subject": "A choice", "key": "Q-1", "kind": "question", "questions": [
+            {"question": "Which?", "background": "b", "example": "e", "options": ["yes", "no"], "recommendation": "yes"}]})
+        ok(s == 200, "and a card", r)
+        s, r = op(token(login), "answer", {"card": r["message_id"], "answers": [{"question": "1", "choice": "yes"}]})
+        ok(s == 200, f"{login} answers it", r)
         s, r = op(token(login), "removeAgent", {"agent": a["agent"]})
         ok(s == 200, f"{login} removes the agent", r)
     s, r = op(token("pat"), "leave", {"member": members["pat"]})
@@ -773,6 +780,11 @@ if MODE == "reading":
     reads = lambda login: readable(accounts[login]["token"], [requests[login]]) == [requests[login]]
     as_sponsor = lambda login: sorted(a["profile"] for a in assigned().values() if a["profile"].startswith("a2a:sponsor")
                                       and (a.get("carrier") or a.get("holder")) == accounts[login]["id"])
+    s, received = op(accounts["sue"]["token"], "inbox", {"member": members["sue"]})
+    s, sent = op(accounts["sue"]["token"], "outbox", {"member": members["sue"]})
+    ok(len(received["entries"]) == 2 and not any("sender_person" in e for e in received["entries"]),
+       "case 136: messages from before do not say whether a person sent them", received)
+    ok([(e.get("sender_person"), e.get("answers")) for e in sent["entries"]] == [(True, 1)], "case 136: but the answer to a card does", sent)
     # the upgrade ends no right by itself: who left before it goes on reading until an administrator releases the account
     ok(as_sponsor("pat") == ["a2a:sponsor"] and reads("pat"), "case 112: pat, who left under 0.5.1, still reads the request", as_sponsor("pat"))
     pat = accounts["pat"]["id"]

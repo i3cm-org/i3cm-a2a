@@ -1,5 +1,5 @@
 #!/bin/sh
-# The move of a tenant to the module 0.5 on kernel 0.13, with prebuilt programs only
+# The move of a tenant to the module 0.6 on kernel 0.13, with prebuilt programs only
 # (test/prebuild.sh): nothing is compiled here. The cases are listed in test/CASES.md.
 #
 #   PREBUILT=<dir> sh test/transition.sh [direct | interrupted | from-0.2 | from-0.3 | from-0.4 | from-0.5]
@@ -9,7 +9,7 @@
 #    tenant and builds a stock: two teams with active, invited and departed members, a person,
 #    replies, files, references, a member without an account, and a message with 64 attachments
 #    to 43 recipients (test/transition.py prepare);
-# 2. stops it, waits until "upgrade-012" sees no live server, installs the module 0.5 and runs the
+# 2. stops it, waits until "upgrade-012" sees no live server, installs the module 0.6 and runs the
 #    new kernel's "upgrade-012" (check);
 # 3. starts "upgrade-012 --apply" and kills it once the first section of the module's upgrade hook
 #    has committed (case 25); checks that the tenant is not done and messages still lie in a2a,
@@ -20,32 +20,32 @@
 #    (test/transition.py verify).
 #
 # interrupted (case 76): the same, but the first "--apply" is the one of kernel 0.12.6 with the
-# module 0.2.0 (mid/). The tenant is left with an unfinished upgrade to 0.2.0, and the module 0.5
+# module 0.2.0 (mid/). The tenant is left with an unfinished upgrade to 0.2.0, and the module 0.6
 # brings it to its end.
 #
 # from-0.2 (cases 76 and 77): a tenant that runs the module 0.2.0 on kernel 0.12.6.
-# 1. that kernel leaves the module 0.5 out, because the module names a later kernel;
+# 1. that kernel leaves the module 0.6 out, because the module names a later kernel;
 # 2. a stock with the module 0.2.0 (test/transition.py stock);
-# 3. the new kernel and the module 0.5, still with tasks 0.6.0: nothing of the stock has changed, an
+# 3. the new kernel and the module 0.6, still with tasks 0.6.0: nothing of the stock has changed, an
 #    agent comes, and its request for rights fails and writes nothing (test/transition.py old-tasks);
 # 4. the same with the tasks module it needs: the request goes (test/transition.py finished).
 #
 # from-0.3 (case 96): a tenant that runs the module 0.3.0 on kernel 0.13 with tasks 0.7, with an agent,
 # its open request, mail and a delivery that carries a task of somebody else.
 # 1. the stock with the module 0.3.0 (test/transition.py agents; needs OUT/prev of prebuild.sh);
-# 2. the module 0.5 and tasks 0.8 on the same kernel: nothing of the stock has changed, the request is
+# 2. the module 0.6 and tasks 0.8 on the same kernel: nothing of the stock has changed, the request is
 #    decided, and the members there send and answer cards (test/transition.py cards).
 #
 # from-0.4 (case 97): a tenant that runs the module 0.4.0 on kernel 0.13 with tasks 0.8.0-alpha.1, with an agent, a removed
 # agent and somebody who left.
 # 1. the stock with the module 0.4.0 (test/transition.py parted; needs OUT/prev4 of prebuild.sh);
-# 2. the module 0.5 on the same kernel: nothing of the stock has changed, and the accounts of those who are gone
+# 2. the module 0.6 on the same kernel: nothing of the stock has changed, and the accounts of those who are gone
 #    are released and deleted (test/transition.py release).
 #
 # from-0.5 (case 112): a tenant that runs the module 0.5.1 on kernel 0.13 with tasks 0.8.0-alpha.1, with two removed
 # agents, whose sponsors are one who left and one who is still there.
 # 1. the stock with the module 0.5.1 (test/transition.py sponsored; needs OUT/prev5 of prebuild.sh);
-# 2. the module 0.5.2 on the same kernel: nothing of the stock has changed, and what each sponsor still reads of
+# 2. the module 0.6.0 on the same kernel: nothing of the stock has changed, and what each sponsor still reads of
 #    the agents ends with a release and by leaving (test/transition.py reading).
 #
 # Each run needs a database of its own. Needs python3, curl and, for direct and interrupted, psql (see
@@ -112,7 +112,7 @@ case $way in from-*)
     exit 0
   fi
   mid=$pre/mid/i3cm-server
-  # 1. the module 0.5 in the modules directory of kernel 0.12.6
+  # 1. the module 0.6 in the modules directory of kernel 0.12.6
   install "$pre/mid/base.json" "$pre/a2a.wasm"
   cp "$pre/new/a2a.json" "$work/modules/a2a.json"
   "$mid" init-tenant refused > "$work/refused.json"
@@ -192,7 +192,7 @@ if [ -z "$cut" ]; then
   exit 1
 fi
 first=$(sections)
-# whatever began the upgrade, the new kernel and the module 0.5 bring it to its end
+# whatever began the upgrade, the new kernel and the module 0.6 bring it to its end
 install "$pre/new/catalog.json" "$pre/a2a.wasm" "$pre/tasks.wasm"
 "$new" upgrade-012 > "$work/check-cut.json" 2>/dev/null || true
 psql_q "$in_a2a_sql" > "$work/in-a2a-cut.txt"
@@ -218,7 +218,7 @@ python3 "$here/test/transition.py" sections "$work/sections.txt" "$first" "$work
 python3 "$here/test/transition.py" after "$work/check-after.json" || status=$?
 if [ $status -eq 0 ]; then
   start_server "$new" "$work/server-new.log"
-  # 5. the tenant on 0.5
+  # 5. the tenant on 0.6
   python3 "$here/test/transition.py" verify "$url" "$work/tenant.json" "$work/state.json" || status=$?
 fi
 if [ $status -ne 0 ]; then
