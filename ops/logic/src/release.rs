@@ -8,28 +8,19 @@ use serde_json::{Value, json};
 use crate::check::inconsistent;
 use crate::rooms::{self, MAILBOX};
 use crate::{
-    Host, LEFT, Me, account, agents, all_ends, error, expecting, first_ref, kernel_error_id,
-    param_str, requests, required, settled, team_room, unknown_account,
+    Host, LEFT, Me, account, agents, all_ends, end_membership, error, expecting, first_ref,
+    kernel_error_id, param_str, requests, required, settled, team_room, unknown_account,
 };
-
-/// The refusal of an account that is somewhere a member still.
-fn still_member(members: Vec<Value>, hint: &str) -> String {
-    error(
-        "a2a.still_member",
-        409,
-        "this account is a member of a team that has not left",
-        hint,
-        json!({ "members": members }),
-    )
-}
 
 fn unlink_account(id: &str) -> Value {
     json!({ "op": "unlink", "id": id, "end": "account" })
 }
 
 /// Releases a switched-off account for good, for a tenant administrator: all its members and its agent
-/// lose it in one order, or none. The rights at the mailboxes of these members end, those of the account
-/// itself and those by which it read along with agents in their teams. Repeating it writes nothing.
+/// lose it in one order, or none. Who is switched off cannot leave any more: a member that has not left does
+/// so in the same order, with the steps of `leave`; an agent is removed first. The rights at the mailboxes of
+/// these members end, those of the account itself and those by which it read along with agents in their
+/// teams. Repeating it writes nothing.
 pub fn release_account(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Value, String> {
     let given = required(p, "account")?;
     release(caller, sys, given).map_err(|e| {
@@ -60,12 +51,6 @@ fn release(caller: &dyn Host, sys: &dyn Host, given: &str) -> Result<Value, Stri
             json!({ "account": id }),
         ));
     }
-    let entry = |m: &Me| json!({ "member": m.id, "team": m.team, "name": m.name });
-    let with_state = |m: &Me| {
-        let mut e = entry(m);
-        e["state"] = json!(m.state);
-        e
-    };
 
     let mut members = Vec::new();
     for m in all_ends(sys, &id, "a2aMembers")? {
@@ -85,9 +70,12 @@ fn release(caller: &dyn Host, sys: &dyn Host, given: &str) -> Result<Value, Stri
             if !a.removed() {
                 let e =
                     json!({ "member": a.member, "team": a.team, "name": a.name, "state": a.state });
-                return Err(still_member(
-                    vec![e],
+                return Err(error(
+                    "a2a.still_member",
+                    409,
+                    "this account belongs to an agent that is not removed",
                     "Remove the agent first with a2a:removeAgent.",
+                    json!({ "members": [e] }),
                 ));
             }
             if !requests::open_of(sys, &a.id)?.is_empty() {
@@ -105,22 +93,16 @@ fn release(caller: &dyn Host, sys: &dyn Host, given: &str) -> Result<Value, Stri
     if !sponsored.is_empty() {
         return Err(agents::sponsor_has_agents(sponsored));
     }
-    let staying: Vec<Value> = members
-        .iter()
-        .filter(|(m, _)| m.state != LEFT)
-        .map(|(m, _)| with_state(m))
-        .collect();
-    if !staying.is_empty() {
-        return Err(still_member(
-            staying,
-            "Switch the account on again and let it leave with a2a:leave.",
-        ));
+    let mut endings = BTreeMap::new();
+    for (m, _) in members.iter().filter(|(m, _)| m.state != LEFT) {
+        endings.insert(m.id.clone(), end_membership(sys, m, &id)?);
     }
 
     // members, then the agent, then deliveries, each by id: the order every operation locks in
     let mut ops = Vec::new();
     let mut versions = Vec::new();
     for (m, _) in &members {
+        ops.extend(endings.get(&m.id).map(|e| e.update.clone()));
         ops.push(unlink_account(&m.id));
         versions.push((m.id.as_str(), &m.version));
     }
@@ -128,8 +110,12 @@ fn release(caller: &dyn Host, sys: &dyn Host, given: &str) -> Result<Value, Stri
         ops.push(unlink_account(a));
         versions.push((a.as_str(), version));
     }
-    // version 0.1 bound deliveries and messages to accounts; the upgrade ended that
     let mut deliveries: BTreeMap<String, Vec<Value>> = BTreeMap::new();
+    for d in endings.values().flat_map(|e| &e.asked) {
+        deliveries.insert(d.id.clone(), d.update_ops(None, true));
+        versions.push((d.id.as_str(), &d.version));
+    }
+    // version 0.1 bound deliveries and messages to accounts; the upgrade ended that
     let old = all_ends(sys, &id, "a2aDeliveries")?;
     for d in &old {
         let steps = deliveries.entry(d.clone()).or_default();
@@ -137,8 +123,12 @@ fn release(caller: &dyn Host, sys: &dyn Host, given: &str) -> Result<Value, Stri
     }
     ops.extend(deliveries.into_values().flatten());
 
-    // the rights at the mailboxes, each once
-    let mut ends = BTreeSet::new();
+    // the places in the groups of the teams and the rights at the mailboxes, each once
+    let mut ends: BTreeSet<String> = endings
+        .values()
+        .flat_map(|e| &e.ends)
+        .filter_map(|op| param_str(op, "id").map(String::from))
+        .collect();
     if !members.is_empty() {
         for a in rooms::assignments_of(sys, MAILBOX, &[&id])? {
             if members.iter().any(|(_, lies)| lies.contains(&a.room)) {
@@ -158,9 +148,7 @@ fn release(caller: &dyn Host, sys: &dyn Host, given: &str) -> Result<Value, Stri
     let released: Vec<Value> = members
         .iter()
         .map(|(m, _)| {
-            let mut e = entry(m);
-            e["ended"] = json!(false);
-            e
+            json!({ "member": m.id, "team": m.team, "name": m.name, "ended": endings.contains_key(&m.id) })
         })
         .collect();
     Ok(json!({

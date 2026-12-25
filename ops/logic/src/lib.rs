@@ -829,6 +829,33 @@ pub fn join(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Value, Strin
     Ok(json!({ "member": me.id, "state": ACTIVE }))
 }
 
+/// What ends the membership of an account in one team. Nothing of it is written yet.
+pub(crate) struct Ending {
+    /// The member has left. Its name stays taken.
+    pub update: Value,
+    /// The deliveries of cards nobody will answer any more: their tasks come off, the cards stay readable.
+    pub asked: Vec<cards::Delivered>,
+    /// The deletions that take the account out of the team's group and end its reading along.
+    pub ends: Vec<Value>,
+}
+
+/// How a member leaves its team, by itself or because its account is released.
+pub(crate) fn end_membership(sys: &dyn Host, me: &Me, account: &str) -> Result<Ending, String> {
+    let mut ends = Vec::new();
+    if me.state == ACTIVE {
+        ends = rooms::membership_end_ops(sys, &me.key, &me.team, account)?;
+    }
+    let tr = team_room(sys, &me.team)?;
+    for id in rooms::reading_along(sys, account, &[tr])? {
+        ends.push(json!({ "op": "delete", "id": id }));
+    }
+    Ok(Ending {
+        update: json!({ "op": "update", "id": me.id, "types": { "a2a:Member": { "state": LEFT, "slot": left_slot(&me.id) } } }),
+        asked: cards::open_tasks_of(sys, &me.id)?,
+        ends,
+    })
+}
+
 /// Leaves the team, or declines an invitation. The account leaves the team's group, so it no
 /// longer reads the team and its members; its mailbox stays readable, and nothing more arrives.
 /// The member keeps its name and its history. Repeating it changes nothing.
@@ -854,29 +881,15 @@ pub fn leave(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Value, Stri
         if !held.is_empty() {
             return Err(agents::sponsor_has_agents(held));
         }
-        let mut ops = vec![
-            json!({ "op": "update", "id": me.id, "types": { "a2a:Member": { "state": LEFT, "slot": left_slot(&me.id) } } }),
-        ];
-        // the cards nobody will answer any more: their tasks come off, the cards stay readable
-        let asked = cards::open_tasks_of(sys, &me.id)?;
-        for d in &asked {
+        let ending = end_membership(sys, &me, &account_id)?;
+        let mut ops = vec![ending.update];
+        for d in &ending.asked {
             ops.extend(d.update_ops(None, true));
         }
-        if me.state == ACTIVE {
-            ops.extend(rooms::membership_end_ops(
-                sys,
-                &me.key,
-                &me.team,
-                &account_id,
-            )?);
-        }
-        let tr = team_room(sys, &me.team)?;
-        for id in rooms::reading_along(sys, &account_id, &[tr])? {
-            ops.push(json!({ "op": "delete", "id": id }));
-        }
+        ops.extend(ending.ends);
         // a member that joined meanwhile is in the team's group, which `ops` would not know
         let mut versions = vec![(me.id.as_str(), &me.version)];
-        versions.extend(asked.iter().map(|d| (d.id.as_str(), &d.version)));
+        versions.extend(ending.asked.iter().map(|d| (d.id.as_str(), &d.version)));
         sys.order(&expecting(ops, &versions))?;
     }
     Ok(json!({ "member": me.id, "state": LEFT }))

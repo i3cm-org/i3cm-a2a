@@ -533,15 +533,18 @@ fn a_release_overtaken_by_another_call_says_that_something_changed() {
         let p = json!({ "account": h.c.carol });
         let r = overtaken_at(&h.c.w, &h.admin, release_account, p, &invited, Some(n))?;
         let new = new.borrow().clone();
-        // before the members are read the new one refuses it: it has not left
-        if r.is_ok() {
-            assert_eq!(h.targets(&h.c.carol, "a2aMembers"), [new]);
+        let ended = r.unwrap()["members"].to_string().contains(&new);
+        // one that comes before the members are read ends as well
+        let bound = h.targets(&h.c.carol, "a2aMembers");
+        if ended {
+            assert_eq!(bound, Vec::<String>::new());
+            assert_eq!(h.attr(&new, "state"), "left");
+        } else {
+            assert_eq!(bound, [new]);
             refusal(
                 delete(&h.c.w, &h.admin, &h.c.carol).map(|_| json!({})),
                 "a2a.account_bound",
             );
-        } else {
-            refusal(r, "a2a.still_member");
         }
         Some(())
     });
@@ -618,4 +621,112 @@ fn what_version_0_1_left_at_an_account_ends_or_is_counted() {
         (&json!(1), &json!(1))
     );
     assert!(h.targets(&d, "account").is_empty());
+}
+
+// ---------------------------------------------------------------------------------------------
+// Releasing an account that has not left
+
+/// Carol is active in Crew with an open card to her, and invited to Other.
+fn busy() -> (Hosted, String, String) {
+    let h = hosted().joined();
+    let asked = text(
+        &h.ok(&h.account, send_card, asking(&h, &h.member, "carol")),
+        "message_id",
+    );
+    let p = json!({ "name": "Other", "memberName": "alice" });
+    let other = h.ok(&h.c.alice, create_team, p);
+    let p =
+        json!({ "member": other["member"], "account": "carol", "name": "caro", "mission": "m" });
+    let second = text(&h.ok(&h.c.alice, invite, p), "member");
+    (h, asked, second)
+}
+
+#[test]
+fn releasing_a_switched_off_account_ends_its_memberships() {
+    let (h, asked, second) = busy();
+    let w = &h.c.w;
+    let d = h.targets(&asked, "deliveries").remove(0);
+    let slot = h.attr(&h.c.m_carol, "slot");
+    assert!(h.has(&d, TASK));
+    off(&h, &h.c.carol);
+    let r = release(&h, &h.c.carol);
+    let members = r["members"].as_array().unwrap();
+    assert_eq!(members.len(), 2);
+    assert!(members.iter().all(|m| m["ended"] == json!(true)));
+    for m in [&h.c.m_carol, &second] {
+        assert_eq!(h.attr(m, "state"), "left");
+        assert!(h.targets(m, "account").is_empty());
+    }
+    assert_ne!(h.attr(&h.c.m_carol, "slot"), slot);
+    assert!(!h.has(&d, TASK));
+    assert!(!w.borrow().holds(&h.c.carol, "a2a:mailbox"));
+    assert!(h.targets(&h.c.carol, "memberships").is_empty());
+    // whoever asked sees the same as after leaving
+    let c = h.ok(&h.account, card, json!({ "id": asked }));
+    assert_eq!(
+        (&c["state"], &c["recipient_left"]),
+        (&json!("open"), &json!(true))
+    );
+    let nobody = w.borrow_mut().person("nobody");
+    let again =
+        json!({ "member": h.c.m_alice, "account": nobody, "name": "carol", "mission": "m" });
+    h.no(&h.c.alice, invite, again, "a2a.name_taken");
+    assert_eq!(release(&h, &h.c.carol)["members"], json!([]));
+    delete(w, &h.admin, &h.c.carol).unwrap();
+}
+
+#[test]
+fn it_ends_them_as_leaving_does() {
+    let stock = |leaves: bool| {
+        let (h, _, second) = busy();
+        if leaves {
+            for m in [&h.c.m_carol, &second] {
+                h.ok(&h.c.carol, leave, json!({ "member": m }));
+            }
+        }
+        off(&h, &h.c.carol);
+        release(&h, &h.c.carol);
+        let mut w = h.c.w.borrow_mut();
+        // the number of orders differs, nothing else
+        for o in w.objs.values_mut() {
+            o.version = 0;
+        }
+        let mut links: Vec<String> = w.links.iter().map(|l| format!("{l:?}")).collect();
+        links.sort();
+        format!("{:?}{links:?}{:?}", w.objs, w.accounts)
+    };
+    assert_eq!(stock(true), stock(false));
+}
+
+#[test]
+fn a_sponsor_released_while_active_reads_along_no_more() {
+    let h = hosted().joined();
+    h.remove(&h.c.alice);
+    off(&h, &h.c.alice);
+    assert!(h.c.w.borrow().holds(&h.c.alice, "a2a:sponsorReader"));
+    let r = release(&h, &h.c.alice);
+    assert_eq!(r["members"][0]["ended"], json!(true));
+    assert!(!h.c.w.borrow().holds(&h.c.alice, "a2a:sponsorReader"));
+}
+
+#[test]
+fn a_card_that_comes_during_the_release_stops_it_or_is_refused() {
+    let n = overtaken_anywhere(|n| {
+        let h = hosted().joined();
+        off(&h, &h.c.carol);
+        let p = json!({ "account": h.c.carol });
+        let asks = || {
+            h.ok(&h.account, send_card, asking(&h, &h.member, "carol"));
+        };
+        let r = overtaken_at(&h.c.w, &h.admin, release_account, p.clone(), &asks, Some(n))?;
+        if r.is_err() {
+            refusal(r, "a2a.changed");
+            release(&h, &h.c.carol);
+        }
+        assert_eq!(h.attr(&h.c.m_carol, "state"), "left");
+        let w = h.c.w.borrow();
+        assert!(!w.objs.values().any(|o| o.types.iter().any(|t| t == TASK)));
+        Some(())
+    });
+    assert!(n > 5, "{n}");
 }

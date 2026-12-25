@@ -1,4 +1,4 @@
-"""Releasing and deleting accounts, against a running kernel: cases 98 to 107 (test/CASES.md) as far as a
+"""Releasing and deleting accounts, against a running kernel: cases 98 to 107 and 109 (test/CASES.md) as far as a
 kernel is needed (what must be forced, such as a link the kernel ends past every hook, runs in the logic
 tests).
 
@@ -439,6 +439,37 @@ before = versions([delivery])
 released(fay_acc, "case 106: fay's account is released")
 ok(ends(delivery, "escalateTo") == [fay_acc] and versions(before) == before, "case 106: the task of the other card is left alone")
 
+# --- case 109: releasing somebody who has not left
+eli_acc, ELI = person("eli")
+eli = bring("eli", ELI)
+invited = done(KAY, "invite", {"member": second, "name": "eli", "mission": "m", "account": "eli"}, "eli is invited to the second team")["member"]
+waiting = done(DAN, "sendCard", {"member": back, **question("eli")}, "dan asks eli")["message_id"]
+delivery = done(ELI, "card", {"id": waiting}, "eli reads the card")["delivery"]["id"]
+ok("tasks:Task" in types_of(delivery), "case 109: which is a task")
+switch(eli_acc)
+r = released(eli_acc, "case 109: an administrator releases the account of an active member")
+ok({m["member"]: m["ended"] for m in r["members"]} == {eli: True, invited: True}, "case 109: membership and invitation end with it", r)
+ok(state_of(eli) == state_of(invited) == "left" and ends(eli, "account") == ends(invited, "account") == [], "case 109: both members have left, without an account")
+ok("tasks:Task" not in types_of(delivery), "case 109: the card is no task any more")
+r = done(DAN, "card", {"id": waiting}, "case 109: dan looks at the card")
+ok(r["state"] == "open" and r["recipient_left"] is True, "case 109: and sees why nobody answers", r)
+person("xavi")
+refused(op(KAY, "invite", {**again, "account": "xavi", "name": "eli"}), "a2a.name_taken", "case 109: the name stays taken")
+ok(held(eli_acc) == [], "case 109: the account holds no right of the module", held(eli_acc))
+switch(eli_acc, False)
+s, r = call("GET", f"/v1/objects/{team}", ELI)
+ok(s == 404, "case 109: switched on again, it reads the team no more", r)
+s, r = delete(eli_acc)
+ok(s == 200, "case 109: and is deleted", r)
+max_acc, MAX = person("max")
+assign("a2a:agentHost", max_acc, a2a_room)
+mate = agent_of(MAX, bring("max", MAX), "mate")
+done(MAX, "removeAgent", {"agent": mate["agent"]}, "max removes an agent")
+ok("a2a:sponsorReader" in held(max_acc), "case 109: a sponsor reads along with a removed agent", held(max_acc))
+switch(max_acc)
+released(max_acc, "case 109: the sponsor is released while active")
+ok("a2a:sponsorReader" not in held(max_acc), "case 109: and reads along no more", held(max_acc))
+
 # --- calls at the same moment
 seen = {}
 
@@ -503,14 +534,17 @@ def parted(login):
 
 def released_and_invited(i):
     acc, old, token = parted(f"r{i}")
-    a, b = both(105, ("a2a.changed", "a2a.still_member"), lambda: later(i, lambda: release(acc)),
+    a, b = both(105, ("a2a.changed",), lambda: later(i, lambda: release(acc)),
                 lambda: op(KAY, "invite", {"member": kay, "name": f"r{i}b", "mission": "m", "account": acc}))
-    ok(b[0] == 200, "case 105: the invitation succeeds", b)
+    ok(a[0] == b[0] == 200 and ends(old, "account") == [], "case 105: both succeed", [a, b])
     new = b[1]["member"]
-    refused(delete(acc), "a2a.account_bound", "case 105: the account is a member again")
-    ok((ends(old, "account") == []) == (a[0] == 200) and ends(new, "account") == [acc], "case 105: only the old member is released", a)
-    switch(acc, False)
-    done(token, "leave", {"member": new}, "case 105: it declines")
+    if new in [m["member"] for m in a[1]["members"]]:
+        ok(state_of(new) == "left" and ends(new, "account") == [], "case 105: an invitation that came first ends as well", a)
+    else:
+        refused(delete(acc), "a2a.account_bound", "case 105: the account is a member again")
+        ok(ends(new, "account") == [acc], "case 105: the new member has its account", b)
+        switch(acc, False)
+        done(token, "leave", {"member": new}, "case 105: it declines")
 
 
 def released_and_deleted(i):

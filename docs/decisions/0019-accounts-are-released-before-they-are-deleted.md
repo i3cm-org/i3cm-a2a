@@ -21,7 +21,10 @@ of an account.
    invited to one. The error names no team, because whoever deletes accounts need not know them, and names both
    ways out.
 4. A member without an account keeps its name, and its mail stays readable for everybody else.
-5. The last sponsor of a released agent reads its mail until they leave the team. Leaving ends all reading along.
+5. Releasing ends memberships that still run, with the steps of leaving: whoever is switched off cannot leave any
+   more. This is the one case in which somebody else ends a membership; it needs a switched-off account and an
+   administrator. An agent is removed first.
+6. The last sponsor of a released agent reads its mail until they leave the team. Leaving ends all reading along.
 
 ## Alternatives considered
 
@@ -30,6 +33,8 @@ of an account.
   moment. At the end of the order the hook sees every invitation that came first; a later one finds no account.
 - **Releasing single members:** serves no purpose, because one member left keeps the account from being deleted.
 - **Releasing an account that is switched on:** somebody could lose mail they still read.
+- **Switching the account on again until the person has left:** the person may be gone, and nobody else may act
+  for them.
 - **Letting sponsors or the person release:** only administrators delete accounts.
 
 ## Consequences

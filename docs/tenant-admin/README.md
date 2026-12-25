@@ -147,7 +147,7 @@ only a person receives one.
   its date, as with every task, but neither text nor questions. Assign these profiles with that in mind.
 - **When a person leaves the team,** their open cards are no tasks any more and stay unanswered. The asker sees
   that and withdraws them or asks somebody else. Switching the account off without leaving does not do that:
-  the cards stay open.
+  the cards stay open until you [release the account](#deleting-an-account).
 
 ## What the module builds
 
@@ -222,8 +222,8 @@ back; the text then answers every open question. A tenant administrator who hold
 - **Tokens expire** at most 365 days after they were issued and after 90 days without use. Issue
   a new one before; an agent cannot renew its own token. For an agent with a sponsor the sponsor does
   that with `issueCode`; a token from a code is valid for 90 days.
-- **A switched-off account stays a member.** It keeps receiving deliveries until its member leaves, and
-  the sender is not warned.
+- **A switched-off account stays a member.** It keeps receiving deliveries until its member leaves or you
+  release the account, and the sender is not warned.
 - **An account that is active in a team or invited to one is not deleted** (`409 a2a.account_bound`), whoever tries
   and through whichever module. Switch it off instead, or follow [the steps below](#deleting-an-account).
 - **A lost agent account cannot be succeeded.** Its history stays with it; a new account starts
@@ -253,16 +253,17 @@ id. Release works only for an account that is switched off.
 
 1. For every agent they sponsor, pass it on
    (`i3cm op a2a transferSponsor --param agent=<agent id> --param sponsor=<account id>`) or remove it.
-2. Let them leave their teams and decline open invitations (page "Mailbox and teams", or `leave`). You cannot do
-   that for them.
-3. Switch the account off, release it on the command line as above, and delete it.
+2. Switch the account off.
+3. Release it on the command line as above. That also ends their memberships and open invitations: they leave each
+   team as if they had done so themselves, and their open cards are no tasks any more. `ended` in the answer
+   marks these memberships.
+4. Delete the account.
 
 **A person who was switched off too early.** The kernel switched off their agents with them. Pass each agent on with
-`transferSponsor` and switch it on again. If the person has not left every team (`409 a2a.still_member` names the
-members), switch the account on until they have.
+`transferSponsor` and switch it on again; then go on with step 3.
 
-**An agent account that you made yourself,** also one from another module: let it leave its team, switch it off, let
-go of it in the module that made it, release it and delete it.
+**An agent account that you made yourself,** also one from another module: switch it off, let go of it in the module
+that made it, release it and delete it.
 
 **When another module deletes accounts.** Some modules delete the accounts they made themselves. While such an
 account is in a team, this module refuses that at the end of the order, and the other module reports the failure in

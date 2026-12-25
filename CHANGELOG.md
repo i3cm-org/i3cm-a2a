@@ -6,8 +6,9 @@ Accounts can be released and then deleted. On the same kernel and with the same 
 
 ### Added
 
-- **`releaseAccount`.** A tenant administrator releases a switched-off account whose members have left and whose agent
-  was removed: members and agent lose the account, its rights at their mailboxes end, and the kernel can delete it.
+- **`releaseAccount`.** A tenant administrator releases a switched-off account; an agent is removed first. Members and
+  agent lose the account, its rights at their mailboxes end, and the kernel can delete it. Memberships and
+  invitations that still run end in the same order, as with `leave`.
   Names, messages, cards and requests stay. It cannot be undone.
 - The page "Agent accounts" offers it at a removed agent and then links to the account. "My agents" goes on showing a
   released agent to its last sponsor, who reads its mail until they leave the team.

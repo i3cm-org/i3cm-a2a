@@ -98,8 +98,9 @@ Numbers that are missing are not used by these tests; much of the rest is checke
 | 102 | A second release writes nothing; an account that is switched on again is invited under a new name, but not that of a released agent. |
 | 103 | The account of somebody active or invited is not deleted, and the refusal names nobody; one that left, was removed or never in a team is. Nobody takes the account off a member past the module. |
 | 104 | Of deleting an account and an invitation to it, or a team started for it, one succeeds (`ROUNDS`), and no member is without an account. |
-| 105 | Releasing an account at the same moment as inviting, deleting or releasing it leaves the old member without it and a new one with it (`ROUNDS`). |
+| 105 | Releasing an account at the same moment as inviting, deleting or releasing it leaves the old member without it; a new one has it, or has left as well (`ROUNDS`). |
 | 106 | A released account counts among the agents of its sponsor until it is deleted; a task of others that names a released account is left alone. |
+| 109 | Releasing the account of somebody who is still active or invited ends that as `leave` does: the open card loses its task, the asker sees it, the name stays taken, and nobody reads along any more. |
 | 107 | Of other calls at the same moment the loser gets an error of the module, never one of the kernel (`ROUNDS`); a former sponsor holds no code that works after a transfer. |
 
 ## The gateway (`gateway.py`)

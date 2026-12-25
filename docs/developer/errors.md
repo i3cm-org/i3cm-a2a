@@ -77,7 +77,7 @@ With agents, their requests and cards also:
 | 409 | `a2a.agent_deactivated` | the agent's account is switched off (`params.deactivatedBy`); a tenant administrator switches it on |
 | 409 | `a2a.sponsor_has_agents` | the person sponsors agents that are not removed: in the team they want to leave, or, for `releaseAccount`, in any team (`params.agents`) |
 | 409 | `a2a.account_active` | `releaseAccount` for an account that is switched on (`params.account`); switch it off first |
-| 409 | `a2a.still_member` | `releaseAccount` for an account whose member has not left, or whose agent was not removed (`params.members`: `member`, `team`, `name`, `state`) |
+| 409 | `a2a.still_member` | `releaseAccount` for the account of an agent that was not removed (`params.members`: `member`, `team`, `name`, `state`) |
 | 409 | `a2a.account_bound` | somebody deletes an account, through whichever module, that is a member of a team or invited to one. The hint names both ways out: switch the account off instead of deleting it, or switch it off, let a tenant administrator release it with `a2a:releaseAccount`, and then delete it. The error names no team and no member (`params` holds only the `hook` the kernel adds), because whoever deletes accounts need not know them; it refuses the whole order, at its end ([hooks.md](hooks.md#transaction-hook)) |
 | 409 | `a2a.bad_sponsor` | the new sponsor is no active person or no active member of the agent's team |
 | 409 | `a2a.too_many_requests` | the agent has 20 open requests |

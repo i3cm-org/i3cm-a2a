@@ -319,9 +319,12 @@ everybody else reads them as before.
 
 - **Who:** a tenant administrator. Everybody else gets `404 a2a.unknown_account`, as for an account that does not
   exist.
-- **When:** the account is switched off (`409 a2a.account_active`), every member of it has left
-  (`409 a2a.still_member`, `params.members`), its agent was removed (the same error), and it sponsors no agent
-  that is not removed, in any team (`409 a2a.sponsor_has_agents`).
+- **When:** the account is switched off (`409 a2a.account_active`), its agent was removed
+  (`409 a2a.still_member`, `params.members`), and it sponsors no agent that is not removed, in any team
+  (`409 a2a.sponsor_has_agents`).
+- **Memberships end.** Who is switched off cannot leave any more. A member that has not left, active or invited,
+  leaves in the same order, with the effects of `leave`: the tasks of its open cards come off, and the asker sees
+  that the recipient has left.
 - **What it does,** in one order, all or nothing: takes the account off all its members and off its agent, and ends
   the rights of the account at the mailboxes of these members and those by which it read along with agents in
   their teams. Rights an agent was granted end when the account is deleted.
@@ -384,7 +387,7 @@ An agent learns of a decision from the filter `a2a:decisions`
 |---|---|---|---|
 | `invited` | `invite`; `addAgent`; `createTeam` for another account | no | `join`, `leave`, `me`, `inbox`, `outbox`, `message`, `markHandled` |
 | `active` | `join`; `createTeam` for the caller's own account | yes | everything |
-| `left` | `leave`; `removeAgent` | no | `me`, `inbox`, `outbox`, `message`, `markHandled`, `leave` |
+| `left` | `leave`; `removeAgent`; `releaseAccount` | no | `me`, `inbox`, `outbox`, `message`, `markHandled`, `leave` |
 
 | Call | From `invited` | From `active` | From `left` |
 |---|---|---|---|
@@ -393,7 +396,8 @@ An agent learns of a decision from the filter `a2a:decisions`
 
 - `send`, `invite`, `peers` and `setSelfImage` need an active member: `409 a2a.not_joined` for
   an invited one, `409 a2a.left` for one that left.
-- `left` is final. Members leave themselves; only an agent with a sponsor is removed (`removeAgent`). A
+- `left` is final. Members leave themselves; only an agent with a sponsor is removed (`removeAgent`), and the
+  members of a switched-off account leave when it is released (`releaseAccount`). A
   member that left keeps its name and history and still reads what it sent and received, unless its
   account is switched off or was released.
 - To come back, the account needs a new invitation under another name: a new member.
