@@ -709,13 +709,7 @@ pub fn invite(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Value, Str
     let key = format!("{team_key}/{}", rules::key(&name));
     let taken = sys.query("a2a:Member", &json!({ "equals": { "key": key } }))?;
     if taken.as_array().is_some_and(|a| !a.is_empty()) {
-        return Err(error(
-            "a2a.name_taken",
-            409,
-            "this name is taken in the team",
-            "Choose another name; names stay taken for good.",
-            json!({ "name": name }),
-        ));
+        return Err(name_taken(&name));
     }
     let team_obj = sys.get(&me.team)?;
     let team_name = attr_str(&team_obj, "a2a:Team", "name");
@@ -728,7 +722,9 @@ pub fn invite(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Value, Str
         json!({ "op": "place", "id": "member", "room": "mb" }),
     ];
     let done = sys.order(&Value::Array(ops)).map_err(|e| {
-        if kernel_error_id(&e).is_some_and(|id| id.ends_with("not_unique")) {
+        if held_by_deleted(&e) {
+            name_taken(&name)
+        } else if kernel_error_id(&e).is_some_and(|id| id.ends_with("not_unique")) {
             error(
                 "a2a.already_in_team",
                 409,
@@ -746,6 +742,23 @@ pub fn invite(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Value, Str
     sys.order(&Value::Array(grants))
         .map_err(rooms::account_order_error)?;
     Ok(json!({ "member": done["member"], "name": name, "team": me.team, "state": INVITED }))
+}
+
+fn name_taken(name: &str) -> String {
+    error(
+        "a2a.name_taken",
+        409,
+        "this name is taken in the team",
+        "Choose another name; names stay taken for good.",
+        json!({ "name": name }),
+    )
+}
+
+/// Whether an error of the kernel says that a deleted object still holds a value: only the name key
+/// of a member is held that way (`@identifying`).
+fn held_by_deleted(e: &str) -> bool {
+    kernel_error_id(e).as_deref() == Some("value.not_unique")
+        && serde_json::from_str::<Value>(e).is_ok_and(|v| v["params"]["deleted"] == json!(true))
 }
 
 /// Refuses a team that holds as many members as allowed (those that left do not count).

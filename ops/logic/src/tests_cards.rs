@@ -1425,6 +1425,19 @@ fn nobody_writes_past_the_operations() {
         }
         *w.borrow_mut() = before;
     }
+    // who does not read an object learns nothing of it: the kernel looks at that first
+    let nobody = w.borrow_mut().person("nobody");
+    for op in [
+        json!({ "op": "update", "id": d, "types": { DELIVERY: { "state": "handled" } } }),
+        json!({ "op": "detach", "id": d, "type": TASK }),
+        json!({ "op": "attach", "id": d, "type": "tasks:Deadline", "values": {} }),
+        json!({ "op": "unlink", "id": d, "end": "recipient" }),
+        json!({ "op": "freeze", "id": d }),
+        json!({ "op": "delete", "id": id }),
+    ] {
+        let r = w.borrow_mut().apply_as(&nobody, &json!([op]));
+        refusal(r, "object.not_found");
+    }
     // the module's own account cannot make a sent message a card, nor add a question to one
     let attach = json!([{ "op": "attach", "id": plain["message_id"], "type": CARD, "values": {} }]);
     refusal(w.borrow_mut().apply(&attach), "object.frozen");
