@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.5.0
+## 0.5.0 (2026-12-25)
 
 Accounts can be released and then deleted. On the same kernel and with the same `tasks` as 0.4.0.
 
