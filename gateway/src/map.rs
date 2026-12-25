@@ -115,9 +115,8 @@ pub fn refusal_of_kernel(status: u16, answer: &Value) -> Refusal {
     {
         let mut p = p.clone();
         // the field as the client wrote it
-        if id == "a2a.bad_card"
-            && let Some((own, _)) = CARD_FIELDS.iter().find(|(_, of)| p["field"] == *of)
-        {
+        let mut names = CARD_FIELDS.iter().chain(&TEXT_FILES);
+        if let Some((own, _)) = names.find(|(_, of)| p["field"] == *of) {
             p["field"] = json!(own);
         }
         r = r.with("params", p);
@@ -487,6 +486,12 @@ const CARD_FIELDS: [(&str, &str); 3] = [
     ("copy_to", "copyTo"),
 ];
 
+/// The same for a text given as a file, of a message, a card or an invitation.
+const TEXT_FILES: [(&str, &str); 2] = [
+    ("body_file_id", "bodyUpload"),
+    ("member_mission_file_id", "missionUpload"),
+];
+
 /// `POST /cards` to the parameters of `a2a:sendCard`. The rules of a card are the module's to check.
 pub fn card_params(member: &str, given: &Value) -> Result<Value, Refusal> {
     let g = given
@@ -638,30 +643,54 @@ pub fn preface(message: &Value) -> String {
     }
 }
 
-/// Whether the first line with something on it reads like the gateway's own, whatever its case and
-/// whatever spaces, invisible characters and marks of Markdown stand in it.
+/// Whether the first letters of a text are those of the gateway's own line, whatever their case. Everything
+/// else counts for nothing, before them and between them: spaces and lines, digits, punctuation, marks of
+/// Markdown, invisible characters, tags and character references of HTML.
 fn imitates(body: &str) -> bool {
-    let bare = |line: &str, most: usize| -> String {
-        line.chars()
-            .filter(|c| !(blank(*c) || matches!(c, '>' | '*' | '_' | '#' | '`')))
-            .flat_map(char::to_lowercase)
-            .take(most)
-            .collect()
-    };
-    let ours = bare(PREFACE, PREFACE.len());
-    body.lines()
-        .map(|line| bare(line, ours.len()))
-        .find(|line| !line.is_empty())
-        .is_some_and(|line| line == ours)
+    let mut rest = body;
+    for ours in PREFACE.chars().filter(|c| letter(*c)) {
+        rest = from_letter(rest);
+        let mut chars = rest.chars();
+        if !chars
+            .next()
+            .is_some_and(|c| c.to_lowercase().eq(ours.to_lowercase()))
+        {
+            return false;
+        }
+        rest = chars.as_str();
+    }
+    true
 }
 
-/// Characters nobody sees: spaces, controls, and those that only format or fill.
-fn blank(c: char) -> bool {
-    c.is_whitespace()
-        || c.is_control()
-        || matches!(c, '\u{AD}' | '\u{34F}' | '\u{61C}' | '\u{115F}' | '\u{1160}' | '\u{17B4}' | '\u{17B5}'
-            | '\u{180B}'..='\u{180F}' | '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2060}'..='\u{206F}'
-            | '\u{2800}' | '\u{3164}' | '\u{FE00}'..='\u{FE0F}' | '\u{FEFF}' | '\u{FFA0}' | '\u{E0000}'..='\u{E0FFF}')
+/// The text from its first letter on that belongs to no markup.
+fn from_letter(mut text: &str) -> &str {
+    while let Some(c) = text.chars().next().filter(|c| !letter(*c)) {
+        text = after_markup(text).unwrap_or(&text[c.len_utf8()..]);
+    }
+    text
+}
+
+/// What follows a tag, a comment or a character reference of HTML at the start of the text. What only
+/// puts the gateway's own line in angle brackets is none.
+fn after_markup(text: &str) -> Option<&str> {
+    if let Some(inside) = text.strip_prefix('<') {
+        let end = inside
+            .find(['<', '>'])
+            .filter(|i| inside[*i..].starts_with('>'))?;
+        let (inside, after) = (&inside[..end], &inside[end + 1..]);
+        let tag =
+            inside.starts_with(|c: char| c.is_ascii_alphabetic() || matches!(c, '/' | '!' | '?'));
+        (tag && !inside.eq_ignore_ascii_case("this") && !imitates(inside)).then_some(after)
+    } else {
+        let name = text.strip_prefix('&')?;
+        let end = name.find(|c: char| !(c.is_ascii_alphanumeric() || c == '#'))?;
+        name[end..].strip_prefix(';').filter(|_| end > 0)
+    }
+}
+
+/// Letters somebody sees: the fillers of Hangul count as letters and show nothing.
+fn letter(c: char) -> bool {
+    c.is_alphabetic() && !matches!(c, '\u{115F}' | '\u{1160}' | '\u{3164}' | '\u{FFA0}')
 }
 
 /// A UTC time of the module (`2026-11-18T09:32:45Z`, also with a fraction) as local time in
@@ -1122,11 +1151,13 @@ mod tests {
     }
 
     #[test]
-    fn a_refused_card_names_the_field_the_client_wrote() {
+    fn a_refusal_names_the_field_the_client_wrote() {
         for (of, own) in [
             ("copyTo", "copy_to"),
             ("reviewedBy", "reviewed_by"),
             ("documentId", "document_id"),
+            ("bodyUpload", "body_file_id"),
+            ("missionUpload", "member_mission_file_id"),
             ("options", "options"),
         ] {
             let refused = |id: &str| {
@@ -1137,7 +1168,7 @@ mod tests {
             assert_eq!((r.kind, r.status()), ("invalid-input", 400));
             let p = json!({ "field": own, "question": 2, "why": "unknown" });
             assert_eq!(r.facts["params"], p);
-            assert_eq!(refused("a2a.bad_text").facts["params"]["field"], of);
+            assert_eq!(refused("a2a.too_long").facts["params"]["field"], own);
         }
     }
 
@@ -1223,6 +1254,28 @@ mod tests {
             line.replace(' ', "  "),
             line.replace("answer", "*answer*"),
             PREFACE.to_string(),
+            // lines without a letter before it
+            format!("---\n{line}"),
+            format!("===\n\n~~~\n|\n{line}"),
+            format!("<br>\n<hr/>\n</p>\n<!-- note -->\n{line}"),
+            format!("&nbsp;\n&#8203;{line}"),
+            format!("\u{3164}\n{line}"),
+            // and what stands before or in it
+            format!("- {line}"),
+            format!("1. {line}"),
+            format!("2) [x]\n{line}").replace("[x]", "[ ]"),
+            format!("\"{line}\""),
+            format!("\u{201e}{line}\u{201c}"),
+            format!("({line})"),
+            format!("[{line}](https://example.org)"),
+            format!("~~{line}~~"),
+            format!("| {line} |"),
+            format!("<{line}>"),
+            format!("<!-- {line} -->"),
+            format!("<div class=\"a\"><b>{line}</b></div>"),
+            line.replace("This is", "<b>This</b> is"),
+            line.replace("This is", "<This> is"),
+            line.replace("an answer", "an\nanswer"),
         ] {
             for person in [json!(false), Value::Null] {
                 let m = json!({ "sender_person": person, "sent_at": "2026-11-18T09:32:45Z", "body": body });
@@ -1235,6 +1288,13 @@ mod tests {
             format!("Look:\n{line}"),
             "This is an answer".to_string(),
             "This is an answer or question of the team".to_string(),
+            format!("Dee wrote:\n> {line}"),
+            format!("---\nLook: {line}"),
+            format!("No. {line}"),
+            format!("a < b, c > d\n{line}"),
+            "<br>\n- This is an answer to your question: 1 < 2 & 3 > 2;".to_string(),
+            "---\n***\n1. <br> & < &amp; <!-- <a".to_string(),
+            "<user@example.org> asks: is this an answer or question of the user?".to_string(),
             " \n".to_string(),
             String::new(),
         ] {

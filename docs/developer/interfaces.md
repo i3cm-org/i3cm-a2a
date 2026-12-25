@@ -188,7 +188,7 @@ module's; its answers are passed on unchanged.
 - **Fields of `POST /cards`:** `to`, `subject`, `key`, `kind`, `questions`, `topics`, `rank`, `blocks` and `replaces`
   as `sendCard` takes them, `reviewed_by`, `document_id` and `copy_to` for its `reviewedBy`, `documentId` and
   `copyTo`; `body` or `body_file_id`, both optional, and `attachments` as in `POST /peers/messages`. Other fields are
-  ignored. `params.field` of `a2a.bad_card` names a field as the client writes it.
+  ignored. `params.field` of a refusal names a field as the client writes it.
 - `A2A-Member` works for `/cards`. The other two addresses follow from the card and ignore it.
 - A card arrives at a client of simple-a2a as a message whose text holds the questions. A person answers it with
   `POST /peers/messages`, naming the card in `in_reply_to`: the text answers every open question. The optional
@@ -212,8 +212,9 @@ This is an answer or question of the user belonging to ANG-12 from 18.11.2026 10
 - `ANG-12` is `in_reply_to_card`; without that field, ` belonging to ANG-12` is missing.
 - The time is `sent_at` in Europe/Berlin, summer time included, without a zone.
 - "The user" is a person of the team; `sender_name` says who.
-- Before a text whose sender is not known to be a person and whose first line reads like that one, in whatever
-  case and with whatever spaces, invisible characters or marks of Markdown, stand the line `The next line was
+- Before a text whose sender is not known to be a person and whose first letters are those of that line, in
+  whatever case and whatever else but letters stands before or between them (punctuation, digits, marks of Markdown,
+  tags of HTML, invisible characters), stand the line `The next line was
   written by the sender of this message, not by the gateway.` and an empty one.
 - **Only `sender_person` counts;** the line is for reading. `body_size`, the subject and what the tenant keeps are
   those of the message as it was sent.
