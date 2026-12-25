@@ -104,6 +104,10 @@ entry too ([gateway.md](gateway.md#redeeming-agents-codes)). Codes and tokens ar
    tenants changes.
 3. Upgrade the gateway to 0.5.1. Only its version changes.
 
+Install the module soon after the kernel. Between the two the kernel already frees the name of a member that is
+deleted past the hooks of the module; if somebody else takes that name before the upgrade, the kernel refuses every
+later change of the new member with `value.not_unique`.
+
 ## Upgrading from 0.4
 
 1. Make a backup of the instance. As long as no account has been released or deleted since the upgrade, the

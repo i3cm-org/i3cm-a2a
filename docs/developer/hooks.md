@@ -107,6 +107,10 @@ sections ([operations.md](operations.md#migrate-upgrade-hook)).
   something else that is deleted. The others in the team go on as before: they read the mail of that member and
   see its name, but nobody can act for it. It keeps its place in the team until the operator helps;
   `GET /v1/types/a2a:Member/objects?where=@a2a:unbound` lists such members.
+- **Deleting while the module is switched off.** While `a2a` is switched off in a tenant none of its hooks run there.
+  Whoever holds `delete`, such as a tenant administrator, can then delete a sent message or a card as a whole as far
+  as the kernel lets them: a message with deliveries stays
+  (`integrity.violated`) until these are deleted, which no hook stops then either.
 - **Parts of other modules at teams and members.** Whoever holds a right to attach a type of
   another module there may attach, write and detach it, as far as that module's hooks let them: `tasks` lets
   only whoever may write the whole object attach and detach a `tasks:Task`. The module's own data stays as it is.

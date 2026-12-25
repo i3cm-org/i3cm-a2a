@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.5.1
+## 0.5.1 (2026-12-25)
 
 For the kernel 0.13.0-alpha.3. No object changes with the upgrade.
 
@@ -18,7 +18,8 @@ For the kernel 0.13.0-alpha.3. No object changes with the upgrade.
 ### Changed
 
 - **Requires the kernel 0.13.0-alpha.3** (`minKernel: "0.13.0-alpha.3"`). The WIT world and the `tasks` needed stay the
-  same.
+  same. An older kernel (0.12, 0.13.0-alpha.1) does not load the package (`module.bad_part`), and the earlier package,
+  which it has replaced, does not run there any more either.
 - Deleting a sent message answers `422 a2a.read_only` instead of `409 object.frozen`; changing one still answers
   `409 object.frozen`.
 - "Mailbox and teams" and "My agents" have icons, which the kernel's type tool requires of work pages.
@@ -29,7 +30,8 @@ For the kernel 0.13.0-alpha.3. No object changes with the upgrade.
 
 - **For tests only.** The kernel 0.13.0-alpha.3 has the security fixes of 0.12.10 that 0.13.0-alpha.1 lacked, which
   the notes of 0.3.0 to 0.5.0 warned of. It is still a pre-release: in production stay with 0.2.0 on the kernel 0.12.
-- The released packages 0.3.0 to 0.5.0 load on the kernel 0.13.0-alpha.3. Upgrade the kernel first, then this module.
+- The released packages 0.3.0 to 0.5.0 load on the kernel 0.13.0-alpha.3. Upgrade the kernel first, then this module
+  soon after.
 - Who does not read an object gets the kernel's `object.not_found` for a write to it, where the hooks of this module
   used to answer `a2a.read_only`.
 - The image of the kernel `v0.13.0-alpha.3` still brings `tasks` 0.6.0: install 0.8.0-alpha.1 or later with it.
