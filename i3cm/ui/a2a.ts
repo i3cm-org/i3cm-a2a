@@ -63,6 +63,10 @@ class Mailbox extends A2aElement {
     }
   }
 
+  private memberState(state: string): string {
+    return this.t(`a2a-Member-state-${state}`);
+  }
+
   private me(): Member | undefined {
     return this.members.find((m) => m.member === this.current);
   }
@@ -75,6 +79,7 @@ class Mailbox extends A2aElement {
       onclick: () => {
         this.view = view;
         this.shown = PAGE;
+        this.note.replaceChildren();
         void this.render();
       },
     }, this.t(key));
@@ -89,7 +94,7 @@ class Mailbox extends A2aElement {
       },
     });
     for (const m of this.members) {
-      const o = el("option", { value: m.member }, `${m.name} · ${m.team_name} (${m.state})`) as HTMLOptionElement;
+      const o = el("option", { value: m.member }, `${m.name} · ${m.team_name} (${this.memberState(m.state)})`) as HTMLOptionElement;
       o.selected = m.member === this.current;
       select.append(o);
     }
@@ -152,9 +157,9 @@ class Mailbox extends A2aElement {
       const who = inbox ? e.sender_name : e.recipients.map((r) => r.name).join(", ");
       rows.append(el("tr", { class: e.state === "open" ? "a2a-open" : "" },
         el("td", {}, who),
-        el("td", {}, el("a", { href: "#", onclick: (ev: Event) => { ev.preventDefault(); void this.read(body, e.message_id); } }, e.subject || "—")),
+        el("td", {}, el("a", { href: "#", onclick: (ev: Event) => { ev.preventDefault(); void this.read(body, e.message_id); } }, e.subject || "—"), this.cardMark(e)),
         el("td", {}, new Date(e.sent_at).toLocaleString(this.lang)),
-        inbox ? el("td", {}, e.state ?? "") : null));
+        inbox ? el("td", {}, e.state ? this.t(`a2a-Delivery-state-${e.state}`) : "") : null));
     }
     list.append(rows);
     body.append(list);
@@ -221,6 +226,7 @@ class Mailbox extends A2aElement {
   private compose(body: HTMLElement, answer: Envelope | null): void {
     const m = this.me();
     if (!m) return;
+    this.note.replaceChildren();
     // to a card with questions one either answers all that are open, or only asks back; whom that
     // reaches says the module, unless recipients are named
     const asked = answer?.card?.kind === "question" && answer.recipients.some((r) => r.name === m.name);
@@ -233,13 +239,19 @@ class Mailbox extends A2aElement {
     const along = el("ul", { class: "a2a-along", "aria-live": "polite" });
     let peers: Peer[] = [];
     let copies: string[] = [];
+    let open = asked;
     const showAlong = () => {
       let names = this.names(to.value);
       if (answer && asked) {
         const unnamed = query.checked ? [answer.sender_name] : [answer.sender_name, ...copies];
-        toLabel.textContent = this.t(query.checked ? "a2a-ui-recipients-query" : "a2a-ui-recipients-answer");
-        to.placeholder = unnamed.join(", ");
-        if (names.length === 0) names = unnamed;
+        // an answer reaches those it is meant for in any case, whoever else is named
+        const always = open && !query.checked;
+        toLabel.textContent = always
+          ? this.t("a2a-ui-recipients-always", { names: unnamed.join(", ") })
+          : this.t(query.checked ? "a2a-ui-recipients-query" : "a2a-ui-recipients-answer");
+        to.placeholder = always ? "" : unnamed.join(", ");
+        if (always) names = [...unnamed, ...names];
+        else if (names.length === 0) names = unnamed;
       }
       names = names.map((n) => n.toLowerCase());
       const agents = peers.filter((p) => p.agent && p.state === "active" && (names.length === 0 || names.includes(p.name.toLowerCase())));
@@ -248,7 +260,6 @@ class Mailbox extends A2aElement {
     to.addEventListener("input", showAlong);
     query.addEventListener("change", showAlong);
     const choice = asked ? el("div", {}, el("label", {}, query, " ", this.t("a2a-ui-query")), el("p", {}, this.t("a2a-ui-query-hint"))) : null;
-    let open = asked;
     if (answer && asked) {
       showAlong();
       this.op<{ state: string; copy_to: string[] }>("card", { id: answer.message_id }).then((c) => {
@@ -270,6 +281,7 @@ class Mailbox extends A2aElement {
       el("button", { type: "submit" }, this.t("a2a-ui-send")));
     form.addEventListener("submit", async (ev: Event) => {
       ev.preventDefault();
+      this.note.replaceChildren();
       const params: Record<string, unknown> = { member: m.member, to: this.names(to.value), subject: subject.value, body: text.value };
       if (answer) params.inReplyTo = answer.message_id;
       if (asked && query.checked) params.query = true;
@@ -306,7 +318,7 @@ class Mailbox extends A2aElement {
     for (const m of this.members) {
       const box = el("section", { class: "a2a-team" },
         el("h3", {}, m.team ? el("a", { href: objectHref(m.team) }, m.team_name) : m.team_name),
-        el("div", {}, `${m.name} · ${m.state}`));
+        el("div", {}, `${m.name} · ${this.memberState(m.state)}`));
       const tools = el("div", { class: "a2a-tools" });
       const act = (key: string, op: string, confirmKey?: string) =>
         el("button", {
@@ -331,7 +343,7 @@ class Mailbox extends A2aElement {
           const ul = el("ul", {});
           for (const p of peers.entries) {
             const along = this.readsAlong(p);
-            ul.append(el("li", {}, `${p.name} (${p.state})`, along ? ` · ${along}` : "", p.mission ? ` — ${p.mission}` : ""));
+            ul.append(el("li", {}, `${p.name} (${this.memberState(p.state)})`, along ? ` · ${along}` : "", p.mission ? ` — ${p.mission}` : ""));
           }
           box.append(el("h4", {}, this.t("a2a-ui-members")), ul);
         } catch (e) {

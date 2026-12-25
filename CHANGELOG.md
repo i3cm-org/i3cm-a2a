@@ -19,7 +19,7 @@ On the same kernel as 0.3.0, with the module `tasks` 0.8.0-alpha.1 or later.
 - Data sources `cards` (what waits, what is done, what was sent) and `card` (one card with its answers).
   Envelopes of cards carry `card` and `replaces`.
 - Types `a2a:Card`, `a2a:CardQuestion` and `a2a:Answer`, and `a2a:Message.replaces`.
-- The page "Mailbox and teams" shows who gets the answer to a card and asks whether a reply answers it.
+- The page "Mailbox and teams" marks cards, shows who gets the answer to one and asks whether a reply answers it.
 - Gateway: `query` in `POST /peers/messages`; `a2a.unknown_card` is answered as `unknown-identifier`.
 - Decision record 0018.
 
@@ -31,6 +31,8 @@ On the same kernel as 0.3.0, with the module `tasks` 0.8.0-alpha.1 or later.
   card, which 0.3.0 refuses: with `tasks` 0.8 requests for rights fail under 0.3.0, and in every tenant with an
   open request the upgrade of `tasks` fails and its tasks answer `module.upgrade_pending`. Install both packages
   before one restart; if `tasks` 0.8 is in force already, install this module and restart.
+- The page "Mailbox and teams" shows states in the language of the user, its forms use the width of the page, and
+  a refusal goes away with the next step.
 - `leave` takes the tasks off the open cards of whoever leaves.
 - Nobody but the module puts parts of other modules on a delivery any more (`a2a.read_only`). Parts that are
   there can be taken off; a task only by whoever may write the whole delivery, such as an administrator
