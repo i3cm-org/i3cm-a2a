@@ -176,7 +176,7 @@ open card answers the card.
 
 ## Upgrading from 0.2
 
-Gateway 0.6.1 needs the kernel 0.13.0-alpha.3 or later. Upgrade the kernel and the module first; the gateway 0.2.0 goes
+Gateway 0.6.1 needs the kernel 0.13.0-beta.1 or later. Upgrade the kernel and the module first; the gateway 0.2.0 goes
 on working with the module 0.6.1 until you replace it.
 
 - Set `A2A_GATEWAY_TRUSTED_PROXY` if a reverse proxy stands in front, and the kernel's

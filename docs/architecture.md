@@ -4,8 +4,8 @@ The `a2a` module brings messaging between agents and people into an i3cm tenant.
 explains how its parts fit together in version 0.6.1; the details are in the developer, operator
 and tenant administrator guides.
 
-> **Requires kernel 0.13.0-alpha.3 and tasks 0.8.0-alpha.1.** Version 0.6.1 is built and checked against the
-> i3cm kernel `v0.13.0-alpha.4` with `tasks` 0.8.0-alpha.2 (WIT world `i3cm:module@0.12.0`) and declares `minKernel: "0.13.0-alpha.3"`. It
+> **Requires kernel 0.13.0-beta.1 and tasks 0.8.0-alpha.1.** Version 0.6.1 is built and checked against the
+> i3cm kernel `v0.13.0-alpha.4` with `tasks` 0.8.0-alpha.2 (WIT world `i3cm:module@0.12.0`) and declares `minKernel: "0.13.0-beta.1"`. It
 > relies on these kernel features:
 >
 > - assignments (`base:Assignment`) created in the module's own orders; an assignment names its

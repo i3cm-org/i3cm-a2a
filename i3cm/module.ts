@@ -1,6 +1,6 @@
 import type { ProfileDef, OperationDef, HookDef, CarrierDef, FilterDef, PageDef } from "@i3cm/lib";
 
-export const module = { name: "a2a", requires: ["base", "tasks"], version: "0.6.1", minKernel: "0.13.0-alpha.3" };
+export const module = { name: "a2a", requires: ["base", "tasks"], version: "0.6.1", minKernel: "0.13.0-beta.1" };
 
 /** The module's own rooms. Below `a2a` the module's carrier creates, at run time, one room per team
  * and below each team room one room per member (its mailbox); below `a2a/agents` one room per agent,

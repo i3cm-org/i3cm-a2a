@@ -6,6 +6,8 @@ For the kernel 0.13.0-beta.1, in which references protect their target. No objec
 
 ### Changed
 
+- **Requires the kernel 0.13.0-beta.1** (`minKernel: "0.13.0-beta.1"`): an older one would delete the account of an active
+  member. The WIT world and the `tasks` needed stay the same. Upgrade the kernel first, then this module.
 - **Every account is released before it is deleted.** The kernel refuses to delete an account that a member or an agent
   points at (`409 object.referenced`), now also when its members have all left or its agent was removed. A tenant
   administrator releases it first with `releaseAccount`

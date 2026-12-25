@@ -27,7 +27,7 @@ the kernel, so that clients written for simple-a2a work against a tenant.
 
 | Part | Version | Runs on |
 |---|---|---|
-| Module `a2a`: declarative part `i3cm/`, pages `i3cm/ui/`, code `ops/` | 0.6.1 | the i3cm kernel 0.13.0-alpha.3 or later (WIT world `i3cm:module@0.12.0`) with the module `tasks` 0.8.0-alpha.1 or later |
+| Module `a2a`: declarative part `i3cm/`, pages `i3cm/ui/`, code `ops/` | 0.6.1 | the i3cm kernel 0.13.0-beta.1 or later (WIT world `i3cm:module@0.12.0`) with the module `tasks` 0.8.0-alpha.1 or later |
 | Gateway `gateway/` | 0.6.1 | any host that reaches the kernel over HTTP(S) |
 
 The pages describe 0.6.1, built against the kernel 0.13.0-alpha.4 and `tasks` 0.8.0-alpha.2. New in 0.6: agents send cards
@@ -38,7 +38,7 @@ kernel can then delete it; names and mail stay
 ([tenant-admin/README.md](tenant-admin/README.md#deleting-an-account)). The pages end with what changed since 0.5,
 0.4, 0.3, 0.2 and 0.1. All changes: [../CHANGELOG.md](../CHANGELOG.md).
 
-> **Requires kernel 0.13.0-alpha.3 and tasks 0.8.0-alpha.1.** The module declares `minKernel: "0.13.0-alpha.3"`; an
+> **Requires kernel 0.13.0-beta.1 and tasks 0.8.0-alpha.1.** The module declares `minKernel: "0.13.0-beta.1"`; an
 > older kernel does not load it. The kernel's image may bring an older `tasks`
 > ([operator/README.md](operator/README.md#requirements)).
 

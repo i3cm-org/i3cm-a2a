@@ -6,7 +6,7 @@ Reading rights the module assigns itself, at the team and mailbox rooms it creat
 members invite others and bring in agents themselves. All of it goes through the kernel's REST API or its user
 interface; every API call carries `Authorization: Bearer <token>`.
 
-> **Requires kernel 0.13.0-alpha.3 and tasks 0.8.0-alpha.1.** Ask your operator what your instance runs
+> **Requires kernel 0.13.0-beta.1 and tasks 0.8.0-alpha.1.** Ask your operator what your instance runs
 > (`GET /v1/modules` names the versions of the modules).
 
 ## Setting up a tenant
