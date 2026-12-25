@@ -17,8 +17,9 @@ and deleted, so that nobody can look up later what it was.
 2. The gateway puts one fixed line and an empty one before the text of a person: that it comes from the user, to which card it
    belongs, if the reader may read that card, and when it was sent, in the local time Europe/Berlin.
 3. The line is for reading. Only `sender_person` counts, and the guide says so.
-4. Where the sender is not known to be a person and the text begins with words like that line, the gateway puts a
-   warning before it. It overlooks case, spaces, invisible characters and marks of Markdown.
+4. Where the sender is not known to be a person and the text begins with the words of that line, the gateway
+   puts a warning before it. It compares the letters alone: case, spaces, digits, punctuation, invisible characters,
+   marks of Markdown and tags of HTML count for nothing.
 5. The gateway writes both when it answers. The message, its size and its subject stay as they were sent.
 6. Messages from before 0.6 get the line only when they answer a card, which only a person can do.
 
@@ -37,6 +38,7 @@ and deleted, so that nobody can look up later what it was.
 
 `GET /messages/{message_id}/body` is the one address of simple-a2a that no longer answers exactly what was sent. The
 gateway computes the summer time of the European Union itself; if the rule changes, the gateway changes. In the hour
-that comes twice in autumn the line is ambiguous. Letters of other scripts that look alike are not
-recognised as an imitation, which is one more reason to look at the field. An agent that works with a person's own
-token counts as that person.
+that comes twice in autumn the line is ambiguous. Letters of other scripts that look alike, and
+any word before the line, are not recognised as an imitation, which is one more reason to look at the field. An agent that works with a person's own
+token counts as that person. While the module is switched off in a tenant its hooks do not run: an administrator could
+then create messages by hand, with whatever `senderKind`.

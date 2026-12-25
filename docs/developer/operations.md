@@ -53,7 +53,7 @@ counts for everybody else only when the transaction ends, and a rollback leaves 
 arrive before.
 
 The kernel does not hold back rooms, assignments of rights and tokens. A call that would write one of them is refused
-with `400 tx.unsupported`, and the transaction is aborted:
+with `400 tx.unsupported`, and the transaction is aborted; among them:
 
 - always `createTeam`, `invite`, `addAgent` and `transferSponsor`, and `decide` when it approves;
 - `leave` when it ends rights, that is for the last sponsor of a removed agent of the team; `releaseAccount` while
