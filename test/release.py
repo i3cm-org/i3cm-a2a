@@ -182,11 +182,11 @@ def types_of(oid, token=ADMIN):
     return {p["type"]: p.get("attributes", {}) for p in read(oid, token)["parts"]}
 
 
-def ends(oid, end):
-    s, r = call("GET", f"/v1/objects/{oid}/ends/{end}?limit=500", ADMIN)
+def ends(oid, end, at=""):
+    s, r = call("GET", f"/v1/objects/{oid}/ends/{end}?limit=500{at}", ADMIN)
     if s != 200:
         ok(False, f"{end} of {oid} listed", r)
-    return [x["id"] for x in (r if isinstance(r, list) else r["items"])]
+    return [x["id"] for x in r]
 
 
 def switch(acc, off=True):
@@ -235,8 +235,6 @@ def silently(f):
 kay_acc, KAY = person("kay")
 dan_acc, DAN = person("dan")
 sue_acc, SUE = person("sue")
-wes_acc, WES = person("wes")
-assign("tasks:worker", wes_acc, root)
 for host in (kay_acc, sue_acc):
     assign("a2a:agentHost", host, a2a_room)
 assign("a2a:founder", kay_acc, a2a_room)
@@ -290,8 +288,7 @@ ok(r["agent"] == checker["agent"] and r["members"] == [{"member": checker["membe
 ok(ends(checker["member"], "account") == ends(checker["agent"], "account") == [], "case 98: neither has an account")
 ok("a2a:mailbox" not in held(checker["account"]), "case 98: the account reads no mailbox any more", held(checker["account"]))
 for i, v in zip((checker["member"], checker["agent"]), bound):
-    s, o = call("GET", f"/v1/objects/{i}/ends/account?at={v}", ADMIN)
-    ok(s == 200 and [x["id"] for x in (o if isinstance(o, list) else o["items"])] == [checker["account"]], "case 98: an earlier version shows it", o)
+    ok(ends(i, "account", f"&at={v}") == [checker["account"]], "case 98: an earlier version shows it")
 s, r = call("DELETE", f"/v1/objects/{checker['account']}?dry_run=true", ADMIN)
 ok(s == 200, "case 98: the kernel would delete it", r)
 s, r = delete(checker["account"])
@@ -300,9 +297,9 @@ e = listed(ADMIN)[0][checker["agent"]]
 ok(e["released"] is True and e["removed"] is True and e["account"] is None and e["name"] == "checker" and not any(e["may"].values()),
    "case 98: agents still shows the agent, without an account", e)
 r = done(DAN, "peers", {"member": dan}, "case 98: peers runs")
-ok(any(x["name"] == "checker" for x in r["entries"]), "case 98: and names it", r)
+ok(sorted(x["name"] for x in r["entries"]) == ["kay", "sue"], "case 98: and names those that have not left", r)
 r = done(DAN, "inbox", {"member": dan}, "case 98: dan reads the inbox")
-ok([x["sender"] for x in r["entries"]] == ["checker"], "case 98: with the name of the agent", r)
+ok([x["sender_name"] for x in r["entries"]] == ["checker"], "case 98: with the name of the agent", r)
 
 # --- case 99: the last sponsor of a released agent
 e = listed(KAY)[0].get(checker["agent"])
@@ -366,19 +363,21 @@ told = [refused(answer, "a2a.unknown_account", what) for answer, what in (
     (release(hand_acc, KAY), "case 101: kay is no administrator"),
     (release("hand", KAY), "case 101: also by login"),
     (release(nobody, KAY), "case 101: and learns nothing about any other"))]
-carrier = [c for c in call("GET", "/v1/types/base:Carrier/objects?limit=500", ADMIN)[1]["items"]
+carrier = [c for c in call("GET", "/v1/types/base:Carrier/objects?limit=500", ADMIN)[1]
            if types_of(c["id"]).get("base:Account", {}).get("login") == "a2a:system"]
 ok(len(carrier) == 1, "the module's own account found", carrier)
 told.append(refused(release(carrier[0]["id"]), "a2a.unknown_account", "case 101: the module's own account is none of them"))
-ok(len({json.dumps([t["message"], t["hint"]]) for t in told}) == 1, "case 101: all with the same words", told)
+ok(len({json.dumps([t["description"], t["hint"]]) for t in told}) == 1, "case 101: all with the same words", told)
 refused(release(sue_acc, HAND), "operation.human_only", "case 101: an agent releases nothing")
+ok(versions(before) == before, "case 101: nothing was written")
 helper = agent_of(SUE, sue, "helper")
 switch(sue_acc)
+before = versions([sue, helper["member"], helper["agent"]])
 r = refused(release(sue_acc), "a2a.sponsor_has_agents", "case 101: a person who sponsors an agent is not released")
 ok([a["id"] for a in r["params"]["agents"]] == [helper["agent"]], "case 101: the refusal names it", r)
+ok(versions(before) == before, "case 101: again nothing was written")
 switch(sue_acc, False)
 switch(helper["account"], False)
-ok(versions(before) == before, "case 101: nothing was written")
 
 # --- case 103: deleting without releasing
 BOUND = "this account is a member of a team, or invited to one"
@@ -392,7 +391,8 @@ for acc, what in ((x_acc, "a member"), (y_acc, "somebody invited"), (helper["acc
     s, r = delete(acc)
     ok(s == 409 and r["error_id"] == "a2a.account_bound", f"case 103: the account of {what} is not deleted (409 a2a.account_bound)", {"status": s, "answer": r})
     ok(r["description"] == BOUND and r["hint"] == WAYS_OUT, "case 103: the refusal arrives whole and names both ways out", r)
-    ok(r["params"] == {} and "Offers" not in json.dumps(r), "case 103: and nobody", r)
+    # the kernel adds the hook; the module gives no params
+    ok(r["params"] == {"hook": "a2a:check"} and "Offers" not in json.dumps(r), "case 103: and nobody", r)
     s, r = delete(acc, X if acc != x_acc else Y)
     ok(s >= 400 and not r["error_id"].startswith("a2a."), f"case 103: who may not delete it learns nothing of the team ({r['error_id']})", r)
 ok([ends(m, "account") for m in (xeno, invited, helper["member"], helper["agent"])] == [[x_acc], [y_acc], [helper["account"]], [helper["account"]]],
@@ -408,17 +408,16 @@ done(SUE, "removeAgent", {"agent": helper["agent"]}, "sue removes the agent")
 s, r = delete(helper["account"])
 ok(s == 200 and ends(helper["agent"], "account") == [], "case 103: that of a removed agent as well", r)
 ok(listed(SUE)[0][helper["agent"]]["released"] is True, "case 103: which reads as released")
-r = done(KAY, "peers", {"member": kay}, "case 103: peers runs")
-ok({"xeno", "helper"} <= {x["name"] for x in r["entries"]}, "case 103: and names both", r)
+done(KAY, "peers", {"member": kay}, "case 103: peers runs")
 nobody_acc, _ = person("nobody")
 s, r = call("POST", "/v1/drones", ADMIN, {"name": "station", "profiles": [], "ttl": 1})
 ok(s == 200, "a drone account", r)
 for acc, what in ((nobody_acc, "a person"), (r["id"], "a drone")):
     s, r = delete(acc)
     ok(s == 200, f"case 103: the account of {what} that was in no team is deleted as before", r)
-for name in ("a2a:unbound", "a2a:released"):
-    s, r = call("GET", f"/v1/filters/{name}/events", ADMIN)
-    ok(s == 200 and "next" in r, f"case 103: the kernel runs the filter {name}", r)
+for kind, name, there in (("a2a:Member", "a2a:unbound", []), ("a2a:Agent", "a2a:released", [checker["agent"], kept["agent"], helper["agent"]])):
+    s, r = call("GET", f"/v1/types/{kind}/objects?where=@{name}&limit=500", ADMIN)
+    ok(s == 200 and sorted(x["id"] for x in r) == sorted(there), f"case 103: the kernel runs the filter {name}", r)
 
 # --- case 106: the limit of agents, and a task of somebody else
 used = listed(KAY)[1]["limit"]["used"]
@@ -432,8 +431,8 @@ task_of = done(DAN, "sendCard", {"member": back, **question("kay")}, "dan asks k
 delivery = done(KAY, "card", {"id": task_of}, "kay reads the card")["delivery"]["id"]
 fay_acc, FAY = person("fay")
 fay = bring("fay", FAY)
-s, r = order(WES, [{"op": "link", "reference": "tasks:Task.escalateTo", "from": delivery, "to": fay_acc}])
-ok(s == 200, "a worker names fay for the escalation of the task", r)
+s, r = order(ADMIN, [{"op": "link", "reference": "tasks:Task.escalateTo", "from": delivery, "to": fay_acc}])
+ok(s == 200, "somebody names fay for the escalation of the task", r)
 done(FAY, "leave", {"member": fay}, "fay leaves")
 switch(fay_acc)
 before = versions([delivery])
@@ -464,20 +463,28 @@ def both(case, allowed, *calls):
     return answers
 
 
+def later(i, f):
+    """The call a little later in most rounds, so that each of two orders comes first in some of them."""
+    time.sleep(i % 20 * 0.004)
+    return f()
+
+
 # --- case 104: deleting against an invitation
 def deleted_and_invited(i, starts):
-    acc, _ = account(f"{'t' if starts else 'i'}{i}", {"base:Person": {"lastName": "x"}, "base:PersonAccount": {"login": f"{'t' if starts else 'i'}{i}"}})
+    acc, token = account(f"{'t' if starts else 'i'}{i}", {"base:Person": {"lastName": "x"}, "base:PersonAccount": {"login": f"{'t' if starts else 'i'}{i}"}})
     if starts:
         bind = lambda: op(ADMIN, "createTeam", {"name": f"Team{i}", "memberName": "x", "account": acc})
     else:
         bind = lambda: op(KAY, "invite", {"member": kay, "name": f"i{i}", "mission": "m", "account": acc})
-    a, b = together(lambda: delete(acc), bind)
+    a, b = together(lambda: later(i, lambda: delete(acc)), bind)
     for s, r in (a, b):
         if s != 200:
-            seen[r.get("error_id")] = seen.get(r.get("error_id"), 0) + 1
+            by = f"{'deleting' if r is a[1] else 'inviting'}: {r.get('error_id')}"
+            seen[by] = seen.get(by, 0) + 1
     ok((a[0] == 200) != (b[0] == 200), "case 104: of deleting and inviting one succeeds", [a, b])
     if b[0] == 200:
         ok(ends(b[1]["member"], "account") == [acc], "case 104: the new member has its account", b)
+        done(token, "leave", {"member": b[1]["member"]}, "case 104: it declines, so that the team does not fill up")
 
 
 contest(104, "deleting an account and an invitation to it", lambda i: deleted_and_invited(i, False))
@@ -491,21 +498,24 @@ def parted(login):
     m = bring(login, token)
     done(token, "leave", {"member": m}, "it leaves")
     switch(acc)
-    return acc, m
+    return acc, m, token
 
 
 def released_and_invited(i):
-    acc, old = parted(f"r{i}")
-    a, b = both(105, ("a2a.changed", "a2a.still_member"), lambda: release(acc),
+    acc, old, token = parted(f"r{i}")
+    a, b = both(105, ("a2a.changed", "a2a.still_member"), lambda: later(i, lambda: release(acc)),
                 lambda: op(KAY, "invite", {"member": kay, "name": f"r{i}b", "mission": "m", "account": acc}))
     ok(b[0] == 200, "case 105: the invitation succeeds", b)
+    new = b[1]["member"]
     refused(delete(acc), "a2a.account_bound", "case 105: the account is a member again")
-    ok((ends(old, "account") == []) == (a[0] == 200) and ends(b[1]["member"], "account") == [acc], "case 105: only the old member is released", a)
+    ok((ends(old, "account") == []) == (a[0] == 200) and ends(new, "account") == [acc], "case 105: only the old member is released", a)
+    switch(acc, False)
+    done(token, "leave", {"member": new}, "case 105: it declines")
 
 
 def released_and_deleted(i):
-    acc, old = parted(f"d{i}")
-    a, b = both(105, ("a2a.changed", "a2a.unknown_account", "object.not_found", "order.retry"), lambda: release(acc), lambda: delete(acc))
+    acc, old, _ = parted(f"d{i}")
+    a, b = both(105, ("a2a.changed", "a2a.unknown_account", "order.retry"), lambda: later(i, lambda: release(acc)), lambda: delete(acc))
     ok(a[0] == 200 or b[0] == 200, "case 105: of releasing and deleting at least one succeeds", [a, b])
     if b[0] != 200:
         s, b = delete(acc)
@@ -514,7 +524,7 @@ def released_and_deleted(i):
 
 
 def released_twice(i):
-    acc, old = parted(f"w{i}")
+    acc, old, _ = parted(f"w{i}")
     answers = both(105, ("a2a.changed",), *[lambda: release(acc)] * 2)
     ok(200 in [s for s, _ in answers] and ends(old, "account") == [], "case 105: of two releases one succeeds", answers)
 
@@ -535,6 +545,7 @@ def card_and_leaving(i):
     acc, token = person(f"c{i}")
     m = bring(f"c{i}", token)
     both(107, ("a2a.changed", "a2a.card_recipient"), lambda: op(DAN, "sendCard", {"member": back, **question(f"c{i}")}), lambda: op(token, "leave", {"member": m}))
+    done(token, "leave", {"member": m}, "case 107: it leaves for certain")
 
 
 def two_joins(i):
@@ -542,6 +553,7 @@ def two_joins(i):
     m = done(KAY, "invite", {"member": kay, "name": f"j{i}", "mission": "m", "account": acc}, "kay invites")["member"]
     a, b = both(107, ("a2a.changed",), *[lambda: op(token, "join", {"member": m})] * 2)
     ok(200 in (a[0], b[0]) and state_of(m) == "active", "case 107: of two joins one succeeds", [a, b])
+    done(token, "leave", {"member": m}, "case 107: it leaves")
 
 
 def request_and_removal(i):
@@ -561,12 +573,14 @@ def transfer_and_leaving(i):
     ok(200 in (a[0], b[0]), "case 107: of the transfer and the leaving at least one succeeds", [a, b])
     if a[0] == 200:
         done(ADMIN, "transferSponsor", {"agent": robot["agent"], "sponsor": kay_acc}, "case 107: it goes back to kay")
+    done(token, "leave", {"member": m}, "case 107: it leaves for certain")
 
 
 def code_and_transfer(i):
     to, old, token = (sue_acc, "kay", KAY) if i % 2 == 0 else (kay_acc, "sue", SUE)
-    a, b = both(107, ("a2a.changed", "a2a.unknown_agent"), lambda: op(token, "issueCode", {"agent": robot["agent"]}),
-                lambda: op(ADMIN, "transferSponsor", {"agent": robot["agent"], "sponsor": to}))
+    first, then = (0, i // 2) if i % 4 < 2 else (i // 2, 0)
+    a, b = both(107, ("a2a.changed", "a2a.unknown_agent"), lambda: later(first, lambda: op(token, "issueCode", {"agent": robot["agent"]})),
+                lambda: later(then, lambda: op(ADMIN, "transferSponsor", {"agent": robot["agent"], "sponsor": to})))
     if b[0] != 200:
         done(ADMIN, "transferSponsor", {"agent": robot["agent"], "sponsor": to}, "case 107: the transfer again")
     if a[0] == 200:

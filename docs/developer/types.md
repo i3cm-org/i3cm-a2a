@@ -211,7 +211,9 @@ The decision on a request, attached to it once and never changed (`@requires(Rig
 | `a2a:released` | agents without an account | the module: `agents` lists them for administrators |
 | `a2a:unbound` | members without an account that have not left | the module: `check` looks there when an account is deleted. It should be empty ([hooks.md](hooks.md#what-the-hooks-do-not-stop)) |
 
-A filter shows everybody only what they may read anyway.
+A filter shows everybody only what they may read anyway. The first two have [event streams](interfaces.md#event-stream-a2ainbox);
+the last two ask for a missing reference, which the kernel offers no events for, and serve lists only
+(`GET /v1/types/a2a:Agent/objects?where=@a2a:released`).
 
 ## Upgrading from 0.4
 

@@ -123,8 +123,8 @@ and docker unless `DATABASE_URL` names an empty PostgreSQL database for the test
 `v0.13.0-alpha.1` and compares what every account reads before and after: from 0.1.0 on the kernel
 `v0.11.3` with `upgrade-012`, whose first run it cuts off; the same with that first run made by 0.2.0 on
 the kernel `v0.12.6`; from a finished 0.2.0; from 0.3.0; and from 0.4.0. For the last two `test/prebuild.sh` takes
-the packages from their releases, that of 0.3.0 or from the file `PREV_PACKAGE`, and checks it against
-`PREV_SHA256`; without that sum it leaves that package out. `PARTS=new` is enough for both. Each way needs a database of its own. Ports on
+the packages from their releases, and checks them; for that of 0.3.0 the file `PREV_PACKAGE` and the
+sum `PREV_SHA256` can stand in, and without that sum it is left out. `PARTS=new` is enough for both. Each way needs a database of its own. Ports on
 `127.0.0.1` are configurable defaults. Details:
 [gateway/README.md](gateway/README.md#building-and-testing).
 

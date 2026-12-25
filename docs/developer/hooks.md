@@ -100,7 +100,7 @@ sections ([operations.md](operations.md#migrate-upgrade-hook)).
   operator purges the account; it is deleted while `a2a` is switched off in the tenant; it goes as a part of
   something else that is deleted. The others in the team go on as before: they read the mail of that member and
   see its name, but nobody can act for it. It keeps its place in the team until the operator helps;
-  `GET /v1/filters/a2a:unbound/events` tells when one appears.
+  `GET /v1/types/a2a:Member/objects?where=@a2a:unbound` lists such members.
 - **Parts of other modules at teams and members.** Whoever holds a right to attach a type of
   another module there may attach, write and detach it, as far as that module's hooks let them: `tasks` lets
   only whoever may write the whole object attach and detach a `tasks:Task`. The module's own data stays as it is.
