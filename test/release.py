@@ -307,7 +307,8 @@ silent = done(checker["token"], "send", {"member": checker["member"], "to": ["da
                                          "attachments": [{"name": "the card", "message_id": asked}]}, "case 115: a message with an attachment")["message_id"]
 again = done(checker["token"], "sendCard", {"member": checker["member"], **question("dan", key="Q-2")}, "case 115: a second card")["message_id"]
 reply = done(DAN, "answer", {"card": again, "answers": [{"question": "1", "choice": "yes"}]}, "case 115: which dan answers")["message_id"]
-s, r = order(ADMIN, [{"op": "attach", "id": dan, "type": "tasks:Task", "values": {"subject": "of somebody else", "status": "open"}}])
+s, r = order(ADMIN, [{"op": "attach", "id": dan, "type": "tasks:Task", "values": {"subject": "of somebody else", "status": "open"}},
+                     {"op": "link", "reference": "tasks:Task.assignees", "from": dan, "to": dan_acc}])
 ok(s == 200, "case 115: a member carries the task of another module", r)
 things = {"a2a:Team": team, "a2a:Member": dan, "a2a:Message": silent, "a2a:Card": asked, "a2a:CardQuestion": ends(asked, "questions")[0],
           "a2a:Answer": ends(reply, "answers")[0], "a2a:Delivery": ends(asked, "deliveries")[0], "a2a:Attachment": ends(silent, "attachments")[0],
@@ -321,7 +322,7 @@ for what, oid in things.items():
 refused(order(SUE, [{"op": "clone", "id": asked, "ref": "c", "room": root}]), "object.not_found", "case 115: who does not read a card learns nothing of it")
 refused(order(DAN, [{"op": "clone", "id": asked, "ref": "c", "room": root}]), "object.no_clone", "case 115: nor does its reader clone it")
 ok(versions(things.values()) == before, "case 115: nothing was written")
-s, r = order(ADMIN, [{"op": "detach", "id": dan, "type": "tasks:Task"}])
+s, r = order(ADMIN, [{"op": "unlink", "id": dan, "end": "assignees", "target": dan_acc}, {"op": "detach", "id": dan, "type": "tasks:Task"}])
 ok(s == 200, "case 115: the task is taken off again", r)
 
 # --- case 117: nobody freezes what must let go of an account
