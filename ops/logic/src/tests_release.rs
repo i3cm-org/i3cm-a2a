@@ -556,18 +556,25 @@ fn a_deleted_account_is_unknown_to_a_release_and_a_switched_off_one_no_sponsor()
     h.no(&h.admin, transfer_sponsor, p, "a2a.bad_sponsor");
     h.remove(&h.c.alice);
     let p = json!({ "account": h.account });
-    let r = overtaken_at(
-        &h.c.w,
-        &h.admin,
-        release_account,
-        p.clone(),
-        &|| {
-            delete(&h.c.w, &h.admin, &h.account).unwrap();
-        },
-        Some(1),
-    );
-    assert!(r.unwrap().is_err());
+    delete(&h.c.w, &h.admin, &h.account).unwrap();
     h.no(&h.admin, release_account, p, "a2a.unknown_account");
+    // also when it goes while the release runs, unless a member shows it first
+    let n = overtaken_anywhere(|n| {
+        let h = hosted().joined();
+        h.remove(&h.c.alice);
+        let p = json!({ "account": h.account });
+        let gone = || delete(&h.c.w, &h.admin, &h.account).unwrap();
+        let r = overtaken_at(&h.c.w, &h.admin, release_account, p, &gone, Some(n))?;
+        if let Err(e) = r {
+            let id = kernel_error_id(&e).unwrap_or(e);
+            assert!(
+                ["a2a.unknown_account", "a2a.changed"].contains(&id.as_str()),
+                "{n}: {id}"
+            );
+        }
+        Some(())
+    });
+    assert!(n > 5, "{n}");
 }
 
 #[test]

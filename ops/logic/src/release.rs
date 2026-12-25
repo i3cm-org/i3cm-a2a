@@ -8,8 +8,8 @@ use serde_json::{Value, json};
 use crate::check::inconsistent;
 use crate::rooms::{self, MAILBOX};
 use crate::{
-    Host, LEFT, Me, account, agents, all_ends, error, expecting, first_ref, param_str, requests,
-    required, settled, team_room, unknown_account,
+    Host, LEFT, Me, account, agents, all_ends, error, expecting, first_ref, kernel_error_id,
+    param_str, requests, required, settled, team_room, unknown_account,
 };
 
 /// The refusal of an account that is somewhere a member still.
@@ -32,6 +32,18 @@ fn unlink_account(id: &str) -> Value {
 /// itself and those by which it read along with agents in their teams. Repeating it writes nothing.
 pub fn release_account(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Value, String> {
     let given = required(p, "account")?;
+    release(caller, sys, given).map_err(|e| {
+        // somebody deleted the account meanwhile
+        let missing = kernel_error_id(&e).as_deref() == Some("object.not_found");
+        if missing && account(sys, given).is_err() {
+            unknown_account(given)
+        } else {
+            e
+        }
+    })
+}
+
+fn release(caller: &dyn Host, sys: &dyn Host, given: &str) -> Result<Value, String> {
     // one answer for an unknown account and for a caller who may not ask
     if !agents::is_admin(caller, sys)? {
         return Err(unknown_account(given));
