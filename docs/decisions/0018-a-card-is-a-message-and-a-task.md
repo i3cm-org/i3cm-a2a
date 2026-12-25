@@ -35,6 +35,12 @@ answer must be a record that nobody changes afterwards.
 
 ## Consequences
 
+The task hangs where the asker reads nothing. The module therefore needs a `tasks` that checks tasks as its own
+account, not as the one that called the operation: 0.8.0-alpha.1 or later. Letting the asker read a part of the
+delivery instead would work with older versions, but would also wake the asker, whose filter `a2a:inbox`
+reports every delivery it reads anything of. `tasks` keeps a mark of its own at each open task; the hooks let it
+pass.
+
 Nobody but the module may put a part on a delivery, or a card's task could not be told from another. Whoever
 reads all tasks of the tenant reads the subjects of open cards. A reply that was meant as a question back but
 did not say so counts as an answer; the person can answer again, and the latest counts. Reading a box of cards

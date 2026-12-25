@@ -3,7 +3,7 @@
 ## 0.4.0
 
 Cards: an agent asks a person structured questions, or tells them something, and gets the answers back.
-On the same kernel and `tasks` as 0.3.0.
+On the same kernel as 0.3.0, with the module `tasks` 0.8.0-alpha.1 or later.
 
 ### Added
 
@@ -25,9 +25,15 @@ On the same kernel and `tasks` as 0.3.0.
 
 ### Changed
 
+- **`tasks` 0.8.0-alpha.1 or later is required.** `tasks` 0.7 checks a new task with the rights of the account
+  that called the operation; an agent reads nothing of the recipient's delivery, so its cards with questions
+  fail there (`object.not_found`). This module lets `tasks` hang its mark `tasks:Open` at the task of a request or a
+  card, which 0.3.0 refuses: with `tasks` 0.8 requests for rights fail under 0.3.0. Install both packages before one
+  restart.
 - `leave` takes the tasks off the open cards of whoever leaves.
 - Nobody but the module puts parts of other modules on a delivery any more (`a2a.read_only`). Parts that are
-  there can be taken off. Nobody freezes a delivery or a member: a card could not be answered any more.
+  there can be taken off; a task only by whoever may write the whole delivery, such as an administrator
+  (`tasks` refuses others). Nobody freezes a delivery or a member: a card could not be answered any more.
 - Operations about cards write the recipient's member. So `send` by a person who gets cards at the same
   moment may be refused more often than before with `order.retry` or `a2a.changed`: nothing is written,
   repeat the call.

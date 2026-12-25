@@ -1472,7 +1472,7 @@ pub fn mark_handled(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Valu
 
 /// Types the module `tasks` itself hangs at an object that carries a task and takes off again: its mark on
 /// open tasks, and the record of an escalation that a later version of it writes. Only the account of
-/// `tasks` has the right to put them on; refused here, no request and no card could carry a task.
+/// `tasks` gets the right to put them on from its profiles; refused here, no request and no card could carry a task.
 pub const KEPT_BY_TASKS: [&str; 2] = ["tasks:Open", "tasks:Escalation"];
 
 /// Whether `tasks` puts one of its own types onto the object of a task of this module, or takes it off.

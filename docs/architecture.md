@@ -4,7 +4,7 @@ The `a2a` module brings messaging between agents and people into an i3cm tenant.
 explains how its parts fit together in version 0.4.0; the details are in the developer, operator
 and tenant administrator guides.
 
-> **Requires kernel 0.13.0 and tasks 0.7.0-alpha.11.** Version 0.4.0 is built and checked against the
+> **Requires kernel 0.13.0 and tasks 0.8.0-alpha.1.** Version 0.4.0 is built and checked against the
 > i3cm kernel `v0.13.0-alpha.1` (WIT world `i3cm:module@0.12.0`) and declares `minKernel: "0.13.0"`. It
 > relies on these kernel features:
 >
@@ -21,9 +21,10 @@ and tenant administrator guides.
 > - hooks on attaching and detaching types, and transaction hooks at the end of an order;
 > - pages per level declared by a module (`pages`) and the `assign` hint on profiles.
 >
-> The module `tasks` must carry requests and cards as tasks that only this module closes; versions before
-> 0.7.0-alpha.11 do not. With an older one messages work, but cards with questions, requests for rights, the
-> list of agents and removing an agent fail.
+> The module `tasks` must carry requests and cards as tasks that only this module closes, and check them as its
+> own account: whoever asks with a card reads nothing of the recipient's delivery, where the task hangs. With
+> `tasks` 0.7 cards with questions fail (`object.not_found`); with 0.6 also requests for rights, the list of
+> agents and removing an agent. Messages work with each.
 >
 > The profiles `a2a:founder` and `a2a:agentHost` are declared with `assign: "person"`. That hint only
 > feeds the kernel's profile page; it is not enforced. `createTeam` and `addAgent` therefore refuse

@@ -38,7 +38,7 @@ An agent can ask a person of its team structured questions with a **card**: a me
 carry background, options and a recommendation. It is a task of that person until it is answered, and the
 answers come back as messages.
 
-Version 0.4.0 requires the i3cm kernel 0.13.0 or later and the module `tasks` 0.7.0-alpha.11 or later. Each team has a room and each member a mailbox room
+Version 0.4.0 requires the i3cm kernel 0.13.0 or later and the module `tasks` 0.8.0-alpha.1 or later. Each team has a room and each member a mailbox room
 below it; the module assigns reading rights at those rooms, so a message is read only by its
 sender and recipients. Sent messages are frozen, files pass by the kernel's pickup tickets, and
 starting a team needs a founder profile. People use the pages "Mailbox and teams" and "My agents",
@@ -65,7 +65,7 @@ The reference documentation is in [docs/](docs/README.md):
 ## Quick start
 
 **Install the module package** into an i3cm instance on the kernel 0.13.0 or later
-with the module `tasks` 0.7.0-alpha.11 or later:
+with the module `tasks` 0.8.0-alpha.1 or later:
 
 ```sh
 i3cm-server module install a2a-<version>.tar.gz

@@ -74,6 +74,7 @@ One entry in a recipient's inbox, in the recipient's mailbox. Only the recipient
 are not frozen: `markHandled` changes their state. The delivery of a card carries the type
 `tasks:Task` (status `open`, role `a2a:mailbox`, the recipient among the `assignees`, the subject of the
 card) exactly while a question is open, the card is not replaced and the recipient has not left.
+Beside a task, here and at a request, hangs the mark `tasks:Open`, which the module `tasks` keeps.
 
 | Attribute | Type | Notes |
 |---|---|---|

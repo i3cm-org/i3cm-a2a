@@ -64,7 +64,7 @@ Numbers that are missing are not used by these tests; much of the rest is checke
 | 66 | Everybody in the team sees who sponsors an agent; the agent sees its own entry without account and tokens. |
 | 67 | After a transfer the old sponsor no longer reads the agent's mail, and the new one reads the older mail as well. |
 | 68 | The last sponsor of a removed agent reads its mail until they leave the team. |
-| 69 | The escalation of the module `tasks` runs over open requests as over any late task, also when somebody attached a late task to a member or a team, which nobody can do to a delivery, and the sponsor decides all the same, whatever others linked to the task. |
+| 69 | The escalation of the module `tasks` runs over open requests as over any late task, also when an administrator attached a late task to a member or a team, which nobody can do to a delivery, and the sponsor decides all the same, whatever others linked to the task. |
 | 70 | The page "My agents" is there for those who may add agents, "Agent accounts" for administrators, and neither for other members. |
 | 72 | `agents` and `requests` answer each caller their own entries and an administrator all, in windows. |
 | 80 | Of calls at the same moment that exclude each other one succeeds, and no agent is left without an active sponsor and no removed agent with an open request. |
@@ -81,7 +81,7 @@ Numbers that are missing are not used by these tests; much of the rest is checke
 | 87 | A card is replaced or withdrawn by its asker as long as nothing is answered, once, and for the same person; the old one takes no answer, and a withdrawal wakes nobody. |
 | 88 | Information is no task; whether it was handled only its recipient learns. |
 | 89 | Whoever had a card passed on sees that it is answered, not what. |
-| 90 | Nobody writes, freezes or completes the parts of a card past the module, administrators included, who hold every right to; nor sets anybody else the role of its task; the escalation of the module `tasks` runs over a late card, which is answered all the same. |
+| 90 | Nobody writes, freezes or completes the parts of a card past the module, administrators included, who hold every right to; nor sets anybody else the role of its task; the mark of `tasks` stays at it as long as it is open; the escalation of the module `tasks` runs over a late card, which is answered all the same. |
 | 91 | The boxes show what waits by weight, what is done and what was sent, in windows, and only for the caller's own members. |
 | 92 | Whoever leaves keeps no task; the asker sees it, withdraws the card, and asks them nothing new. |
 | 93 | Of calls at the same moment that exclude each other one succeeds, a hundred times each (`ROUNDS`): two answers, an answer and a withdrawal, two replacements, a card or an answer and the leaving of the recipient; the loser is told that something changed, and repeats; no task is left behind and none is missing. Two people who ask and answer each other at once both go through. |
@@ -105,7 +105,7 @@ Numbers that are missing are not used by these tests; much of the rest is checke
 | 62 | The way from 0.1 leads directly to 0.4, where agents and requests work at once. |
 | 76 | A tenant comes from 0.2, or from an upgrade interrupted under 0.2, to 0.4: no object of a finished stock changes, tokens go on working, an agent is added, and its request works once `tasks` is new enough. |
 | 77 | A kernel 0.12 leaves the module 0.4 out with the error `module.bad_part`. |
-| 96 | A tenant comes from 0.3 to 0.4: no object changes, tokens, agents and requests go on working, and a card is sent and answered. |
+| 96 | A tenant comes from 0.3 with `tasks` 0.7 to 0.4 with `tasks` 0.8: no object changes but for the mark of `tasks` on open tasks, tokens and agents go on working, the open request is decided, and a card is sent and answered. |
 
 ## Whole runs (`integration.sh`)
 

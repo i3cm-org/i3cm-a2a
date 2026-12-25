@@ -305,7 +305,7 @@ for more, field, why in (({"questions": [question(1, recommendation="Yes")]}, "r
                          ({"documentId": str(uuid.uuid4())}, "documentId", "document"),
                          ({"documentId": delivery}, "documentId", "document"),
                          ({"copyTo": ["quinn"]}, "copyTo", "recipient"), ({"copyTo": ["ghost"]}, "copyTo", "unknown")):
-    refused(op(BOT, "sendCard", asking("quinn", **more)), "a2a.bad_card", f"case 83: {field} {why}", field=field, why=why)
+    refused(op(BOT, "sendCard", {**asking("quinn"), **more}), "a2a.bad_card", f"case 83: {field} {why}", field=field, why=why)
 for to, why in (("bot", "self"), ("ghost", "unknown")):
     refused(op(BOT, "sendCard", asking(to)), "a2a.card_recipient", f"case 83: not to {to}", why=why)
 refused(op(PIA, "sendCard", {**asking("bot"), "member": pia}), "a2a.card_recipient", "case 83: nobody asks an agent with a card", why="not_a_person")

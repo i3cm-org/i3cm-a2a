@@ -19,14 +19,19 @@ and is marked `hookOnly` (it cannot be called directly). `guard` lets a write pa
 by the carrier itself (inside one of the module's operations) and refuses every other one with
 `422 a2a.read_only`; `params` names `on` and `type`, and `id` too except for what is always refused
 (`a2a:Founding`, `a2a:Hosting`, `a2a:Decision`). This also refuses a tenant
-administrator who writes through the REST API with the administrator's own account. One write passes,
-whoever makes it: an update that writes attributes of parts of other modules and nothing else, for example
+administrator who writes through the REST API with the administrator's own account. Two writes pass,
+whoever makes them. The first is an update that writes attributes of parts of other modules and nothing else, for example
 of the `tasks:Task` of a request or a card, or of one somebody attached to a member or a team. An update
 runs the hooks of every type of the object; this one changes no data of this module, and the other
 module's own hooks decide. An update that names a type of `a2a` or `base`, or a part without any
 attribute, is refused. So is one that names an attribute called like one of the hooked type: a type of
 another module that extends a type of `a2a` would write this module's data that way. And so is one that
 names the `role` of a `tasks:Task`: the module finds the tasks of its requests and cards by it.
+
+The second is `attach` or `detach` of a type that `tasks` itself keeps at a task, at a delivery or a request:
+the mark `tasks:Open`, or the record `tasks:Escalation` of later versions. The kernel's rights say who may
+write them (of the profiles of `tasks`, only that of its own account may put them on), and the hooks of `tasks`
+keep them in step with the task.
 
 | Type | Hooks |
 |---|---|
@@ -82,8 +87,8 @@ sections ([operations.md](operations.md#migrate-upgrade-hook)).
 ## What the hooks do not stop
 
 - **Parts of other modules at teams and members.** Whoever holds a right to attach a type of
-  another module there, such as `tasks:worker` at the root room for `tasks:Task`, may attach, write and
-  detach it. The module's own data stays as it is.
+  another module there may attach, write and detach it, as far as that module's hooks let them: `tasks` lets
+  only whoever may write the whole object attach and detach a `tasks:Task`. The module's own data stays as it is.
 - **Placing and removing run no hook.** A tenant administrator holding `place` and `remove` in a
   mailbox room can place an object into another mailbox, or remove one; the members' rights
   follow the rooms. Nothing is changed or forged, and the kernel's change log records it.
@@ -106,7 +111,12 @@ sections ([operations.md](operations.md#migrate-upgrade-hook)).
 
 New are the hooks on `a2a:Card`, `a2a:CardQuestion` and `a2a:Answer`, `replaces` of a message, `attach`,
 `detach` and `freeze` of a delivery and `freeze` of a member. Under 0.3 whoever held `tasks:worker` at the
-root room could put a task on a delivery; that is refused now. What is there can be taken off.
+root room could put a task on a delivery; that is refused now. What is there can be taken off by whoever may write
+the whole delivery, such as an administrator.
+
+`tasks` before 0.8 checked a new task in the phase `commit`. The kernel runs such a hook as the account that
+called the operation, whoever wrote the object: the asker of a card, who reads nothing of the delivery. A
+transaction hook, which `tasks` 0.8 has instead, runs as the carrier of its module.
 
 ## Upgrading from 0.2
 

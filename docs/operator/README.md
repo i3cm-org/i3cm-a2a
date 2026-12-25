@@ -13,9 +13,9 @@ clients are to reach the tenants. Tenants activate the module themselves
 
 | Part | Needs |
 |---|---|
-| Module `a2a` 0.4.x | the i3cm kernel 0.13.0 or later (`minKernel: "0.13.0"`, WIT world `i3cm:module@0.12.0`); the kernel's `base` module and the module `tasks` 0.7.0-alpha.11 or later |
+| Module `a2a` 0.4.x | the i3cm kernel 0.13.0 or later (`minKernel: "0.13.0"`, WIT world `i3cm:module@0.12.0`); the kernel's `base` module and the module `tasks` 0.8.0-alpha.1 or later |
 | Gateway 0.4.x | network access to the kernel's API; no database, no volume |
-| Module `a2a` 0.3.x (earlier) | as 0.4.x |
+| Module `a2a` 0.3.x (earlier) | the same kernel, with `tasks` 0.7.0-alpha.11 or 0.7.0-alpha.12; with `tasks` 0.8 its requests for rights fail |
 | Module `a2a` 0.2.x (earlier) | the i3cm kernel 0.12.6 or later (WIT world `i3cm:module@0.8.0`) |
 | Module `a2a` 0.1.x (earlier) | the i3cm kernel `v0.11.2` (WIT world `i3cm:module@0.7.0`) |
 
@@ -28,9 +28,10 @@ clients are to reach the tenants. Tenants activate the module themselves
 
 > **Look at the version of `tasks`.** `tasks` comes with the kernel and is active in every tenant, but the
 > image of `v0.13.0-alpha.1` still brings 0.6.0. The kernel cannot check the version a module needs.
-> With an older `tasks` messages work, but cards with questions, requests for rights, the list of agents, removing an agent
-> and passing it to another sponsor fail with `path.unknown_attribute` (`role` of `tasks:Task`). Install
-> `tasks` 0.7.0-alpha.11 or later before this module:
+> With 0.6 messages work, but cards with questions, requests for rights, the list of agents, removing an agent
+> and passing it to another sponsor fail with `path.unknown_attribute` (`role` of `tasks:Task`). With 0.7 an
+> agent's card with questions fails with `object.not_found` from the hook `tasks:checkRule`. Install
+> `tasks` 0.8.0-alpha.1 or later together with this module, before one restart:
 > `i3cm-server module install tasks-<version>.tar.gz`.
 
 The module has no settings of its own and no state outside the tenant's objects.
@@ -89,9 +90,10 @@ entry too ([gateway.md](gateway.md#redeeming-agents-codes)). Codes and tokens ar
 
 ## Upgrading from 0.3
 
-1. Make a backup of the instance: there is no way back to 0.3. The kernel and `tasks` stay as they are.
-2. Install the module package 0.4.0 and restart. The module sync adds the types and operations of cards; the
-   objects of your tenants do not change. The upgrade hook `migrate` runs once more, goes through teams,
+1. Make a backup of the instance: there is no way back to 0.3. The kernel stays as it is.
+2. Install `tasks` 0.8.0-alpha.1 or later ([requirements](#requirements)) and the module package 0.4.0, then
+   restart once: the module 0.3 refuses the mark that `tasks` 0.8 puts on open requests. The module sync adds the
+   types and operations of cards; the objects of your tenants do not change, but for that mark. The upgrade hook `migrate` runs once more, goes through teams,
    members and messages and finds nothing to do. Until it has run, the module's operations answer
    `module.upgrade_pending`.
 3. Upgrade the gateway ([gateway.md](gateway.md#upgrading-from-03)). The gateway 0.3 goes on working until then,
@@ -102,7 +104,7 @@ entry too ([gateway.md](gateway.md#redeeming-agents-codes)). Codes and tokens ar
 The module 0.4.0 follows 0.2 directly; it brings what 0.3 and 0.4 added.
 
 1. Bring the instance to the kernel 0.13.0 or later. The module 0.2 goes on running on it.
-2. Install `tasks` 0.7.0-alpha.11 or later ([requirements](#requirements)).
+2. Install `tasks` 0.8.0-alpha.1 or later ([requirements](#requirements)); it is in force with the restart of step 4.
 3. Make a backup of the instance: there is no way back to 0.2.
 4. Install the module package 0.4.0 and restart. The module sync adds types, profiles and the room
    `a2a/agents` and gives the profile `a2a:system` of the module's carrier the rights for them; the
@@ -131,7 +133,7 @@ then.
 
 The same holds for the module 0.4.0: a tenant may go from 0.1 to it directly.
 
-1. Install the kernel 0.13.0 or later, `tasks` 0.7.0-alpha.11 or later and the module package 0.4.0
+1. Install the kernel 0.13.0 or later, `tasks` 0.8.0-alpha.1 or later and the module package 0.4.0
    together.
 2. At the next start the kernel moves each tenant and calls the module's upgrade hook
    `migrate`. It moves teams, members and messages into rooms per team and mailbox and freezes
