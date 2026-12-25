@@ -154,7 +154,7 @@ size and more) are listed in the [module's operations](../docs/developer/operati
 | JSON request body (`/peers/messages`, `/invitations/*`, `/teams`, `/me/requests`) | 3 MiB | `413 too-large`, `max_bytes` |
 | Text of `PUT /me/self` read by the gateway | 64 KiB (the module accepts 16 KiB) | `413 too-large`, `max_bytes` |
 | File of `POST /files` | 64 MiB, passed to the kernel as it arrives | `413 too-large`, `max_bytes` |
-| Placements per message | 600: 1 + R + A × (R + 1) + F for R recipients, A attachments and F the placements of messages passed on (limit of the module) | `413 too-large`, `a2a_error: a2a.message_too_big` |
+| Placements per message | 600: 1 + R + A × (R + 1) + F for R recipients, A attachments, questions and answers, and F the placements of messages passed on (limit of the module) | `413 too-large`, `a2a_error: a2a.message_too_big` |
 | Body of `POST /invitations/redeem` without a token | 8 KiB | `413 too-large`, `max_bytes` |
 | Attempts to redeem a code | 5 per minute and client address, counted by each instance; an IPv6 network of 64 bits (`/64`) counts as one address | `429 rate-limited`, `Retry-After: 60` |
 | Requests handled at the same time | 64, or `A2A_GATEWAY_MAX_REQUESTS`; further requests wait up to 20 s for their turn | `500 internal-error` ("The gateway is busy"), `Retry-After: 30` |
@@ -438,6 +438,17 @@ ticket). The module reads it as UTF-8 text, with the same limits as the inline t
 mission 16 KiB); the ticket stays valid until it expires. A `file_id` from an envelope is refused
 here with `400 invalid-input`.
 
+### Replies to a card: `query`
+
+A card is a message in which a member asks a person questions
+([operations.md](../docs/developer/operations.md#cards)). It arrives as any message, with the questions in its
+text. When the person replies with `in_reply_to`, the text answers every open question.
+
+**Extension, not part of simple-a2a:** with `"query": true` in `POST /peers/messages` the message only asks back,
+and the card stays open. The field is a boolean (`400 invalid-input` otherwise); the module refuses `true` when
+`in_reply_to` names no card the sender received. There are no addresses to send, answer question by question,
+or list cards.
+
 ### Inbox: `state` and the extension `handled`
 
 The module keeps for every received message whether it is `open` or `handled`.
@@ -568,7 +579,7 @@ and the checks of host names, identifiers and file names.
 description of simple-a2a's participant surface (the `/openapi.json` that surface serves):
 
 ```sh
-python3 derive-openapi.py SIMPLE_A2A_OPENAPI_JSON openapi.json 0.3.0
+python3 derive-openapi.py SIMPLE_A2A_OPENAPI_JSON openapi.json 0.4.0
 ```
 
 The script
@@ -581,6 +592,7 @@ The script
 - adds the extensions `POST /inbox/{message_id}/handled` (`operationId: mark_handled`),
   `/me/requests` (`my_requests`, `request_rights`) and `/requests/{request}` (`rights_request`,
   `withdraw_request`) with their schemas;
+- adds the optional field `query` to a message;
 - describes the weight of a message, pickup tickets and who may create teams;
 - adds the required field `account` to invitations and the field `member_name` to new teams;
 - removes `token` from the answer of a new team, and makes `display_name` of an invitation optional;

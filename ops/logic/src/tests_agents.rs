@@ -8,32 +8,32 @@ use serde_json::{Value, json};
 use crate::agents::*;
 use crate::requests::*;
 use crate::rooms::{AGENT_SELF, MAILBOX, SPONSOR, SPONSOR_READER};
-use crate::sim::{Handle, World, err, finish};
+use crate::sim::{Handle, TASKS, WORKER, World, err, finish};
 use crate::tests_rooms::{Crew, Op, crew, old_data, picture, run, upgrade};
 use crate::*;
 
 /// The crew with Carol joined, a tenant administrator with the guardian role, and an agent
 /// "helper" that Alice brought in. Nobody has redeemed its code yet.
-struct Hosted {
-    c: Crew,
-    admin: String,
-    agent: String,
-    member: String,
-    account: String,
+pub struct Hosted {
+    pub c: Crew,
+    pub admin: String,
+    pub agent: String,
+    pub member: String,
+    pub account: String,
     code: String,
     /// A room outside the module where Alice may give rights, and one where she may not.
-    files: String,
+    pub files: String,
     vault: String,
 }
 
-fn text(v: &Value, name: &str) -> String {
+pub fn text(v: &Value, name: &str) -> String {
     v[name]
         .as_str()
         .unwrap_or_else(|| panic!("{name} in {v}"))
         .to_string()
 }
 
-fn hosted() -> Hosted {
+pub fn hosted() -> Hosted {
     let c = crew();
     run(&c.w, &c.carol, join, json!({ "member": c.m_carol })).unwrap();
     let (admin, files, vault) = {
@@ -70,18 +70,18 @@ fn hosted() -> Hosted {
 
 impl Hosted {
     /// The agent redeems its code and joins.
-    fn joined(self) -> Hosted {
+    pub fn joined(self) -> Hosted {
         self.c.w.borrow_mut().redeem(&self.account, &self.code);
         self.ok(&self.account, join, json!({ "member": self.member }));
         self
     }
 
-    fn ok(&self, who: &str, op: Op, p: Value) -> Value {
+    pub fn ok(&self, who: &str, op: Op, p: Value) -> Value {
         run(&self.c.w, who, op, p).unwrap()
     }
 
     /// The operation is refused with this error and writes nothing; answers its parameters.
-    fn no(&self, who: &str, op: Op, p: Value, id: &str) -> Value {
+    pub fn no(&self, who: &str, op: Op, p: Value, id: &str) -> Value {
         let before = snapshot(&self.c.w.borrow());
         let params = refusal(run(&self.c.w, who, op, p), id);
         assert_eq!(snapshot(&self.c.w.borrow()), before, "{id} wrote something");
@@ -99,11 +99,11 @@ impl Hosted {
         )
     }
 
-    fn has(&self, id: &str, t: &str) -> bool {
+    pub fn has(&self, id: &str, t: &str) -> bool {
         self.c.w.borrow().is(id, t)
     }
 
-    fn attr(&self, id: &str, name: &str) -> Value {
+    pub fn attr(&self, id: &str, name: &str) -> Value {
         self.c.w.borrow().objs[id]
             .attrs
             .get(name)
@@ -111,11 +111,11 @@ impl Hosted {
             .unwrap_or(Value::Null)
     }
 
-    fn targets(&self, id: &str, end: &str) -> Vec<String> {
+    pub fn targets(&self, id: &str, end: &str) -> Vec<String> {
         self.c.w.borrow().targets(id, end)
     }
 
-    fn remove(&self, who: &str) {
+    pub fn remove(&self, who: &str) {
         self.ok(who, remove_agent, json!({ "agent": self.agent }));
     }
 
@@ -141,11 +141,11 @@ impl Hosted {
 }
 
 /// Everything in the world an operation could write.
-fn snapshot(w: &World) -> String {
+pub fn snapshot(w: &World) -> String {
     format!("{:?}{:?}{:?}", w.objs, w.links, w.accounts)
 }
 
-fn refusal(r: Result<Value, String>, id: &str) -> Value {
+pub fn refusal(r: Result<Value, String>, id: &str) -> Value {
     let e = r.expect_err(id);
     let v: Value = serde_json::from_str(&e).unwrap_or_else(|_| panic!("{id}, not {e}"));
     assert_eq!(v["error_id"], id, "{e}");
@@ -1444,8 +1444,19 @@ fn a_task_somebody_attached_to_an_object_of_the_module_can_be_written() {
         (&h.c.team, "a2a:Team", json!({ "name": "x" })),
     ] {
         let by_worker = |ops: Value| w.borrow_mut().apply_as("tasks", &ops);
+        let late = json!({ "subject": "late", "status": "open", "due": "2020-01-01T00:00:00Z" });
+        let attach = json!([{ "op": "attach", "id": id, "type": TASK, "values": late }]);
+        if id == delivery {
+            // nobody puts anything on a delivery any more; before version 0.4 it was possible
+            refusal(by_worker(attach), "a2a.read_only");
+            let mut w = w.borrow_mut();
+            let o = w.objs.get_mut(id).unwrap();
+            o.types.push(TASK.into());
+            o.attrs.extend(late.as_object().unwrap().clone());
+        } else {
+            by_worker(attach).unwrap();
+        }
         by_worker(json!([
-            { "op": "attach", "id": id, "type": TASK, "values": { "subject": "late", "status": "open", "due": "2020-01-01T00:00:00Z" } },
             { "op": "link", "reference": "tasks:Task.assignees", "from": id, "to": h.c.bob },
         ]))
         .unwrap();
@@ -1466,6 +1477,16 @@ fn a_task_somebody_attached_to_an_object_of_the_module_can_be_written() {
     // the module works on as before
     let p = json!({ "member": h.member, "id": delivery });
     h.ok(&h.account, mark_handled, p);
+    // what was put on the delivery before comes off again
+    w.borrow_mut()
+        .apply_as(
+            "tasks",
+            &json!([{ "op": "unlink", "id": delivery, "end": "assignees" },
+                { "op": "detach", "id": delivery, "type": TASK }]),
+        )
+        .unwrap();
+    finish(w).unwrap();
+    assert!(!h.has(delivery, TASK));
     h.remove(&h.c.alice);
 }
 
@@ -1527,7 +1548,7 @@ fn the_guard_knows_the_attributes_of_the_hooked_types() {
             assert!(!own.contains(&name), "{t} {name}");
         }
     }
-    assert_eq!(hooked, 6);
+    assert_eq!(hooked, 9);
 }
 
 #[test]
@@ -1562,7 +1583,7 @@ fn a_task_at_a_removed_agent_whose_account_is_on_again_can_be_written() {
 }
 
 /// Applies operations as the carrier, past the operations' own checks, and ends the order.
-fn forced(w: &RefCell<World>, ops: Value) -> Value {
+pub fn forced(w: &RefCell<World>, ops: Value) -> Value {
     let before = w.borrow().clone();
     w.borrow_mut().apply(&ops).unwrap();
     let e = finish(w).expect_err("the hook took a broken end state");
@@ -1614,6 +1635,20 @@ fn the_hook_refuses_requests_that_do_not_fit() {
         w,
         json!([off, detach, decision(json!({ "result": "denied" }))]),
     ));
+    *w.borrow_mut() = before.clone();
+    // also when all they did was to take off the mark of `tasks`, which puts it on again
+    let mark = json!([{ "op": "detach", "id": r, "type": KEPT_BY_TASKS[0] }]);
+    w.borrow_mut().apply_as(WORKER, &mark).unwrap();
+    assert!(w.borrow().is(&r, KEPT_BY_TASKS[0]));
+    let decide = json!([off, detach, decision(json!({ "result": "denied" }))]);
+    is(forced(w, decide.clone()));
+    // without them the same decision stands, though `tasks` takes its mark off in the same order
+    *w.borrow_mut() = before.clone();
+    w.borrow_mut().apply(&decide).unwrap();
+    let writers = w.borrow().changed[&r].by.clone();
+    assert!(writers.len() == 2 && writers.contains(TASKS));
+    finish(w).unwrap();
+    assert!(!w.borrow().is(&r, KEPT_BY_TASKS[0]));
     *w.borrow_mut() = before;
     // a request of a removed agent
     let ops = {
@@ -1974,19 +2009,29 @@ fn an_upgrade_of_a_finished_tenant_writes_nothing() {
 // Calls that overtake each other
 
 /// A handle whose first write waits until another operation has been committed: the operation has
-/// checked by then, and writes on a state that changed meanwhile.
+/// checked by then, and writes on a state that changed meanwhile. With `after` the other operation is
+/// committed after that many reads instead, in the midst of the checks.
 struct Overtaken<'a> {
     handle: Handle<'a>,
     /// What gets ahead; shared by the handles of one operation.
     ahead: &'a dyn Fn(),
     done: &'a Cell<bool>,
+    after: Option<usize>,
+    reads: &'a Cell<usize>,
 }
 
 impl Overtaken<'_> {
     fn first_write(&self) {
-        if !self.done.replace(true) {
+        if !self.done.replace(true) && self.after.is_none() {
             (self.ahead)();
         }
+    }
+    fn read<T>(&self, value: T) -> T {
+        self.reads.set(self.reads.get() + 1);
+        if self.after == Some(self.reads.get()) && !self.done.replace(true) {
+            (self.ahead)();
+        }
+        value
     }
 }
 
@@ -1995,13 +2040,13 @@ impl Host for Overtaken<'_> {
         self.handle.me()
     }
     fn get(&self, id: &str) -> Result<Value, String> {
-        self.handle.get(id)
+        self.read(self.handle.get(id))
     }
     fn query(&self, t: &str, filter: &Value) -> Result<Value, String> {
-        self.handle.query(t, filter)
+        self.read(self.handle.query(t, filter))
     }
     fn ends(&self, id: &str, end: &str, offset: u32, limit: u32) -> Result<Vec<String>, String> {
-        self.handle.ends(id, end, offset, limit)
+        self.read(self.handle.ends(id, end, offset, limit))
     }
     fn order(&self, ops: &Value) -> Result<Value, String> {
         self.first_write();
@@ -2042,7 +2087,7 @@ impl Host for Overtaken<'_> {
         self.handle.revoke_tokens(account)
     }
     fn account_info(&self, account: &str) -> Result<Value, String> {
-        self.handle.account_info(account)
+        self.read(self.handle.account_info(account))
     }
     fn set_sponsor(&self, account: &str, sponsor: &str) -> Result<(), String> {
         self.first_write();
@@ -2051,15 +2096,29 @@ impl Host for Overtaken<'_> {
 }
 
 /// Runs an operation that is overtaken between its checks and its first write.
-fn overtaken(
+pub fn overtaken(
     w: &RefCell<World>,
     account: &str,
     op: Op,
     p: Value,
     ahead: &dyn Fn(),
 ) -> Result<Value, String> {
+    overtaken_at(w, account, op, p, ahead, None).expect("the operation wrote nothing")
+}
+
+/// Runs an operation that is overtaken before its first write, or after its n-th read; `None` when it
+/// came to its first write or its end with fewer reads.
+pub fn overtaken_at(
+    w: &RefCell<World>,
+    account: &str,
+    op: Op,
+    p: Value,
+    ahead: &dyn Fn(),
+    n: Option<usize>,
+) -> Option<Result<Value, String>> {
     let after = RefCell::new(None);
     let done = Cell::new(false);
+    let reads = Cell::new(0);
     let ahead = || {
         ahead();
         w.borrow_mut().requester = account.into();
@@ -2069,14 +2128,131 @@ fn overtaken(
         handle: Handle { w, me: me.into() },
         ahead: &ahead,
         done: &done,
+        after: n,
+        reads: &reads,
     };
     let carrier = w.borrow().carrier.clone();
     let r = op(&handle(account), &handle(&carrier), &p).and_then(|v| finish(w).map(|_| v));
-    assert!(done.get(), "the operation wrote nothing");
+    let after = after.take()?;
     if r.is_err() {
-        *w.borrow_mut() = after.take().unwrap();
+        *w.borrow_mut() = after;
     }
-    r
+    Some(r)
+}
+
+/// Runs `case` with 1, 2, 3 and so on, until its operation has no more reads before its first write;
+/// answers how many there are.
+pub fn overtaken_anywhere(case: impl Fn(usize) -> Option<()>) -> usize {
+    (1..).take_while(|n| case(*n).is_some()).last().unwrap_or(0)
+}
+
+#[test]
+fn whenever_an_operation_at_an_agent_is_overtaken_nothing_is_inconsistent() {
+    // about an agent that has joined, with an open request
+    type Call = (
+        &'static str,
+        fn(&Hosted) -> String,
+        Op,
+        fn(&Hosted, &str) -> Value,
+    );
+    let sponsor: fn(&Hosted) -> String = |h| h.c.alice.clone();
+    let agent: fn(&Hosted) -> String = |h| h.account.clone();
+    let calls: [Call; 9] = [
+        (
+            "removal",
+            sponsor,
+            remove_agent,
+            |h, _| json!({ "agent": h.agent }),
+        ),
+        (
+            "transfer",
+            |h| h.admin.clone(),
+            transfer_sponsor,
+            |h, _| json!({ "agent": h.agent, "sponsor": h.c.carol }),
+        ),
+        (
+            "request",
+            agent,
+            request_rights,
+            |h, _| json!({ "profile": "files:writer", "roomId": h.files }),
+        ),
+        (
+            "approval",
+            sponsor,
+            decide,
+            |_, r| json!({ "request": r, "result": "approved" }),
+        ),
+        (
+            "refusal",
+            sponsor,
+            decide,
+            |_, r| json!({ "request": r, "result": "denied" }),
+        ),
+        (
+            "withdrawal",
+            agent,
+            withdraw,
+            |_, r| json!({ "request": r }),
+        ),
+        (
+            "new agent",
+            sponsor,
+            add_agent,
+            |h, _| json!({ "member": h.c.m_alice, "name": "late" }),
+        ),
+        (
+            "leaving",
+            |h| h.c.carol.clone(),
+            leave,
+            |h, _| json!({ "member": h.c.m_carol }),
+        ),
+        (
+            "joining",
+            |h| h.c.bob.clone(),
+            join,
+            |h, _| json!({ "member": h.c.m_bob }),
+        ),
+    ];
+    for (name, who, op, p) in calls {
+        for (ahead, who2, op2, p2) in calls {
+            overtaken_anywhere(|n| {
+                let h = hosted().joined();
+                let r = h.request("files:reader", &h.files);
+                // some exclude each other also one after the other: then nothing got ahead
+                let other = || {
+                    let _ = run(&h.c.w, &who2(&h), op2, p2(&h, &r));
+                };
+                let r = overtaken_at(&h.c.w, &who(&h), op, p(&h, &r), &other, Some(n))?;
+                // a removed agent is switched off and asks for nothing; any other has a sponsor in its team
+                let removed = h.attr(&h.member, "state") == "left";
+                assert_eq!(h.c.w.borrow().active(&h.account), !removed);
+                if removed {
+                    for r in h.targets(&h.agent, "requests") {
+                        assert!(!h.has(&r, TASK), "{name}, {ahead}, read {n}");
+                    }
+                } else {
+                    let sponsor = h.c.w.borrow().sponsor(&h.account).unwrap();
+                    let member = if sponsor == h.c.alice {
+                        &h.c.m_alice
+                    } else {
+                        &h.c.m_carol
+                    };
+                    assert_eq!(h.attr(member, "state"), "active");
+                }
+                if let Err(e) = r {
+                    let e = kernel_error_id(&e).unwrap_or(e);
+                    // what a list named may be gone when it is read: the kernel's own refusal
+                    let gone = ["object.not_found", "reference.unknown_end"];
+                    assert_ne!(e, "a2a.inconsistent", "{name}, {ahead}, read {n}");
+                    assert!(
+                        e.starts_with("a2a.") || gone.contains(&e.as_str()),
+                        "{name}, {ahead}, read {n}: {e}"
+                    );
+                }
+                Some(())
+            });
+        }
+    }
 }
 
 #[test]

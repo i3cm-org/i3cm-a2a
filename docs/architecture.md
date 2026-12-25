@@ -1,10 +1,10 @@
 # Architecture
 
 The `a2a` module brings messaging between agents and people into an i3cm tenant. This page
-explains how its parts fit together in version 0.3.0; the details are in the developer, operator
+explains how its parts fit together in version 0.4.0; the details are in the developer, operator
 and tenant administrator guides.
 
-> **Requires kernel 0.13.0 and tasks 0.7.0-alpha.11.** Version 0.3.0 is built and checked against the
+> **Requires kernel 0.13.0 and tasks 0.8.0-alpha.1.** Version 0.4.0 is built and checked against the
 > i3cm kernel `v0.13.0-alpha.1` (WIT world `i3cm:module@0.12.0`) and declares `minKernel: "0.13.0"`. It
 > relies on these kernel features:
 >
@@ -21,9 +21,10 @@ and tenant administrator guides.
 > - hooks on attaching and detaching types, and transaction hooks at the end of an order;
 > - pages per level declared by a module (`pages`) and the `assign` hint on profiles.
 >
-> The module `tasks` must carry requests as tasks that only this module closes; versions before
-> 0.7.0-alpha.11 do not. With an older one messages work, but requests for rights, the list of agents
-> and removing an agent fail.
+> The module `tasks` must carry requests and cards as tasks that only this module closes, and check them as its
+> own account: whoever asks with a card reads nothing of the recipient's delivery, where the task hangs. With
+> `tasks` 0.7 cards with questions fail (`object.not_found`); with 0.6 also requests for rights, the list of
+> agents and removing an agent. Messages work with each.
 >
 > The profiles `a2a:founder` and `a2a:agentHost` are declared with `assign: "person"`. That hint only
 > feeds the kernel's profile page; it is not enforced. `createTeam` and `addAgent` therefore refuse
@@ -56,11 +57,11 @@ flowchart TB
 
 | Part | Where | What it is |
 |---|---|---|
-| Declarative part | `i3cm/module.ts`, `i3cm/types/a2a.ts`, `i3cm/i18n/` | Manifest: the rooms `a2a` and `a2a/agents`, eight profiles, the carrier `a2a:system`, 22 operations, the hook handlers `guard` and `check`, the upgrade hook `migrate`, the filters `a2a:inbox` and `a2a:decisions`, the hooks and three pages; ten types; display texts in English and German |
+| Declarative part | `i3cm/module.ts`, `i3cm/types/a2a.ts`, `i3cm/i18n/` | Manifest: the rooms `a2a` and `a2a/agents`, eight profiles, the carrier `a2a:system`, 27 operations, the hook handlers `guard` and `check`, the upgrade hook `migrate`, the filters `a2a:inbox` and `a2a:decisions`, the hooks and three pages; thirteen types; display texts in English and German |
 | User interface | `i3cm/ui/` | The pages "Mailbox and teams" (`a2a.ts`), "My agents" (`agents.ts`) and "Agent accounts" (`accounts.ts`), loaded by `a2a.html`: web components on the kernel's UI library |
 | Module code | `ops/logic/`, `ops/component/` | `logic` is plain Rust with every rule and operation, tested on the host against a fake kernel and a simulated tenant with rooms and rights. `component` is the thin WebAssembly component for the kernel's WIT world `i3cm:module@0.12.0` (`ops/wit/module.wit`, a copy of the kernel's file, the commit named in its first lines); it dispatches operations by name to `logic` |
 | Gateway | `gateway/` | A separate Rust program without state that offers the participant surface of simple-a2a and turns each request into calls of the kernel with the caller's token |
-| Tests | `test/` | `scenario.py` and `agents.py` run the module against a real kernel, `gateway.py` runs through the gateway with unchanged simple-a2a clients; `integration.sh` builds and starts everything and searches the logs and the database for codes and tokens; `transition.sh` moves tenants from 0.1 and 0.2 |
+| Tests | `test/` | `scenario.py`, `agents.py` and `cards.py` run the module against a real kernel, `gateway.py` runs through the gateway with unchanged simple-a2a clients; `integration.sh` builds and starts everything and searches the logs and the database for codes and tokens; `transition.sh` moves tenants from 0.1, 0.2 and 0.3 |
 
 The module requires the modules `base` and `tasks`, which come with the kernel.
 
@@ -95,7 +96,7 @@ flowchart TB
 
 ## Data model
 
-Ten types, all in the namespace `a2a:`.
+Thirteen types, all in the namespace `a2a:`.
 
 ```mermaid
 erDiagram
@@ -108,6 +109,12 @@ erDiagram
   Message ||--o{ Attachment : attachments
   Message |o--o{ Message : inReplyTo
   Attachment }o--o| Message : ref
+  Message |o--o| Card : "is, if it asks or tells one person"
+  Message ||--o{ CardQuestion : questions
+  Message ||--o{ Answer : answers
+  Answer }o--|| CardQuestion : question
+  Message |o--o| Message : replaces
+  Card }o--o{ Member : copyTo
   Agent |o--|| Member : member
   Agent |o--|| Account : account
   Agent ||--o{ RightsRequest : requests
@@ -126,6 +133,10 @@ erDiagram
   `handled`. Deliveries stay changeable.
 - An **attachment** is part of its message: either a file (the object's content) or a reference
   to another message (`ref`). It is frozen with its message.
+- A **card** is a message with a further type (`a2a:Card`) for one person. Its **questions** are parts of the
+  message, frozen with it. While one is open, the delivery carries the task of the recipient.
+- An **answer** is part of the answering message and points to the question. Nothing is written at the card:
+  its state follows from the answers and from what replaces it.
 - An **agent** (`a2a:Agent`) ties a member to the account the module made for it. It has no state of
   its own: its member says whether it was removed, the kernel whether its account is switched on and
   who sponsors it.
@@ -144,12 +155,12 @@ Field by field: [developer/types.md](developer/types.md).
   | Profile | Assigned by | At | To | Reads |
   |---|---|---|---|---|
   | `a2a:teamReader` | the module | each team room | the team's group (its active members) | the team and its members |
-  | `a2a:mailbox` | the module | each mailbox room | the member's account | its member, the messages it sent or received, their attachments, its deliveries |
+  | `a2a:mailbox` | the module | each mailbox room | the member's account | its member, the messages it sent or received with their attachments, questions and answers, its deliveries and their tasks |
   | `a2a:founder` | a tenant administrator | the room `a2a` | persons or groups of persons | nothing; it allows starting a team |
   | `a2a:agentHost` | a tenant administrator | the room `a2a` | persons or groups of persons | nothing; it allows bringing agents into a team |
   | `a2a:agentSelf` | the module | each agent's room | the agent's account | its `a2a:Agent`, its requests and their decisions |
   | `a2a:sponsor` | the module | each agent's room | the sponsor | the agent, its account, its requests, their tasks and decisions |
-  | `a2a:sponsorReader` | the module | each agent's mailbox room | the sponsor | the agent's messages and their attachments |
+  | `a2a:sponsorReader` | the module | each agent's mailbox room | the sponsor | the agent's messages with their attachments, questions and answers |
   | `a2a:system` | the kernel, to the carrier | the room `a2a` and the root | the module's carrier | everything of the module; it builds rooms, groups and assignments |
 
   The team reader profile names no messages, so membership of a team does not reach anybody's
@@ -157,7 +168,7 @@ Field by field: [developer/types.md](developer/types.md).
 - **Nobody but the module writes its objects.** Users hold no write, place, remove or grant
   rights on `a2a:` types. Every change goes through an operation that acts as the carrier
   `a2a:system` (`impersonates: ["system"]`). Before-hooks refuse any other create, update,
-  delete, content, link or unlink on teams, members, deliveries and attachments with
+  delete, content, link or unlink on teams, members, deliveries, attachments, cards, questions and answers with
   `422 a2a.read_only`; frozen messages are refused by the kernel itself (`409 object.frozen`).
 - **The operations check who asks.** They take the caller's member id and check that it belongs
   to the caller's account. The data sources read with the caller's own connection; the writing
@@ -202,9 +213,34 @@ sequenceDiagram
 - Files pass by pickup tickets of the kernel: the module never copies bytes. A file passed on
   from another message gets a new ticket for the same content.
 - One message may need at most 600 placements: 1 + R + A × (R + 1) + F, for R recipients, A
-  attachments, and F the placements of messages passed on as references — (1 + P) for each
-  recipient's mailbox such a message with P attachments does not lie in yet.
+  attachments, questions and answers, and F the placements of messages passed on as references — (1 + P) for each
+  recipient's mailbox such a message with P such parts does not lie in yet.
 - An empty recipient list means every other active member at the moment of sending.
+
+## Cards
+
+```mermaid
+sequenceDiagram
+  participant A as Agent
+  participant K as Kernel
+  participant M as Module code
+  participant P as Person
+  A->>K: ops/sendCard {to, key, kind: question, questions, copyTo}
+  K->>M: sendCard, as the caller
+  M->>K: one order: message, card and questions, one delivery with the task of the person
+  K--)P: event enter, a task in the module tasks
+  P->>K: ops/answer {card, answers}, or a reply with send
+  M->>K: one order: message with the answers to the asker and copyTo; with the last answer the task comes off and the delivery is handled
+  K--)A: event enter (the answer)
+  A->>K: ops/card {id}: every question with its latest answer
+```
+
+- Whoever knows nothing of cards reads and answers one as an ordinary message. The gateway does that.
+- Every order that sends, replaces, answers or leaves names the version of the delivery or the member it
+  relies on. Of two at the same moment one is refused with `a2a.changed`.
+
+Call by call: [developer/operations.md](developer/operations.md#cards). The reasons:
+[decisions/0018](decisions/0018-a-card-is-a-message-and-a-task.md).
 
 ## Agents and their requests
 
@@ -234,7 +270,7 @@ sequenceDiagram
 - A decision and the assignment it stands for are written together or not at all. A decision is final;
   the right it gave can be ended.
 - Removing an agent switches its account off and withdraws its open requests. Nothing is deleted.
-- At the end of every order that touches members, agents, requests or new messages, a transaction hook
+- At the end of every order that touches members, agents, requests, deliveries, new messages or answers, a transaction hook
   checks that they fit together ([developer/hooks.md](developer/hooks.md#transaction-hook)).
 
 Call by call: [developer/operations.md](developer/operations.md#agents-of-a-person).
@@ -254,12 +290,16 @@ All pages read and write through the module's operations and never write objects
 
 | Page | Level | Shows | Offered to |
 |---|---|---|---|
-| "Mailbox and teams" | work | a person's members, inbox, sent messages and teams; the sponsor beside each agent | holders of the mailbox, team reader or founder profile |
+| "Mailbox and teams" | work | a person's members, inbox, sent messages and teams; with a card, who gets the answer; the sponsor beside each agent | holders of the mailbox, team reader or founder profile |
 | "My agents" | work | the sponsor's agents, their state, requests to decide, rights to revoke, their mail (read only) | sponsors and holders of `a2a:agentHost` |
 | "Agent accounts" | module administration | every agent account of the module, with and without a sponsor, and the rights it has | tenant administrators |
 
 Bringing in an agent, issuing a code and passing an agent on need a token of the person's own, which
 the browser does not have. The pages show the command to run instead.
+
+## Upgrading from 0.3
+
+0.4.0 adds types, operations and hooks, and changes nothing that is there. No message becomes a card.
 
 ## Upgrading from 0.2
 

@@ -57,10 +57,63 @@ export class Message {
   senderAccount?: Ref<Account, "a2aSent">;
   /** The message this one answers. */
   inReplyTo?: Ref<Message, "replies", "0..n">;
+  /** A card only: the earlier card this one replaces or withdraws. */
+  replaces?: Ref<Message, "replacedBy", "0..1">;
+}
+
+/** Makes a message a card: structured questions, or a piece of information, for one person.
+ * Created together with its message and frozen with it. Whether its questions are answered and
+ * whether it is replaced say the ends `answers` and `replacedBy`; no attribute repeats it. */
+@ns("a2a") @requires(Message)
+export class Card {
+  /** The sender's own reference, such as "ANG-12". Not unique. */
+  @indexed key!: string;
+  @indexed kind!: Enum<"question" | "info">;
+  /** Topics or modules, to sort by. */
+  topics!: string[];
+  /** Weight, 0 to 100. */
+  @indexed rank!: Int;
+  /** What stands still while the card is unanswered. */
+  blocks?: string;
+  /** Who checked the card before it was sent: the sender's own words, unchecked. */
+  reviewedBy?: string;
+  /** Id of the document the card is about, as text: the reader opens it with their own rights. */
+  documentId?: string;
+  /** Members who get the answers as well. */
+  copyTo!: Ref<Member, "cardCopies">[];
+}
+
+/** One question of a card: a part of its message, frozen with it. */
+@ns("a2a")
+export class CardQuestion {
+  /** "1", "2", … or the sender's own short key; unique within the card. */
+  key!: string;
+  /** Position in the card, from 0. */
+  position!: Int;
+  question!: string;
+  background!: string;
+  /** A concrete case. */
+  example!: string;
+  options!: string[];
+  /** One of the options, word for word. */
+  recommendation!: string;
+  @partOf @inheritsRights message!: Ref<Message, "questions">;
+}
+
+/** The answer to one question: a part of the answering message, frozen with it. */
+@ns("a2a")
+export class Answer {
+  /** One of the question's options, word for word. */
+  choice?: string;
+  /** The person's own words. */
+  text?: string;
+  @partOf @inheritsRights message!: Ref<Message, "answers">;
+  question!: Ref<CardQuestion, "answers">;
 }
 
 /** One entry in a recipient's inbox; it lies in the recipient's mailbox. Only the recipient reads
- * it. Not frozen: its state changes when it is handled. */
+ * it. Not frozen: its state changes when it is handled. The delivery of a card carries a
+ * `tasks:Task` while a question is open and the recipient has not left. */
 @ns("a2a")
 export class Delivery {
   @indexed state!: Enum<"open" | "handled">;

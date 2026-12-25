@@ -1,5 +1,55 @@
 # Changelog
 
+## 0.4.0 (2026-12-25)
+
+Cards: an agent asks a person structured questions, or tells them something, and gets the answers back.
+On the same kernel as 0.3.0, with the module `tasks` 0.8.0-alpha.1 or later.
+
+### Added
+
+- **Cards.** `sendCard` sends one person of the team up to 20 questions, each with background, an example,
+  options and a recommendation, or a piece of information. A card is a message: it is delivered, wakes, is
+  frozen and reads like any other, and its text holds the questions.
+- **A card with open questions is a task** of its recipient in the module `tasks`, and is closed only by
+  answering, replacing or withdrawing it.
+- **Answers.** The person answers question by question (`answer`) or all at once with an ordinary reply;
+  `query` of `send` says that a reply only asks back. Answers go to the asker and to the members the card
+  names in `copyTo`. An answer can be changed; the latest counts.
+- `sendCard` with `replaces`, and `withdrawCard`, take the place of a card nobody has answered yet.
+- Data sources `cards` (what waits, what is done, what was sent) and `card` (one card with its answers).
+  Envelopes of cards carry `card` and `replaces`.
+- Types `a2a:Card`, `a2a:CardQuestion` and `a2a:Answer`, and `a2a:Message.replaces`.
+- The page "Mailbox and teams" marks cards, shows who gets the answer to one and asks whether a reply answers it.
+- Gateway: `query` in `POST /peers/messages`; `a2a.unknown_card` is answered as `unknown-identifier`.
+- Decision record 0018.
+
+### Changed
+
+- **`tasks` 0.8.0-alpha.1 or later is required.** `tasks` 0.7 checks a new task with the rights of the account
+  that called the operation; an agent reads nothing of the recipient's delivery, so its cards with questions
+  fail there (`object.not_found`). This module lets `tasks` hang its mark `tasks:Open` at the task of a request or a
+  card, which 0.3.0 refuses: with `tasks` 0.8 requests for rights fail under 0.3.0, and in every tenant with an
+  open request the upgrade of `tasks` fails and its tasks answer `module.upgrade_pending`. Install both packages
+  before one restart; if `tasks` 0.8 is in force already, install this module and restart.
+- The page "Mailbox and teams" shows states in the language of the user, its forms use the width of the page, and
+  a refusal goes away with the next step.
+- `leave` takes the tasks off the open cards of whoever leaves.
+- Nobody but the module puts parts of other modules on a delivery any more (`a2a.read_only`). Parts that are
+  there can be taken off; a task only by whoever may write the whole delivery, such as an administrator
+  (`tasks` refuses others). Nobody freezes a delivery or a member: a card could not be answered any more.
+- Operations about cards write the recipient's member. So `send` by a person who gets cards at the same
+  moment may be refused more often than before with `order.retry` or `a2a.changed`: nothing is written,
+  repeat the call.
+- Questions and answers count like attachments in the 600 placements of a message.
+- Tests: `test/cards.py` on a running kernel, and the way `from-0.3` of `test/transition.sh`.
+
+### Notes
+
+- **For tests only until the kernel 0.13.0-alpha.2**, like 0.3.0 and for the same reasons; the note there on the
+  version of an object holds for cards too. In production stay with 0.2.0 on the kernel 0.12.
+- A gateway 0.3 works with this module, but it drops `query`: every reply to an open card answers it.
+- The gateway has no addresses for sending and listing cards; they are operations of the module.
+
 ## 0.3.0 (2026-12-24)
 
 Agents of a person: the module on the i3cm kernel 0.13.0 or later (`minKernel: "0.13.0"`, WIT world

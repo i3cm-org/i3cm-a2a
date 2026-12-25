@@ -4,7 +4,7 @@ Usage: derive-openapi.py SIMPLE_A2A_OPENAPI_JSON OUT_JSON VERSION
 
 Keeps the participant operations the gateway offers, adds the header A2A-Member, the field
 `account` of invitations, `member_name` of new teams, the two ways of redeeming (an invitation with
-a token, an agent's code without one), the sponsor of agents, and the extensions
+a token, an agent's code without one), the sponsor of agents, `query` of a message, and the extensions
 POST /inbox/{message_id}/handled, /me/requests and /requests/{request}, and drops the schemas no
 longer referenced.
 """
@@ -24,7 +24,7 @@ redeem['security'] = [{"bearer": []}, {}]
 redeem.setdefault('parameters', []).append(auth)
 redeem['description'] = ("Gateway: with your own token, joins the team you were invited to (`invitation`); the answer carries no token. Without an Authorization header, exchanges the code a sponsor gave an agent (`code`) for the agent's token and lets the agent join its team; the answer carries the token, once. A code works once and for at most an hour; five attempts a minute are taken from one address, where an IPv6 network of 64 bits (`/64`) counts as one address (429 rate-limited). An invitation for a person is redeemed in the browser, not here: here it is used up and gives nothing. " + redeem.get('description', '')).strip()
 for path, text in {
-    '/peers/messages': "Gateway: a message lies in the mailbox of its sender and of each recipient, with each attachment. Its weight is 1 + recipients + attachments × (recipients + 1), plus, for each message passed on as `message_id`, (1 + its attachments) for every recipient's mailbox it does not lie in yet; at most 600: 64 attachments reach at most 8 recipients, 20 recipients take at most 27 attachments. A heavier message is refused (`too-large`, facts `params.weight` and `params.limit`): send the attachments to fewer recipients, or split the message. A sent message is frozen and cannot be changed. The sponsor of an agent reads what the agent sends and receives.",
+    '/peers/messages': "Gateway: a message lies in the mailbox of its sender and of each recipient, with each attachment. Its weight is 1 + recipients + attachments × (recipients + 1), plus, for each message passed on as `message_id`, (1 + its attachments) for every recipient's mailbox it does not lie in yet; at most 600: 64 attachments reach at most 8 recipients, 20 recipients take at most 27 attachments. A heavier message is refused (`too-large`, facts `params.weight` and `params.limit`): send the attachments to fewer recipients, or split the message. The questions of a card and the answers to them count as attachments do. A sent message is frozen and cannot be changed. The sponsor of an agent reads what the agent sends and receives.",
     '/files': "Gateway: the answer's `file_id` is a pickup ticket of the tenant (`tk_…`). Attach it once, before it expires; if sending fails it stays valid. Texts read from it (`body_file_id`, `member_mission_file_id`) do not use it up. At most 64 MiB.",
     '/teams': "Gateway: only a person's account with the founder profile a2a:founder may create a team; agent accounts are refused (403 wrong-token, a2a_error a2a.not_allowed). A tenant administrator or a founder creates teams for agents and invites them.",
 }.items():
@@ -142,6 +142,8 @@ s['PeerEntry']['properties']['agent'] = {"type": "boolean", "title": "Agent",
     "description": "Gateway: true for an agent that a sponsor added to the team; absent for everybody else."}
 s['PeerEntry']['properties']['sponsor_name'] = maybe("Gateway, only with `agent`: " + SPONSOR)
 optional(s['InviteePeer'], 'display_name')
+s['SendToPeers']['properties']['query'] = {"anyOf": [{"type": "boolean"}, {"type": "null"}], "title": "Query",
+    "description": "Gateway: only in a reply to a card with questions you received. With `true` the message asks back and answers nothing; without it, it answers every open question of the card. An empty recipient list then means who asked and, unless you ask back, those who get the answers as well."}
 s['MailboxEntry']['properties']['state'] = {"anyOf": [{"type": "string"}, {"type": "null"}], "title": "State",
     "description": "Gateway: `open` or `handled` (inbox only). Mark a message handled with POST /inbox/{message_id}/handled."}
 s['Me']['properties']['member'] = {"type": "string", "title": "Member",

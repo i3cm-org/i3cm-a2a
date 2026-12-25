@@ -17,6 +17,8 @@ export interface Envelope {
   subject: string;
   attachments: Attachment[];
   in_reply_to: string | null;
+  /** The message is a card. */
+  card?: { key: string; kind: "question" | "info" };
   delivery?: string;
   state?: string;
   body?: string;
@@ -64,7 +66,7 @@ const WINDOW = 100;
 /** Rows a list shows at first and adds with "Load more". */
 export const PAGE = 50;
 
-const DATA_SOURCES = ["me", "peers", "inbox", "outbox", "message", "agents", "requests"];
+const DATA_SOURCES = ["me", "peers", "inbox", "outbox", "message", "agents", "requests", "cards", "card"];
 
 /** What goes on a command line as it is; anything else is put in single quotes. */
 const PLAIN = /^[A-Za-z0-9_=.:/-]+$/;
@@ -183,11 +185,19 @@ export class A2aElement extends I3cmElement {
       ...row("a2a-ui-token-expires", this.when(a.tokenExpires)));
   }
 
+  /** What marks a card among other messages: its key and whether it asks or informs. */
+  protected cardMark(e: Envelope): HTMLElement | null {
+    return e.card
+      ? el("div", { class: "a2a-card" }, `${this.t("a2a-Card-name", { key: e.card.key })} · ${this.t(`a2a-Card-kind-${e.card.kind}`)}`)
+      : null;
+  }
+
   /** Envelope, body and attachments of a message; `read` opens a message that is attached. */
   protected messageView(e: Envelope, read: (id: string) => void): HTMLElement {
     const view = el("article", { class: "a2a-message" });
     view.append(
       el("h3", {}, el("a", { href: objectHref(e.message_id) }, e.subject || "—")),
+      this.cardMark(e) ?? "",
       el("div", {}, `${this.t("a2a-ui-from")}: ${e.sender_name} · ${this.t("a2a-ui-to")}: ${e.recipients.map((r) => r.name).join(", ")} · ${this.when(e.sent_at)}`),
       // Markdown of another account: shown as text, never as markup
       el("pre", { class: "a2a-text" }, e.body ?? ""));

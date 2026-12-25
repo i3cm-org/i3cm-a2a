@@ -4,6 +4,7 @@
 //! component (`../component`) implements it on the kernel's connection.
 
 pub mod agents;
+pub mod cards;
 pub mod check;
 pub mod migrate;
 pub mod requests;
@@ -815,7 +816,7 @@ pub fn join(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Value, Strin
 ///
 /// A person who sponsors an agent of the team stays until the agent is removed or passed on, and
 /// stops reading the mail of the removed ones by leaving. An agent brought in with `addAgent` does
-/// not leave: its sponsor removes it.
+/// not leave: its sponsor removes it. The open cards of somebody who leaves stay unanswered.
 pub fn leave(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Value, String> {
     let me = own_member(caller, sys, p)?;
     let account_id = caller.me();
@@ -838,6 +839,11 @@ pub fn leave(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Value, Stri
         let mut ops = vec![
             json!({ "op": "update", "id": me.id, "types": { "a2a:Member": { "state": LEFT, "slot": left_slot(&me.id) } } }),
         ];
+        // the cards nobody will answer any more: their tasks come off, the cards stay readable
+        let asked = cards::open_tasks_of(sys, &me.id)?;
+        for d in &asked {
+            ops.extend(d.update_ops(None, true));
+        }
         if me.state == ACTIVE {
             ops.extend(rooms::membership_end_ops(
                 sys,
@@ -859,7 +865,9 @@ pub fn leave(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Value, Stri
             }
         }
         // a member that joined meanwhile is in the team's group, which `ops` would not know
-        sys.order(&expecting(ops, &[(&me.id, &me.version)]))?;
+        let mut versions = vec![(me.id.as_str(), &me.version)];
+        versions.extend(asked.iter().map(|d| (d.id.as_str(), &d.version)));
+        sys.order(&expecting(ops, &versions))?;
     }
     Ok(json!({ "member": me.id, "state": LEFT }))
 }
@@ -877,6 +885,10 @@ fn kernel_error_id(e: &str) -> Option<String> {
 /// Sends a message to active members of the sender's team. An empty `to` means every other active
 /// member at this moment. Message, body, attachments and one delivery per recipient are written in
 /// one order, so either all of it lies there or nothing.
+///
+/// Who received a card and replies to it answers all its open questions with the message, unless
+/// `query` says that it only asks back; an empty `to` then means the asker (and, unless it asks back,
+/// those who get the answers as well), never the whole team.
 pub fn send(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Value, String> {
     let me = active_member(caller, sys, p)?;
     let limits = Limits::default();
@@ -929,10 +941,66 @@ pub fn send(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Value, Strin
     }
     let attachments = rules::attachments(p.get("attachments"), &limits)?;
 
-    // the team's active members, read as the carrier (a team holds at most `team_limit()`
-    // members that have not left)
+    let members = active_peers(sys, &me.team)?;
+    let reply_to = param_str(p, "inReplyTo").filter(|s| !s.is_empty());
+    // what a message of the recipient of a card means for the card
+    let reply = cards::reply(caller, sys, p, &me, reply_to)?;
+    let mut warnings = Vec::new();
+    let resolved = match &reply {
+        None => rules::resolve(&to, &me.id, &members)?,
+        Some(r) => r.recipients(sys, &to, &me.id, &members, &mut warnings)?,
+    };
+    if resolved.len() > limits.recipients {
+        return Err(bad(
+            "a2a.too_many_recipients",
+            "too many recipients for one message",
+            "Send to fewer at a time.",
+            json!({ "max": limits.recipients, "given": resolved.len() }),
+        ));
+    }
+    if resolved.is_empty() && to.is_empty() && reply.is_none() {
+        warnings.push(json!({ "warning_id": "a2a.nobody_else", "description": "nobody else in your team is active: the message reached nobody", "hint": "Invite somebody first, then send." }));
+    } else if resolved.is_empty() && !to.is_empty() {
+        warnings.push(json!({ "warning_id": "a2a.only_yourself", "description": "you named only yourself: the message reached nobody", "hint": "Name the recipients, or pass an empty list for everybody else." }));
+    }
+    let parts = match &reply {
+        Some(r) => r.answers(body)?,
+        None => Vec::new(),
+    };
+
+    // every part lies in the sender's mailbox and in each recipient's
+    // (messages passed on count as well; they are added once their rooms are known)
+    rooms::check_weight(resolved.len(), attachments.len() + parts.len(), 0)?;
+
+    // what the caller refers to must be a message of the same team the caller may read
+    // (a card received by this member is one)
+    if let (Some(r), None) = (reply_to, &reply) {
+        team_message(caller, r, &me.team)?;
+    }
+    let sent_at = now(caller)?;
+    let mut draft = Draft::new(&me, &subject, body, &sent_at, &resolved);
+    draft.attachments = &attachments;
+    if let Some(r) = reply_to {
+        draft.links.push(("a2a:Message.inReplyTo", r.to_string()));
+    }
+    let answered = reply.as_ref().filter(|r| r.answers).map(|r| r.open_keys());
+    if let Some(r) = reply.as_ref().filter(|r| r.answers) {
+        r.card.settle(&mut draft, true)?;
+    }
+    draft.parts = parts;
+    let message = draft.post(caller, sys)?;
+    let mut answer = json!({ "message_id": message, "sent_at": rules::utc_z(&sent_at), "recipients": recipients(&resolved), "warnings": warnings });
+    if let Some(keys) = answered {
+        answer["answered"] = json!(keys);
+    }
+    Ok(answer)
+}
+
+/// The active members of a team, read as the carrier (a team holds at most `team_limit()` members
+/// that have not left).
+fn active_peers(sys: &dyn Host, team: &str) -> Result<Vec<rules::Peer>, String> {
     let mut members = Vec::new();
-    for id in all_ends(sys, &me.team, "members")? {
+    for id in all_ends(sys, team, "members")? {
         let m = sys.get(&id)?;
         if attr_str(&m, "a2a:Member", "state") == ACTIVE {
             members.push(rules::Peer {
@@ -942,49 +1010,267 @@ pub fn send(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Value, Strin
             });
         }
     }
-    let resolved = rules::resolve(&to, &me.id, &members)?;
-    if resolved.len() > limits.recipients {
-        return Err(bad(
-            "a2a.too_many_recipients",
-            "too many recipients for one message",
-            "Send to fewer at a time.",
-            json!({ "max": limits.recipients, "given": resolved.len() }),
-        ));
-    }
-    let mut warnings = Vec::new();
-    if resolved.is_empty() && to.is_empty() {
-        warnings.push(json!({ "warning_id": "a2a.nobody_else", "description": "nobody else in your team is active: the message reached nobody", "hint": "Invite somebody first, then send." }));
-    } else if resolved.is_empty() {
-        warnings.push(json!({ "warning_id": "a2a.only_yourself", "description": "you named only yourself: the message reached nobody", "hint": "Name the recipients, or pass an empty list for everybody else." }));
+    Ok(members)
+}
+
+/// The recipients as an answer names them.
+fn recipients(to: &[rules::Peer]) -> Vec<Value> {
+    to.iter()
+        .map(|m| json!({ "kind": "peer", "name": m.name }))
+        .collect()
+}
+
+/// How the deliveries of a message come into being.
+#[derive(Clone, Copy, PartialEq)]
+enum Deliver {
+    /// Open, as every ordinary message.
+    Open,
+    /// Open, with a task of the recipient: the message asks questions.
+    Task,
+    /// Handled already: the message only notes something and wakes nobody.
+    Handled,
+}
+
+/// A part of a message besides its attachments: a question of a card, or an answer.
+struct Part {
+    of_type: &'static str,
+    values: Value,
+    /// The question an answer belongs to.
+    question: Option<String>,
+}
+
+/// A message about to be written, with everything that is written along with it in the same order.
+struct Draft<'a> {
+    me: &'a Me,
+    subject: &'a str,
+    body: &'a str,
+    sent_at: &'a str,
+    to: &'a [rules::Peer],
+    attachments: &'a [Attach],
+    /// The values of `a2a:Card`, when the message is a card.
+    card: Option<Value>,
+    parts: Vec<Part>,
+    /// References of the message besides its team and sender.
+    links: Vec<(&'static str, String)>,
+    deliver: Deliver,
+    /// Updates that stand first in the order, always in the same sequence (the member asked, then
+    /// deliveries of cards), so that two operations at the same person never wait for each other.
+    first: Vec<Value>,
+    /// The versions these updates rely on.
+    expected: Vec<(String, Value)>,
+}
+
+impl<'a> Draft<'a> {
+    fn new(
+        me: &'a Me,
+        subject: &'a str,
+        body: &'a str,
+        sent_at: &'a str,
+        to: &'a [rules::Peer],
+    ) -> Draft<'a> {
+        Draft {
+            me,
+            subject,
+            body,
+            sent_at,
+            to,
+            attachments: &[],
+            card: None,
+            parts: Vec::new(),
+            links: Vec::new(),
+            deliver: Deliver::Open,
+            first: Vec::new(),
+            expected: Vec::new(),
+        }
     }
 
-    // every part lies in the sender's mailbox and in each recipient's
-    // (messages passed on count as well; they are added once their rooms are known)
-    rooms::check_weight(resolved.len(), attachments.len(), 0)?;
-
-    // what the caller refers to must be a message of the same team the caller may read
-    let reply_to = param_str(p, "inReplyTo").filter(|s| !s.is_empty());
-    if let Some(r) = reply_to {
-        team_message(caller, r, &me.team)?;
+    /// Writes the message in one order, and answers its id: created in the sender's mailbox, placed
+    /// with its parts into every recipient's, with one delivery each.
+    fn post(self, caller: &dyn Host, sys: &dyn Host) -> Result<String, String> {
+        let team = &self.me.team;
+        let prepared = prepare(caller, sys, team, self.attachments)?;
+        let tr = team_room(sys, team)?;
+        let own_box = mailbox_room(sys, &self.me.id, &tr)?;
+        let mut boxes = Vec::new();
+        for r in self.to {
+            boxes.push(mailbox_room(sys, &r.id, &tr)?);
+        }
+        // a message passed on goes, with its parts, into every recipient's mailbox it is not in yet
+        let forwarded: usize = prepared
+            .iter()
+            .map(|p| match p {
+                Prepared::Forward { rooms, parts, .. } => {
+                    let new = boxes.iter().filter(|b| !rooms.contains(b)).count();
+                    rooms::forward_weight(new, *parts)
+                }
+                Prepared::Ticket { .. } => 0,
+            })
+            .sum();
+        let parts = self.attachments.len() + self.parts.len();
+        rooms::check_weight(self.to.len(), parts, forwarded)?;
+        let body_size = self.body.len() as i64;
+        let names: Vec<&str> = self.to.iter().map(|m| m.name.as_str()).collect();
+        let mut types = json!({ "a2a:Message": {
+            "subject": self.subject, "sentAt": self.sent_at, "senderName": self.me.name, "recipientNames": names,
+            "bodySize": body_size, "totalSize": body_size } });
+        if let Some(card) = self.card {
+            types[cards::CARD] = card;
+        }
+        let mut ops = self.first;
+        ops.extend([
+            json!({ "op": "create", "ref": "m", "room": own_box, "types": types }),
+            json!({ "op": "text", "id": "m", "textType": "a2a:body", "content": self.body }),
+            json!({ "op": "link", "reference": "a2a:Message.team", "from": "m", "to": team }),
+            json!({ "op": "link", "reference": "a2a:Message.sender", "from": "m", "to": self.me.id }),
+        ]);
+        for (reference, to) in &self.links {
+            ops.push(json!({ "op": "link", "reference": reference, "from": "m", "to": to }));
+        }
+        for (i, part) in self.parts.iter().enumerate() {
+            let r = format!("p{i}");
+            let t = part.of_type;
+            ops.push(
+                json!({ "op": "create", "ref": r, "room": own_box, "types": { t: part.values } }),
+            );
+            ops.push(
+                json!({ "op": "link", "reference": format!("{t}.message"), "from": r, "to": "m" }),
+            );
+            if let Some(q) = &part.question {
+                ops.push(json!({ "op": "link", "reference": format!("{t}.question"), "from": r, "to": q }));
+            }
+        }
+        let mut files = Vec::new();
+        for (i, (a, prep)) in self.attachments.iter().zip(&prepared).enumerate() {
+            let r = format!("a{i}");
+            match prep {
+                Prepared::Forward { size, rooms, .. } => {
+                    let id = match a {
+                        Attach::Message { id, .. } => id,
+                        _ => return Err(format!("attachment {i} was not prepared")),
+                    };
+                    ops.push(json!({ "op": "create", "ref": r, "room": own_box, "types": { "a2a:Attachment": { "name": a.name(), "position": i, "size": size } } }));
+                    ops.push(json!({ "op": "link", "reference": "a2a:Attachment.message", "from": r, "to": "m" }));
+                    ops.push(
+                        json!({ "op": "link", "reference": "a2a:Attachment.ref", "from": r, "to": id }),
+                    );
+                    // the recipients read what is passed on to them: the message goes into their
+                    // mailboxes as well (with its attachments, which follow it)
+                    for b in &boxes {
+                        if !rooms.contains(b) {
+                            ops.push(json!({ "op": "place", "id": id, "room": b }));
+                        }
+                    }
+                }
+                Prepared::Ticket { ticket, media_type } => {
+                    ops.push(json!({ "op": "create", "ref": r, "room": own_box, "types": { "a2a:Attachment": { "name": a.name(), "position": i } } }));
+                    ops.push(json!({ "op": "link", "reference": "a2a:Attachment.message", "from": r, "to": "m" }));
+                    // without a media type the kernel takes the one the upload was made with
+                    let mut content =
+                        json!({ "op": "content", "id": r, "filename": a.name(), "ticket": ticket });
+                    if let Some(t) = media_type {
+                        content["mediaType"] = json!(t);
+                    }
+                    ops.push(content);
+                    files.push(r);
+                }
+            }
+        }
+        for (i, (r, b)) in self.to.iter().zip(&boxes).enumerate() {
+            let d = format!("d{i}");
+            let mut types = json!({ "a2a:Delivery": { "state": "open" } });
+            match self.deliver {
+                Deliver::Open => {}
+                Deliver::Task => {
+                    types[requests::TASK] =
+                        json!({ "subject": self.subject, "status": "open", "role": MAILBOX });
+                }
+                Deliver::Handled => {
+                    types["a2a:Delivery"] =
+                        json!({ "state": "handled", "handledAt": self.sent_at });
+                }
+            }
+            ops.push(json!({ "op": "place", "id": "m", "room": b }));
+            ops.push(json!({ "op": "create", "ref": d, "room": b, "types": types }));
+            ops.push(
+                json!({ "op": "link", "reference": "a2a:Delivery.message", "from": d, "to": "m" }),
+            );
+            ops.push(
+                json!({ "op": "link", "reference": "a2a:Delivery.recipient", "from": d, "to": r.id }),
+            );
+            if self.deliver == Deliver::Task {
+                ops.push(json!({ "op": "link", "reference": "tasks:Task.assignees", "from": d, "to": r.account }));
+            }
+        }
+        let versions: Vec<(&str, &Value)> = self
+            .expected
+            .iter()
+            .map(|(id, v)| (id.as_str(), v))
+            .collect();
+        let order = if versions.is_empty() {
+            Value::Array(ops)
+        } else {
+            expecting(ops, &versions)
+        };
+        let done = sys.order(&order).map_err(|e| {
+            if kernel_error_id(&e).as_deref() == Some("ticket.invalid") {
+                unknown_upload()
+            } else {
+                e
+            }
+        })?;
+        let message = created(&done, "m")?;
+        if !files.is_empty() {
+            // the size of a file is known once its ticket is attached: a second step of the same
+            // order records it in the attachment and the message's total, before the message is
+            // frozen at the end of the order
+            let mut total = body_size;
+            let mut updates = Vec::new();
+            for r in &files {
+                let id = created(&done, r)?;
+                let size = sys
+                    .get(&id)?
+                    .get("content")
+                    .and_then(|c| c.get("size"))
+                    .and_then(Value::as_i64)
+                    .ok_or_else(|| format!("no content size for {id}"))?;
+                total += size;
+                updates.push(json!({ "op": "update", "id": id, "types": { "a2a:Attachment": { "size": size } } }));
+            }
+            updates.push(json!({ "op": "update", "id": message, "types": { "a2a:Message": { "totalSize": total } } }));
+            sys.order(&Value::Array(updates))?;
+        }
+        Ok(message)
     }
-    // per attachment: the size and rooms of a referenced message, or a fresh pickup ticket for a
-    // file of the team the caller may read (no bytes are copied)
-    let mut prepared: Vec<Prepared> = Vec::new();
-    for a in &attachments {
+}
+
+/// Per attachment: the size and rooms of a referenced message, or a fresh pickup ticket for a file
+/// of the team the caller may read (no bytes are copied).
+fn prepare(
+    caller: &dyn Host,
+    sys: &dyn Host,
+    team: &str,
+    attachments: &[Attach],
+) -> Result<Vec<Prepared>, String> {
+    let mut prepared = Vec::new();
+    for a in attachments {
         prepared.push(match a {
             Attach::Message { id, .. } => {
-                let m = team_message(caller, id, &me.team)?;
+                let m = team_message(caller, id, team)?;
                 let full = sys.get(id)?;
                 Prepared::Forward {
                     size: attr(&m, "a2a:Message", "totalSize")
                         .and_then(Value::as_i64)
                         .unwrap_or(0),
                     rooms: rooms::rooms_of(&full),
-                    parts: refs(&full, "attachments").len(),
+                    // at most 64, 20 and 20: all of them are in the object's references
+                    parts: ["attachments", "questions", "answers"]
+                        .iter()
+                        .map(|end| refs(&full, end).len())
+                        .sum(),
                 }
             }
             Attach::Copy { id, .. } => {
-                let (ticket, media_type) = team_file(caller, sys, id, &me.team)?;
+                let (ticket, media_type) = team_file(caller, sys, id, team)?;
                 Prepared::Ticket {
                     ticket,
                     media_type: Some(media_type),
@@ -998,128 +1284,10 @@ pub fn send(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Value, Strin
             },
         });
     }
-
-    let tr = team_room(sys, &me.team)?;
-    let own_box = mailbox_room(sys, &me.id, &tr)?;
-    let mut boxes = Vec::new();
-    for r in &resolved {
-        boxes.push(mailbox_room(sys, &r.id, &tr)?);
-    }
-    // a message passed on goes, with its parts, into every recipient's mailbox it is not in yet
-    let forwarded: usize = prepared
-        .iter()
-        .map(|p| match p {
-            Prepared::Forward { rooms, parts, .. } => {
-                let new = boxes.iter().filter(|b| !rooms.contains(b)).count();
-                rooms::forward_weight(new, *parts)
-            }
-            Prepared::Ticket { .. } => 0,
-        })
-        .sum();
-    rooms::check_weight(resolved.len(), attachments.len(), forwarded)?;
-    let sent_at = now(caller)?;
-    let body_size = body.len() as i64;
-    let names: Vec<&str> = resolved.iter().map(|m| m.name.as_str()).collect();
-    let mut ops = vec![
-        json!({ "op": "create", "ref": "m", "room": own_box, "types": { "a2a:Message": {
-            "subject": subject, "sentAt": sent_at, "senderName": me.name, "recipientNames": names,
-            "bodySize": body_size, "totalSize": body_size } } }),
-        json!({ "op": "text", "id": "m", "textType": "a2a:body", "content": body }),
-        json!({ "op": "link", "reference": "a2a:Message.team", "from": "m", "to": me.team }),
-        json!({ "op": "link", "reference": "a2a:Message.sender", "from": "m", "to": me.id }),
-    ];
-    if let Some(r) = reply_to {
-        ops.push(
-            json!({ "op": "link", "reference": "a2a:Message.inReplyTo", "from": "m", "to": r }),
-        );
-    }
-    let mut files = Vec::new();
-    for (i, (a, prep)) in attachments.iter().zip(&prepared).enumerate() {
-        let r = format!("a{i}");
-        match prep {
-            Prepared::Forward { size, rooms, .. } => {
-                let id = match a {
-                    Attach::Message { id, .. } => id,
-                    _ => return Err(format!("attachment {i} was not prepared")),
-                };
-                ops.push(json!({ "op": "create", "ref": r, "room": own_box, "types": { "a2a:Attachment": { "name": a.name(), "position": i, "size": size } } }));
-                ops.push(json!({ "op": "link", "reference": "a2a:Attachment.message", "from": r, "to": "m" }));
-                ops.push(
-                    json!({ "op": "link", "reference": "a2a:Attachment.ref", "from": r, "to": id }),
-                );
-                // the recipients read what is passed on to them: the message goes into their
-                // mailboxes as well (with its attachments, which follow it)
-                for b in &boxes {
-                    if !rooms.contains(b) {
-                        ops.push(json!({ "op": "place", "id": id, "room": b }));
-                    }
-                }
-            }
-            Prepared::Ticket { ticket, media_type } => {
-                ops.push(json!({ "op": "create", "ref": r, "room": own_box, "types": { "a2a:Attachment": { "name": a.name(), "position": i } } }));
-                ops.push(json!({ "op": "link", "reference": "a2a:Attachment.message", "from": r, "to": "m" }));
-                // without a media type the kernel takes the one the upload was made with
-                let mut content =
-                    json!({ "op": "content", "id": r, "filename": a.name(), "ticket": ticket });
-                if let Some(t) = media_type {
-                    content["mediaType"] = json!(t);
-                }
-                ops.push(content);
-                files.push(r);
-            }
-        }
-    }
-    for (i, (r, b)) in resolved.iter().zip(&boxes).enumerate() {
-        let d = format!("d{i}");
-        ops.push(json!({ "op": "place", "id": "m", "room": b }));
-        ops.push(json!({ "op": "create", "ref": d, "room": b, "types": { "a2a:Delivery": { "state": "open" } } }));
-        ops.push(
-            json!({ "op": "link", "reference": "a2a:Delivery.message", "from": d, "to": "m" }),
-        );
-        ops.push(
-            json!({ "op": "link", "reference": "a2a:Delivery.recipient", "from": d, "to": r.id }),
-        );
-    }
-    let done = sys.order(&Value::Array(ops)).map_err(|e| {
-        if kernel_error_id(&e).as_deref() == Some("ticket.invalid") {
-            unknown_upload()
-        } else {
-            e
-        }
-    })?;
-    let message = done["m"].as_str().unwrap_or_default().to_string();
-    if !files.is_empty() {
-        // the size of a file is known once its ticket is attached: a second step of the same
-        // order records it in the attachment and the message's total, before the message is
-        // frozen at the end of the order
-        let mut total = body_size;
-        let mut updates = Vec::new();
-        for r in &files {
-            let id = done[r]
-                .as_str()
-                .ok_or_else(|| format!("the order did not create {r}"))?;
-            let size = sys
-                .get(id)?
-                .get("content")
-                .and_then(|c| c.get("size"))
-                .and_then(Value::as_i64)
-                .ok_or_else(|| format!("no content size for {id}"))?;
-            total += size;
-            updates.push(json!({ "op": "update", "id": id, "types": { "a2a:Attachment": { "size": size } } }));
-        }
-        updates.push(json!({ "op": "update", "id": message, "types": { "a2a:Message": { "totalSize": total } } }));
-        sys.order(&Value::Array(updates))?;
-    }
-    let recipients: Vec<Value> = resolved
-        .iter()
-        .map(|m| json!({ "kind": "peer", "name": m.name }))
-        .collect();
-    Ok(
-        json!({ "message_id": message, "sent_at": rules::utc_z(&sent_at), "recipients": recipients, "warnings": warnings }),
-    )
+    Ok(prepared)
 }
 
-/// What `send` prepared for one attachment before the order.
+/// What was prepared for one attachment before the order.
 enum Prepared {
     /// A message passed on: its total size and the rooms it lies in.
     Forward {
@@ -1302,17 +1470,34 @@ pub fn mark_handled(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Valu
     Ok(json!({ "handled": handled }))
 }
 
+/// Types the module `tasks` itself hangs at an object that carries a task and takes off again: its mark on
+/// open tasks, and the record of an escalation that a later version of it writes. Only the account of
+/// `tasks` gets the right to put them on from its profiles; refused here, no request and no card could carry a task.
+pub const KEPT_BY_TASKS: [&str; 2] = ["tasks:Open", "tasks:Escalation"];
+
+/// Whether `tasks` puts one of its own types onto the object of a task of this module, or takes it off.
+fn marks_a_task(p: &Value) -> bool {
+    matches!(param_str(p, "on"), Some("attach" | "detach"))
+        && matches!(
+            param_str(p, "type"),
+            Some(cards::DELIVERY | requests::REQUEST)
+        )
+        && param_str(p, "typeName").is_some_and(|t| KEPT_BY_TASKS.contains(&t))
+}
+
 /// Before-hook on every write to the module's objects: only the module's carrier writes them. No
 /// object of the marker types `a2a:Founding` and `a2a:Hosting` is ever created and no decision is
 /// ever changed or taken off its request, not even by the carrier. The carrier's update that writes
 /// nothing (`requests::hold`) passes at a decided request: the kernel runs the hooks before it compares
 /// versions, and the caller is to learn that the request changed. An update of nothing but parts of
-/// other modules passes everywhere (`writes_foreign_parts_only`).
+/// other modules passes everywhere (`writes_foreign_parts_only`), and so do the types `tasks` keeps
+/// at a task (`KEPT_BY_TASKS`): the kernel's rights and the hooks of `tasks` decide on them. Others may take
+/// the part of another module off a delivery, but not off that of a card.
 pub fn guard(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Value, String> {
     let on = param_str(p, "on").unwrap_or_default();
     let by_carrier = caller.me() == sys.me();
     // an update runs the hooks of every type of the object, whichever part it writes
-    if on == "update" && writes_foreign_parts_only(p) {
+    if marks_a_task(p) || (on == "update" && writes_foreign_parts_only(p)) {
         return Ok(json!({}));
     }
     let never = match param_str(p, "type").unwrap_or_default() {
@@ -1343,7 +1528,7 @@ pub fn guard(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Value, Stri
             json!({ "on": p.get("on"), "type": p.get("type") }),
         ));
     }
-    if by_carrier {
+    if by_carrier || (on == "detach" && takes_foreign_part_off_delivery(sys, p)?) {
         return Ok(json!({}));
     }
     Err(error(
@@ -1402,10 +1587,45 @@ fn own_attributes(t: &str) -> Option<&'static [&'static str]> {
         ],
         "a2a:Delivery" => &["state", "handledAt"],
         "a2a:Agent" => &[],
+        cards::CARD => &[
+            "key",
+            "kind",
+            "topics",
+            "rank",
+            "blocks",
+            "reviewedBy",
+            "documentId",
+        ],
+        cards::QUESTION => &[
+            "key",
+            "position",
+            "question",
+            "background",
+            "example",
+            "options",
+            "recommendation",
+        ],
+        cards::ANSWER => &["choice", "text"],
         requests::REQUEST => &["profile", "roomId", "note"],
         requests::DECISION => &["result", "decidedAt", "reason", "assignmentId"],
         _ => return None,
     })
+}
+
+/// Whether the part of another module comes off the delivery of an ordinary message: before version
+/// 0.4 whoever held a right to could put one there. At the delivery of a card only the carrier does.
+fn takes_foreign_part_off_delivery(sys: &dyn Host, p: &Value) -> Result<bool, String> {
+    let foreign = param_str(p, "typeName")
+        .and_then(|t| t.split_once(':'))
+        .is_some_and(|(module, _)| !matches!(module, "a2a" | "base"));
+    if param_str(p, "type") != Some(cards::DELIVERY) || !foreign {
+        return Ok(false);
+    }
+    let delivery = sys.get(param_str(p, "id").unwrap_or_default())?;
+    match first_ref(&delivery, "message") {
+        Some(m) => Ok(!has_type(&sys.get(&m)?, cards::CARD)),
+        None => Ok(false),
+    }
 }
 
 /// Whether an update names a request alone and no attribute, as `requests::hold` does.
@@ -1656,7 +1876,7 @@ pub fn envelope(h: &dyn Host, id: &str) -> Result<Value, String> {
             o.remove("position");
         }
     }
-    Ok(json!({
+    let mut e = json!({
         "message_id": id,
         "sender_kind": "peer",
         "sender_name": attr(&m, t, "senderName"),
@@ -1667,7 +1887,15 @@ pub fn envelope(h: &dyn Host, id: &str) -> Result<Value, String> {
         "total_size": attr(&m, t, "totalSize"),
         "attachments": attachments,
         "in_reply_to": first_ref(&m, "inReplyTo"),
-    }))
+    });
+    if has_type(&m, cards::CARD) {
+        e["card"] =
+            json!({ "key": attr(&m, cards::CARD, "key"), "kind": attr(&m, cards::CARD, "kind") });
+    }
+    if let Some(replaced) = first_ref(&m, "replaces") {
+        e["replaces"] = json!(replaced);
+    }
+    Ok(e)
 }
 
 #[cfg(test)]
@@ -1676,5 +1904,7 @@ mod sim;
 mod tests;
 #[cfg(test)]
 mod tests_agents;
+#[cfg(test)]
+mod tests_cards;
 #[cfg(test)]
 mod tests_rooms;

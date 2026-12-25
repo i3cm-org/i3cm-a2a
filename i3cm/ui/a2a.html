@@ -1,4 +1,12 @@
 <template data-page="a2a" data-name="main" data-title="Mailbox and teams" data-title-key="a2a-page-main">
+  <style>
+    a2a-mailbox .a2a-head, a2a-mailbox .a2a-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 8px; }
+    a2a-mailbox .a2a-note:not(:empty) { margin-bottom: 8px; }
+    a2a-mailbox .a2a-card { font-weight: 600; }
+    a2a-mailbox .a2a-form { max-width: 50em; }
+    a2a-mailbox .a2a-form label { display: block; margin-bottom: 8px; }
+    a2a-mailbox .a2a-form input[type="text"], a2a-mailbox .a2a-form textarea { display: block; width: 100%; font: inherit; }
+  </style>
   <a2a-mailbox></a2a-mailbox>
 </template>
 <template data-page="a2a" data-name="agents" data-title="My agents" data-title-key="a2a-page-agents">

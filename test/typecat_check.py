@@ -4,7 +4,8 @@ Usage: typecat_check.py REPORT  (REPORT: the JSON of `typecat check <types> --mo
 
 Expected for the module a2a: no error; the warning `operation.grants_without_human` for exactly
 the operations that act as its carrier without being `humanOnly` (the carrier may grant rights);
-an older type tool also names the operations that only hooks run (`hookOnly`), later ones do not; the note `inheritsRights.redundant` for the attachment's message; nothing else, in
+an older type tool also names the operations that only hooks run (`hookOnly`), later ones do not; the note `inheritsRights.redundant` for each part of a
+message (attachment, question, answer); nothing else, in
 particular no `partOf.rights_widened`. Findings of other modules (the kernel's sample modules)
 are listed but not judged. Standard library only; exits 1 on a difference.
 """
@@ -12,7 +13,8 @@ import json
 import sys
 
 CARRIER_OPS = {"createTeam", "invite", "join", "leave", "send", "setSelfImage", "markHandled",
-               "requestRights", "withdraw", "peers", "agents", "requests"}
+               "requestRights", "withdraw", "sendCard", "withdrawCard", "peers", "agents", "requests", "cards", "card"}
+PARTS = ["a2a:Answer", "a2a:Attachment", "a2a:CardQuestion"]  # each inherits the rights of its message
 HOOK_OPS = {"guard", "check", "migrate"}  # hookOnly: reported by older type tools
 
 report = json.load(open(sys.argv[1]))
@@ -42,8 +44,8 @@ grants = {(i.get("params") or {}).get("operation") for i in mine if i.get("error
 if grants not in (CARRIER_OPS, CARRIER_OPS | HOOK_OPS):
     failed.append(f"grants_without_human for {sorted(x for x in grants if x)}, expected {sorted(CARRIER_OPS)}, with or without {sorted(HOOK_OPS)}")
 redundant = [i for i in mine if i.get("error_id") == "inheritsRights.redundant"]
-if [(i.get("params") or {}).get("type") for i in redundant] != ["a2a:Attachment"]:
-    failed.append(f"inheritsRights.redundant: {[i.get('params') for i in redundant]}, expected a2a:Attachment once")
+if sorted(str((i.get("params") or {}).get("type")) for i in redundant) != PARTS:
+    failed.append(f"inheritsRights.redundant: {[i.get('params') for i in redundant]}, expected {PARTS}, each once")
 known = {"operation.grants_without_human", "inheritsRights.redundant"}
 other = [i["error_id"] for i in mine if i.get("error_id") not in known and i.get("severity") != "error"]
 if other:

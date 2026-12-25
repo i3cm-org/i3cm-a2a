@@ -93,6 +93,10 @@ pub struct World {
     pub granters: BTreeSet<(String, String)>,
     /// Accounts that read assignments outside the module's rooms (administrators do as well).
     pub assignment_readers: BTreeSet<String>,
+    /// Objects of other modules an account may read.
+    pub readable: BTreeSet<(String, String)>,
+    /// The time operations read; it moves on with every reading.
+    pub clock: std::cell::Cell<i64>,
     /// Profiles the kernel refuses to assign, with its error (`grant.beyond_own` and the like).
     pub refused_profiles: BTreeMap<String, String>,
     /// The writing host function that fails, with its error.
@@ -108,7 +112,17 @@ pub struct World {
     pub changed: BTreeMap<String, Change>,
     /// The objects the running operation has given a new version.
     pub locked: BTreeSet<String>,
+    /// The module `tasks` before 0.8: it keeps no mark on open tasks and checks a task at the end of the
+    /// operation with the rights of the account that called it (see [`finish`]).
+    pub old_tasks: bool,
 }
+
+/// The account of the module `tasks`.
+pub const TASKS: &str = "tasks-system";
+/// An account with the profile `tasks:worker` at the root room.
+pub const WORKER: &str = "tasks";
+const TASK: &str = "tasks:Task";
+const OPEN: &str = "tasks:Open";
 
 /// The opposite end of a reference, seen from its target.
 fn reverse(reference: &str) -> &'static str {
@@ -124,6 +138,10 @@ fn reverse(reference: &str) -> &'static str {
         "a2a:Delivery.account" => "a2aDeliveries",
         "a2a:Attachment.message" => "attachments",
         "a2a:Attachment.ref" => "referencedBy",
+        "a2a:Message.replaces" => "replacedBy",
+        "a2a:Card.copyTo" => "cardCopies",
+        "a2a:CardQuestion.message" => "questions",
+        "a2a:Answer.message" | "a2a:Answer.question" => "answers",
         "base:GroupMembership.group" => "memberships",
         "base:GroupMembership.member" => "groupMemberships",
         "base:Assignment.holder" => "assignments",
@@ -145,10 +163,18 @@ fn knows_end(o: &Obj, end: &str) -> bool {
     let types: &[&str] = match end {
         "team" => &["a2a:Member", "a2a:Message"],
         "account" => &["a2a:Member", "a2a:Delivery", "a2a:Agent"],
-        "sender" | "senderAccount" | "inReplyTo" | "replies" | "attachments" | "referencedBy" => {
-            &["a2a:Message"]
-        }
-        "message" => &["a2a:Delivery", "a2a:Attachment"],
+        "sender" | "senderAccount" | "inReplyTo" | "replies" | "attachments" | "referencedBy"
+        | "replaces" | "replacedBy" | "questions" => &["a2a:Message"],
+        "message" => &[
+            "a2a:Delivery",
+            "a2a:Attachment",
+            "a2a:CardQuestion",
+            "a2a:Answer",
+        ],
+        "copyTo" => &["a2a:Card"],
+        "cardCopies" => &["a2a:Member"],
+        "answers" => &["a2a:Message", "a2a:CardQuestion"],
+        "question" => &["a2a:Answer"],
         "recipient" => &["a2a:Delivery"],
         "ref" => &["a2a:Attachment"],
         "members" | "messages" => &["a2a:Team"],
@@ -185,7 +211,12 @@ fn profile_reads(name: &str) -> &'static [&'static str] {
             "a2a:Message",
             "a2a:Delivery",
             "a2a:Attachment",
+            "a2a:Card",
+            "a2a:CardQuestion",
+            "a2a:Answer",
+            "tasks:Task",
         ],
+        "tasks:reader" | "tasks:worker" => &["tasks:Task"],
         "a2a:sponsor" => &[
             "a2a:Agent",
             "a2a:RightsRequest",
@@ -194,7 +225,13 @@ fn profile_reads(name: &str) -> &'static [&'static str] {
             "base:AgentAccount",
         ],
         "a2a:agentSelf" => &["a2a:Agent", "a2a:RightsRequest", "a2a:Decision"],
-        "a2a:sponsorReader" => &["a2a:Message", "a2a:Attachment"],
+        "a2a:sponsorReader" => &[
+            "a2a:Message",
+            "a2a:Attachment",
+            "a2a:Card",
+            "a2a:CardQuestion",
+            "a2a:Answer",
+        ],
         _ => &[],
     }
 }
@@ -213,6 +250,9 @@ fn attributes_of(t: &str) -> &'static [&'static str] {
     match t {
         "tasks:Task" => &["subject", "status", "role", "due", "escalatedAt"],
         "a2a:Decision" => &["result", "decidedAt", "reason", "assignmentId"],
+        "tasks:Deadline" => &["direction"],
+        OPEN | "tasks:Escalation" => &[],
+        "a2a:Card" => &["key", "kind", "topics", "rank"],
         other => panic!("type not attached in the simulation: {other}"),
     }
 }
@@ -328,6 +368,13 @@ impl World {
         out
     }
 
+    /// Whether an object is a part of a message.
+    fn is_part(&self, id: &str) -> bool {
+        ["a2a:Attachment", "a2a:CardQuestion", "a2a:Answer"]
+            .iter()
+            .any(|t| self.is(id, t))
+    }
+
     /// The rooms an object lies in, its whole's included.
     pub fn placements(&self, id: &str) -> Vec<String> {
         let mut out = self
@@ -335,7 +382,7 @@ impl World {
             .get(id)
             .map(|o| o.rooms.clone())
             .unwrap_or_default();
-        if self.is(id, "a2a:Attachment") {
+        if self.is_part(id) {
             for m in self.targets(id, "message") {
                 out.extend(self.placements(&m));
             }
@@ -470,7 +517,7 @@ impl World {
 
     fn frozen_check(&self, id: &str) -> Result<(), String> {
         let frozen = self.objs.get(id).is_some_and(|o| o.frozen)
-            || (self.is(id, "a2a:Attachment")
+            || (self.is_part(id)
                 && self
                     .targets(id, "message")
                     .iter()
@@ -591,12 +638,53 @@ impl World {
     /// What the module's before-hook and the kernel's rights refuse at the module's types and at
     /// assignments; the task part of a request is open to others.
     fn refuse(&self, by: &str, op: &str, t: &str, id: &str) -> Result<(), String> {
+        if matches!(op, "attach" | "detach") && crate::KEPT_BY_TASKS.contains(&t) {
+            let let_through = ["a2a:Delivery", "a2a:RightsRequest", "a2a:Agent"]
+                .iter()
+                .filter(|of| self.is(id, of))
+                .all(|of| crate::marks_a_task(&json!({ "on": op, "type": of, "typeName": t })));
+            // like the kernel with the profiles of `tasks`: its own account puts them on and takes them off, a
+            // worker (and an administrator, who may everything) takes them off
+            let may = by == TASKS
+                || self.admins.contains(by)
+                || (op == "detach" && by == WORKER && t == OPEN);
+            return match (let_through, may) {
+                (false, _) => Err(err("a2a.read_only")),
+                (_, false) => Err(err("rights.denied")),
+                _ => Ok(()),
+            };
+        }
+        // a hook that `module.ts` does not declare refuses nothing
+        let at_object = |on: &str| {
+            let types = self.objs.get(id).map(|o| o.types.as_slice());
+            types.unwrap_or_default().iter().any(|x| hooked(x, on))
+        };
+        let runs = match op {
+            "attach" => hooked(t, "create") || at_object("attach"),
+            "detach" => hooked(t, "delete") || at_object("detach"),
+            _ => hooked(t, op),
+        };
+        if !runs {
+            return Ok(());
+        }
         let never = t == "a2a:Founding"
             || t == "a2a:Hosting"
             || (t == "a2a:Decision" && op != "create" && op != "attach");
+        // the before-hook itself decides at a delivery
+        if op == "detach" && self.is(id, "a2a:Delivery") && !t.starts_with("a2a:") {
+            let of_card = self
+                .targets(id, "message")
+                .iter()
+                .any(|m| self.is(m, "a2a:Card"));
+            return if of_card && by != self.carrier {
+                Err(err("a2a.read_only"))
+            } else {
+                Ok(())
+            };
+        }
+        let guarded = ["a2a:Agent", "a2a:RightsRequest", "a2a:Delivery"];
         let of_module = t.starts_with("a2a:")
-            || (matches!(op, "attach" | "detach")
-                && (self.is(id, "a2a:Agent") || self.is(id, "a2a:RightsRequest")));
+            || (matches!(op, "attach" | "detach") && guarded.iter().any(|g| self.is(id, g)));
         if never || (of_module && by != self.carrier) {
             return Err(err("a2a.read_only"));
         }
@@ -618,6 +706,32 @@ impl World {
             return Err(err("tasks.status_reserved"));
         }
         Ok(())
+    }
+
+    /// What the module `tasks` does after each step at a task: it keeps its mark on it while it is open
+    /// or has a role, and takes the mark off with the task.
+    fn mark(&mut self, id: &str, written: &mut BTreeSet<String>) -> Result<(), String> {
+        let Some(o) = self.objs.get(id).filter(|_| !self.old_tasks) else {
+            return Ok(());
+        };
+        let closed = matches!(
+            o.attrs.get("status").and_then(Value::as_str),
+            Some("done" | "cancelled")
+        );
+        let wanted = self.is(id, TASK) && (!closed || o.attrs.contains_key("role"));
+        let op = match (wanted, self.is(id, OPEN)) {
+            (true, false) => "attach",
+            (false, true) => "detach",
+            _ => return Ok(()),
+        };
+        let ops = json!([{ "op": op, "id": id, "type": OPEN }]);
+        self.apply_ops(
+            TASKS,
+            &ops,
+            &mut BTreeMap::new(),
+            &mut BTreeMap::new(),
+            written,
+        )
     }
 
     fn apply_ops(
@@ -673,6 +787,7 @@ impl World {
                         self.to_freeze.insert(id.clone());
                     }
                     self.wrote(by, &id, "create", written);
+                    self.mark(&id, written)?;
                     if let Some(r) = op.get("ref").and_then(Value::as_str) {
                         if local.contains_key(r) {
                             return Err(err("order.duplicate_ref"));
@@ -707,11 +822,13 @@ impl World {
                         }
                     }
                     self.wrote(by, &id, "update", written);
+                    self.mark(&id, written)?;
                 }
                 "attach" => {
                     let id = self.resolve(local, &s("id"));
                     let t = s("type");
                     self.refuse(by, "attach", &t, &id)?;
+                    self.frozen_check(&id)?;
                     let o = self
                         .objs
                         .get_mut(&id)
@@ -725,11 +842,13 @@ impl World {
                         .extend(op["values"].as_object().cloned().unwrap_or_default());
                     self.wrote(by, &id, "attach", written);
                     self.changed.get_mut(&id).unwrap().attached.insert(t);
+                    self.mark(&id, written)?;
                 }
                 "detach" => {
                     let id = self.resolve(local, &s("id"));
                     let t = s("type");
                     self.refuse(by, "detach", &t, &id)?;
+                    self.frozen_check(&id)?;
                     // like the kernel: a type whose ends still hold links does not come off
                     let prefix = format!("{t}.");
                     if self
@@ -752,6 +871,7 @@ impl World {
                     }
                     self.wrote(by, &id, "detach", written);
                     self.changed.get_mut(&id).unwrap().detached.insert(t);
+                    self.mark(&id, written)?;
                 }
                 "text" => {
                     let id = self.resolve(local, &s("id"));
@@ -830,7 +950,14 @@ impl World {
                     if !self.objs.contains_key(&from) || !self.objs.contains_key(&to) {
                         return Err(err("object.not_found"));
                     }
-                    reverse(&reference);
+                    let end = reverse(&reference);
+                    // a part hangs at its whole as data of both, so a frozen whole takes no more
+                    if self.is_part(&from) && forward(&reference) == "message" {
+                        self.frozen_check(&to)?;
+                    }
+                    if end == "replacedBy" && !self.targets(&to, end).is_empty() {
+                        return Err(err("integrity.violated"));
+                    }
                     if (reference == "base:Assignment.holder"
                         || reference == "base:GroupMembership.member")
                         && let Some(e) = self.refused.get(&to)
@@ -899,6 +1026,10 @@ impl World {
                 }
                 "freeze" => {
                     let id = self.resolve(local, &s("id"));
+                    let o = self.objs.get(&id).ok_or_else(|| err("object.not_found"))?;
+                    for t in &o.types {
+                        self.refuse(by, "freeze", t, &id)?;
+                    }
                     self.to_freeze.insert(id);
                 }
                 other => panic!("unknown operation {other}"),
@@ -995,31 +1126,84 @@ impl World {
     }
 }
 
+/// A hook `module.ts` declares.
+pub struct Hook {
+    pub of: String,
+    pub on: Vec<String>,
+    pub end: Option<String>,
+    pub phase: String,
+    pub op: String,
+}
+
+/// The hooks at types, read from `module.ts` once.
+pub fn hooks(phase: &str) -> impl Iterator<Item = &'static Hook> {
+    static HOOKS: std::sync::OnceLock<Vec<Hook>> = std::sync::OnceLock::new();
+    let all = HOOKS.get_or_init(|| {
+        let field = |line: &str, name: &str| -> Vec<String> {
+            let Some((_, rest)) = line.split_once(&format!(" {name}: ")) else {
+                return Vec::new();
+            };
+            let list = match rest.strip_prefix('[') {
+                Some(l) => l.split(']').next().unwrap(),
+                None => rest.split(',').next().unwrap(),
+            };
+            let quoted = list.split('"').skip(1).step_by(2);
+            quoted.map(String::from).collect()
+        };
+        let lines = include_str!("../../../i3cm/module.ts").lines();
+        lines
+            .filter(|l| l.starts_with("  { type: \""))
+            .map(|l| Hook {
+                of: field(l, "type").remove(0),
+                on: field(l, "on"),
+                end: field(l, "end").pop(),
+                phase: field(l, "phase").remove(0),
+                op: field(l, "op").remove(0),
+            })
+            .collect()
+    });
+    let phase = phase.to_string();
+    all.iter().filter(move |h| h.phase == phase)
+}
+
+/// Whether the module's before-hook runs at a type.
+fn hooked(t: &str, on: &str) -> bool {
+    hooks("before").any(|h| h.of == t && h.on.iter().any(|o| o == on))
+}
+
 /// Ends an operation as the kernel does: an error of an order or host function the module caught
 /// still refuses it, then the transaction hook checks the end state, then it is committed. The
 /// types and kinds are those `module.ts` declares.
+///
+/// Before that, the hooks of the phase `commit` run, and other than the transaction hooks they run as the
+/// account that called the operation, whoever wrote the object. `tasks` before 0.8 has one that reads each
+/// task written: it refuses a task the caller reads nothing of.
 pub fn finish(w: &RefCell<World>) -> Result<(), String> {
     if let Some(e) = &w.borrow().failed {
         return Err(e.clone());
     }
-    let hooks: [(&str, &[&str]); 4] = [
-        ("a2a:Member", &["update"]),
-        ("a2a:Agent", &["create", "link", "unlink"]),
-        (
-            "a2a:RightsRequest",
-            &["create", "attach", "detach", "link", "unlink"],
-        ),
-        ("a2a:Message", &["create"]),
-    ];
     let changed = w.borrow().changed.clone();
+    if w.borrow().old_tasks {
+        let w = w.borrow();
+        for (id, c) in changed.iter().filter(|(_, c)| !c.deleted) {
+            let task = w.is(id, TASK) || c.detached.contains(TASK);
+            let written = ["create", "update", "attach"];
+            if task && written.iter().any(|k| c.kinds.contains(k)) && !w.reads(&w.requester, id) {
+                return Err(err("object.not_found"));
+            }
+        }
+    }
     let sys = Handle {
         w,
         me: w.borrow().carrier.clone(),
     };
-    for (t, on) in hooks {
+    for Hook { of, on, .. } in hooks("transaction") {
+        let t = of.as_str();
         let list: Vec<Value> = changed
             .iter()
-            .filter(|(id, c)| w.borrow().is(id, t) && on.iter().any(|k| c.kinds.contains(k)))
+            .filter(|(id, c)| {
+                w.borrow().is(id, t) && on.iter().any(|k| c.kinds.contains(k.as_str()))
+            })
             .map(|(id, c)| {
                 let by: Vec<&String> = c.by.iter().collect();
                 let by = if by.len() == 1 {
@@ -1163,6 +1347,7 @@ impl Host for Handle<'_> {
             "create@a2a:Founding" => id == w.a2a && w.holds(&self.me, "a2a:founder"),
             "create@a2a:Hosting" => id == w.a2a && w.holds(&self.me, "a2a:agentHost"),
             "create@base:GroupMembership" => id == w.root && w.admins.contains(&self.me),
+            "read" => w.readable.contains(&(self.me.clone(), id.into())) || w.reads(&self.me, id),
             "write" => w.admins.contains(&self.me) && w.objs.contains_key(id),
             // like the kernel, which takes no question about the right `grant`
             _ => return Err(err("module.bad_art")),
@@ -1188,7 +1373,10 @@ impl Host for Handle<'_> {
         Ok(json!({ "a2a": w.a2a, "a2a/agents": w.agents }))
     }
     fn now_ms(&self) -> Result<i64, String> {
-        Ok(1_796_337_162_506)
+        // every message has a time of its own, one second after the last
+        let clock = &self.w.borrow().clock;
+        clock.set(clock.get() + 1000);
+        Ok(1_796_337_161_506 + clock.get())
     }
     fn create_agent_account(&self, name: &str, room: &str) -> Result<String, String> {
         let mut w = self.w.borrow_mut();

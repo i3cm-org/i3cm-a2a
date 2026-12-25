@@ -167,6 +167,19 @@ the module, `params` (not when a code is redeemed, so that the code cannot come 
 
 All times and the full list are in [gateway/README.md](../../gateway/README.md#limits).
 
+## Cards through the gateway
+
+A card arrives at a simple-a2a client as a message whose text holds the questions. The entry in `GET /inbox`
+and the envelope have the shape of any message. A person answers it with `POST /peers/messages`, naming the
+card in `in_reply_to`: the text answers every open question. The optional field `query` (boolean), an extension
+of the gateway, says that the message only asks back. Sending cards, answering single questions and listing
+cards are operations of the module and have no address here.
+
+## Upgrading from 0.3
+
+Gateway 0.3 goes on working with the module 0.4, but drops `query`: every reply of a person to an open card
+answers it. Gateway 0.4 adds `query`. Watchers of `a2a:inbox` are woken by cards and answers as by any message.
+
 ## Upgrading from 0.2
 
 Gateway 0.2 goes on working with the module 0.3. Gateway 0.3 adds redeeming a code without a token,

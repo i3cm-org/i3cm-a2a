@@ -30,7 +30,8 @@ A request for rights must show among the sponsor's tasks, be decided exactly onc
 
 ## Consequences
 
-The module needs a `tasks` that knows roles of tasks as profiles (0.7.0-alpha.11 or later). Whoever may
+The module needs a `tasks` that knows roles of tasks as profiles (0.7.0-alpha.11 or later; since 0.4.0 of this
+module 0.8.0-alpha.1, see [0018](0018-a-card-is-a-message-and-a-task.md)). Whoever may
 write tasks in the whole tenant can take the sponsor off the assignees; the request then shows only on
 the page "My agents". The hook does not know the person who called, only the carrier: that the sponsor
 decides is checked by the operation.

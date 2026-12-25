@@ -204,6 +204,41 @@ ok(s == 404 and r["type"] == "unknown-identifier", "nothing to mark", r)
 s, r = gw("POST", "/peers/messages", ANN, {"subject": "To all", "body": "Hello all."})
 ok(s == 200 and sorted(x["name"] for x in r["recipients"]) == ["Ben", "Cid"], "without recipients, to everybody else", r)
 
+# --- a card to a person, who answers with a client of simple-a2a or only asks back
+s, r = k("POST", "/v1/orders", ADMIN, {"ops": [{"op": "create", "ref": "a", "room": root, "types": {
+    "base:Person": {"lastName": "Dot"}, "base:PersonAccount": {"login": "gw-dot"}}}]})
+ok(s == 200, "a person's account", r)
+s, r = k("POST", "/v1/tokens", ADMIN, {"account": r["created"]["a"], "label": "gw-dot", "ttl": 1})
+ok(s in (200, 201), "with a token", r)
+DOT = r["token"]
+s, r = gw("POST", "/invitations/peer", ANN, {"member_name": "Dot", "member_mission": "Dot decides.", "account": "gw-dot"})
+ok(s == 200, "Ann invites Dot", r)
+s, r = gw("POST", "/invitations/redeem", DOT, {"invitation": r["invitation"]})
+ok(s == 200, "Dot redeems", r)
+s, r = k("POST", "/v1/modules/a2a/ops/me", ANN, {})
+ann = next(m["member"] for m in r["members"] if m["state"] == "active")
+s, card = k("POST", "/v1/modules/a2a/ops/sendCard", ANN, {"member": ann, "to": "Dot", "subject": "Milk", "key": "M-1", "kind": "question", "questions": [
+    {"question": "How much?", "background": "The fridge is empty.", "example": "Two litres last week.", "options": ["one", "two"], "recommendation": "two"}]})
+ok(s == 200, "Ann asks Dot with a card", card)
+s, r = gw("GET", f"/messages/{card['message_id']}/body", DOT)
+ok(s == 200 and b"How much?" in r and b"2. two" in r, "case 95: a card reads as a message through the gateway", r)
+asked = {"subject": "Re: Milk", "body": "Whole milk?", "in_reply_to": card["message_id"]}
+s, r = gw("POST", "/peers/messages", DOT, {**asked, "query": "yes"})
+ok(s == 400 and r["type"] == "invalid-input" and r["field"] == "query", "case 95: query is true or false", r)
+
+
+def state_of_card():
+    s, r = k("POST", "/v1/modules/a2a/ops/card", DOT, {"id": card["message_id"]})
+    return r.get("state")
+
+
+s, r = gw("POST", "/peers/messages", DOT, {**asked, "query": True})
+ok(s == 200 and [x["name"] for x in r["recipients"]] == ["Ann"] and state_of_card() == "open", "case 95: with query Dot asks back, and the card stays open", r)
+s, r = gw("POST", "/peers/messages", DOT, {**asked, "body": "Two, please."})
+ok(s == 200 and [x["name"] for x in r["recipients"]] == ["Ann"] and state_of_card() == "answered", "case 95: without it the message answers the card", r)
+s, r = gw("POST", "/peers/messages", BEN, {"recipients": ["Ann"], "subject": "x", "body": "x", "query": True})
+ok(s == 400 and r["a2a_error"] == "a2a.bad_parameters", "case 95: there is no asking back without a card", r)
+
 # --- edges the reviews asked for
 s, r = gw("POST", "/invitations/redeem", BEN, {"invitation": inv["invitation"]})
 ok(s == 409 and r["type"] == "invitation-used", "an invitation is redeemed once", r)

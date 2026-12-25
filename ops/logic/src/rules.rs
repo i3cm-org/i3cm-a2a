@@ -125,6 +125,41 @@ pub fn free_text(given: &str, field: &str) -> Result<String, String> {
     Ok(given.to_string())
 }
 
+/// A text of a card or an answer: at most `max` characters, no control characters but line breaks
+/// and tabs (`one_line`: none at all), no invisible formatting characters. What is wrong, if anything.
+pub fn card_text(given: &str, max: usize, one_line: bool) -> Result<(), &'static str> {
+    if given.chars().count() > max {
+        return Err("too_long");
+    }
+    let allowed = |c: char| !one_line && (c == '\n' || c == '\t');
+    if given
+        .chars()
+        .any(|c| (c.is_control() && !allowed(c)) || invisible(c))
+    {
+        return Err("bad_format");
+    }
+    Ok(())
+}
+
+/// The own reference of a card or the key of a question: letters, digits, `.`, `_` and `-` of ASCII,
+/// beginning with a letter or digit.
+pub fn is_card_key(given: &str) -> bool {
+    given.starts_with(|c: char| c.is_ascii_alphanumeric())
+        && given
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+}
+
+/// A text cut to `max` characters; a cut one ends with `…`.
+pub fn cut(given: &str, max: usize) -> String {
+    if given.chars().count() <= max {
+        return given.to_string();
+    }
+    let mut out: String = given.chars().take(max - 1).collect();
+    out.push('…');
+    out
+}
+
 /// Characters that change how text is shown without being visible: bidirectional controls,
 /// zero-width characters, the byte order mark.
 fn invisible(c: char) -> bool {

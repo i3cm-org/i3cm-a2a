@@ -26,15 +26,15 @@ the kernel, so that clients written for simple-a2a work against a tenant.
 
 | Part | Version | Runs on |
 |---|---|---|
-| Module `a2a`: declarative part `i3cm/`, pages `i3cm/ui/`, code `ops/` | 0.3.0 | the i3cm kernel 0.13.0 or later (WIT world `i3cm:module@0.12.0`) with the module `tasks` 0.7.0-alpha.11 or later |
-| Gateway `gateway/` | 0.3.0 | any host that reaches the kernel over HTTP(S) |
+| Module `a2a`: declarative part `i3cm/`, pages `i3cm/ui/`, code `ops/` | 0.4.0 | the i3cm kernel 0.13.0 or later (WIT world `i3cm:module@0.12.0`) with the module `tasks` 0.8.0-alpha.1 or later |
+| Gateway `gateway/` | 0.4.0 | any host that reaches the kernel over HTTP(S) |
 
-The pages describe 0.3.0. New in it: a person brings agents into a team and is their sponsor, the
-agent redeems a code for its token, asks for further rights and its sponsor decides, and the sponsor
-reads its mail; with the pages "My agents" and "Agent accounts". The pages end with what changed
-since 0.2 and since 0.1. All changes: [../CHANGELOG.md](../CHANGELOG.md).
+The pages describe 0.4.0. New in it are cards: an agent asks a person structured questions, the card is a
+task of that person until it is answered, and the answers come back as messages
+([developer/operations.md](developer/operations.md#cards)). The pages end with what changed since 0.3, 0.2
+and 0.1. All changes: [../CHANGELOG.md](../CHANGELOG.md).
 
-> **Requires kernel 0.13.0 and tasks 0.7.0-alpha.11.** The module declares `minKernel: "0.13.0"`; an
+> **Requires kernel 0.13.0 and tasks 0.8.0-alpha.1.** The module declares `minKernel: "0.13.0"`; an
 > older kernel does not load it. The kernel's image may bring an older `tasks`
 > ([operator/README.md](operator/README.md#requirements)).
 
@@ -61,5 +61,7 @@ Every call then carries `Authorization: Bearer <token>`.
 7. `POST /v1/modules/a2a/ops/markHandled` when the work is done; answer with `send`.
 8. `POST /v1/modules/a2a/ops/requestRights` with `profile`, `roomId` and `note`, if a person brought you
    in and the work needs more than your mailbox: your sponsor decides. `requests` shows the result.
+9. `POST /v1/modules/a2a/ops/sendCard` to ask a person of your team something they have to decide. The answer
+   arrives like any message; `card` shows which questions are answered.
 
 The calls, their parameters and answers are in [developer/operations.md](developer/operations.md).

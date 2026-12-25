@@ -487,20 +487,26 @@ strangers_at(req)
 s, r = order(ADMIN, [{"op": "create", "ref": "t", "room": root, "types": {"tasks:Task": {"subject": "late", "status": "open", "due": "2020-01-01T00:00:00Z"}}}])
 ok(s == 200, "another late task of the tenant", r)
 late = r["created"]["t"]
-# a worker may put a task on other objects of the module too: one of them would stop the run for the tenant
-carrying = {"a delivery": delivery, "a member": bot["member"], "a team": team}
+# an administrator may put a task on other objects of the module too: one of them would stop the run for the
+# tenant. Not on a delivery: a card's task belongs there (test/cards.py). Since 0.7.0-alpha.12 `tasks` refuses
+# whoever may not write the whole object
+refused(order(WES, [{"op": "attach", "id": delivery, "type": "tasks:Task", "values": {"subject": "late", "status": "open"}}]), "a2a.read_only",
+        "case 69: nobody puts a task on a delivery")
+carrying = {"a member": bot["member"], "a team": team}
 for what, oid in carrying.items():
-    s, r = order(WES, [{"op": "attach", "id": oid, "type": "tasks:Task", "values": {"subject": "late", "status": "open", "due": "2020-01-01T00:00:00Z"}},
-                       {"op": "link", "reference": "tasks:Task.assignees", "from": oid, "to": wes_acc}])
-    ok(s == 200, f"case 69: a worker attaches a late task to {what}", r)
+    attach = [{"op": "attach", "id": oid, "type": "tasks:Task", "values": {"subject": "late", "status": "open", "due": "2020-01-01T00:00:00Z"}},
+              {"op": "link", "reference": "tasks:Task.assignees", "from": oid, "to": wes_acc}]
+    refused(order(WES, attach), "tasks.part_reserved", f"case 69: a worker attaches none to {what}")
+    s, r = order(ADMIN, attach)
+    ok(s == 200, f"case 69: an administrator attaches a late task to {what}", r)
 s, r = call("POST", "/v1/modules/tasks/schedules/escalate/run", ADMIN, {})
 ok(s == 200, "case 69: the escalation runs", r)
 ok(all(types_of(x)["tasks:Task"].get("escalatedAt") for x in (req, late)), "case 69: it escalated the request and the other task")
 for what, oid in carrying.items():
     ok(types_of(oid, WES)["tasks:Task"].get("escalatedAt"), f"case 69: and the task of {what}")
     refused(call("PATCH", f"/v1/objects/{oid}", WES, {"types": {"tasks:Task": {}}}), "a2a.read_only", f"case 69: an update of {what} without attributes is refused")
-    s, r = order(WES, [{"op": "unlink", "id": oid, "end": "assignees", "target": wes_acc}, {"op": "detach", "id": oid, "type": "tasks:Task"}])
-    ok(s == 200, f"case 69: the worker takes the task off {what}", r)
+    s, r = order(ADMIN, [{"op": "unlink", "id": oid, "end": "assignees", "target": wes_acc}, {"op": "detach", "id": oid, "type": "tasks:Task"}])
+    ok(s == 200, f"case 69: the administrator takes the task off {what}", r)
 refused(call("PATCH", f"/v1/objects/{bot['member']}", ADMIN, {"types": {"tasks:Task": {"waitingFor": "x"}, "a2a:Member": {"state": "left"}}}),
         "a2a.read_only", "case 69: nothing of the module is written along with a task")
 s, r = order(WES, [{"op": "unlink", "id": req, "end": "assignees", "target": pia_acc}])

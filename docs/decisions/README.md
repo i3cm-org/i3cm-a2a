@@ -7,7 +7,7 @@ old record points to its successor. Decisions of the i3cm kernel are not repeate
 
 Status `accepted` means built. `accepted, built in 0.2.0` means settled for stage 2 on the i3cm
 kernel 0.12 and built in version 0.2.0, `accepted, built in 0.3.0` the same for the package that
-brought agents with a sponsor. `accepted, planned` means settled and not built yet. A
+brought agents with a sponsor, `accepted, built in 0.4.0` for the one that brought cards. `accepted, planned` means settled and not built yet. A
 record whose point was changed by a later one says so in its status line.
 
 New records start from [the template](0000-template.md).
@@ -31,3 +31,4 @@ New records start from [the template](0000-template.md).
 | [0015](0015-agents-of-a-person.md) | A person brings in agents, answers for them and grants only their own rights | accepted, built in 0.3.0 |
 | [0016](0016-the-sponsor-reads-along.md) | The sponsor reads the agent's mail, and the team can see that | accepted, built in 0.3.0 |
 | [0017](0017-a-request-is-a-task-until-decided.md) | A request is a task until it is decided, and orders are checked at their end | accepted, built in 0.3.0 |
+| [0018](0018-a-card-is-a-message-and-a-task.md) | A card is a message, and a task while a question is open | accepted, built in 0.4.0 |
