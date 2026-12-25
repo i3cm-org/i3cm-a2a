@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use crate::agents::*;
 use crate::requests::*;
 use crate::rooms::{AGENT_SELF, MAILBOX, SPONSOR, SPONSOR_READER};
-use crate::sim::{Handle, World, err, finish};
+use crate::sim::{Handle, TASKS, WORKER, World, err, finish};
 use crate::tests_rooms::{Crew, Op, crew, old_data, picture, run, upgrade};
 use crate::*;
 
@@ -1635,6 +1635,20 @@ fn the_hook_refuses_requests_that_do_not_fit() {
         w,
         json!([off, detach, decision(json!({ "result": "denied" }))]),
     ));
+    *w.borrow_mut() = before.clone();
+    // also when all they did was to take off the mark of `tasks`, which puts it on again
+    let mark = json!([{ "op": "detach", "id": r, "type": KEPT_BY_TASKS[0] }]);
+    w.borrow_mut().apply_as(WORKER, &mark).unwrap();
+    assert!(w.borrow().is(&r, KEPT_BY_TASKS[0]));
+    let decide = json!([off, detach, decision(json!({ "result": "denied" }))]);
+    is(forced(w, decide.clone()));
+    // without them the same decision stands, though `tasks` takes its mark off in the same order
+    *w.borrow_mut() = before.clone();
+    w.borrow_mut().apply(&decide).unwrap();
+    let writers = w.borrow().changed[&r].by.clone();
+    assert!(writers.len() == 2 && writers.contains(TASKS));
+    finish(w).unwrap();
+    assert!(!w.borrow().is(&r, KEPT_BY_TASKS[0]));
     *w.borrow_mut() = before;
     // a request of a removed agent
     let ops = {

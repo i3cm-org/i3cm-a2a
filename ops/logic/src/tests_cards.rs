@@ -7,7 +7,7 @@ use crate::agents::remove_agent;
 use crate::cards::*;
 use crate::requests::TASK;
 use crate::rooms::MAILBOX;
-use crate::sim::{Handle, err, finish, hooks};
+use crate::sim::{Handle, WORKER, err, finish, hooks};
 use crate::tests_agents::{
     Hosted, forced, hosted, overtaken, overtaken_anywhere, overtaken_at, refusal, snapshot, text,
 };
@@ -1443,6 +1443,18 @@ fn nobody_writes_past_the_operations() {
     refusal(ask(&h.admin, off(&ordinary, DELIVERY)), "a2a.read_only");
     ask(&h.admin, off(&ordinary, TASK)).unwrap();
     ask(&carrier, off(&d, TASK)).unwrap();
+    // a worker may take the mark off, and `tasks` puts it on again in the same order; nobody but `tasks`
+    // and administrators put one on
+    let mark = |op: &str| json!([{ "op": op, "id": d, "type": KEPT_BY_TASKS[0] }]);
+    w.borrow_mut().apply_as(WORKER, &mark("detach")).unwrap();
+    finish(w).unwrap();
+    assert!(h.has(&d, TASK) && h.has(&d, KEPT_BY_TASKS[0]));
+    let before = w.borrow().clone();
+    refusal(
+        w.borrow_mut().apply_as(WORKER, &mark("attach")),
+        "rights.denied",
+    );
+    *w.borrow_mut() = before;
     // what `tasks` keeps at a task passes, there alone; whether somebody may write it, the rights say
     for t in KEPT_BY_TASKS {
         for on in ["attach", "detach"] {

@@ -119,6 +119,8 @@ pub struct World {
 
 /// The account of the module `tasks`.
 pub const TASKS: &str = "tasks-system";
+/// An account with the profile `tasks:worker` at the root room.
+pub const WORKER: &str = "tasks";
 const TASK: &str = "tasks:Task";
 const OPEN: &str = "tasks:Open";
 
@@ -641,7 +643,12 @@ impl World {
                 .iter()
                 .filter(|of| self.is(id, of))
                 .all(|of| crate::marks_a_task(&json!({ "on": op, "type": of, "typeName": t })));
-            return match (let_through, by == TASKS) {
+            // like the kernel with the profiles of `tasks`: its own account puts them on and takes them off, a
+            // worker (and an administrator, who may everything) takes them off
+            let may = by == TASKS
+                || self.admins.contains(by)
+                || (op == "detach" && by == WORKER && t == OPEN);
+            return match (let_through, may) {
                 (false, _) => Err(err("a2a.read_only")),
                 (_, false) => Err(err("rights.denied")),
                 _ => Ok(()),

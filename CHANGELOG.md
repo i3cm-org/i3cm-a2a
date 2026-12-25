@@ -28,8 +28,9 @@ On the same kernel as 0.3.0, with the module `tasks` 0.8.0-alpha.1 or later.
 - **`tasks` 0.8.0-alpha.1 or later is required.** `tasks` 0.7 checks a new task with the rights of the account
   that called the operation; an agent reads nothing of the recipient's delivery, so its cards with questions
   fail there (`object.not_found`). This module lets `tasks` hang its mark `tasks:Open` at the task of a request or a
-  card, which 0.3.0 refuses: with `tasks` 0.8 requests for rights fail under 0.3.0. Install both packages before one
-  restart.
+  card, which 0.3.0 refuses: with `tasks` 0.8 requests for rights fail under 0.3.0, and in every tenant with an
+  open request the upgrade of `tasks` fails and its tasks answer `module.upgrade_pending`. Install both packages
+  before one restart; if `tasks` 0.8 is in force already, install this module and restart.
 - `leave` takes the tasks off the open cards of whoever leaves.
 - Nobody but the module puts parts of other modules on a delivery any more (`a2a.read_only`). Parts that are
   there can be taken off; a task only by whoever may write the whole delivery, such as an administrator

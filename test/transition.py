@@ -596,9 +596,10 @@ if MODE == "cards":
     agent, members = st["agent"], st["members"]
     token = lambda login: st["accounts"][login]["token"]
     detach = [{"op": "detach", "id": st["delivery"], "type": "tasks:Task"}]
-    # since 0.7.0-alpha.12 `tasks` lets only whoever may write the whole object take its task off
+    # since 0.7.0-alpha.12 `tasks` lets only whoever may write the whole object take its task off; it looks at
+    # the object without the task as the worker, who reads nothing else of a delivery
     s, r = call("POST", "/v1/orders", token("wes"), {"ops": detach})
-    ok(s >= 400 and r.get("error_id") in ("tasks.part_reserved", "object.not_found"), "case 96: a worker does not take the task of 0.3 off the delivery", r)
+    ok(s >= 400 and r.get("error_id") == "object.not_found", "case 96: a worker does not take the task of 0.3 off the delivery (object.not_found)", r)
     s, r = call("POST", "/v1/orders", ADMIN, {"ops": detach})
     ok(s == 200, "case 96: an administrator does", r)
     s, r = op(token("pat"), "requests", {"state": "open"})

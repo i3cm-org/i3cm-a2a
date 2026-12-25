@@ -29,9 +29,11 @@ another module that extends a type of `a2a` would write this module's data that 
 names the `role` of a `tasks:Task`: the module finds the tasks of its requests and cards by it.
 
 The second is `attach` or `detach` of a type that `tasks` itself keeps at a task, at a delivery or a request:
-the mark `tasks:Open`, or the record `tasks:Escalation` of later versions. The kernel's rights say who may
-write them (of the profiles of `tasks`, only that of its own account may put them on), and the hooks of `tasks`
-keep them in step with the task.
+the mark `tasks:Open`. The kernel's rights say who may write it. Of the profiles of `tasks`, only that of its
+own account may put the mark on; whoever has `delete` on it, such as a `tasks:worker`, may take it off, and
+`tasks` puts it on again in the same order as long as the task is open or has a role. The type
+`tasks:Escalation`, a record of an escalation, passes the same way in anticipation of a later version of
+`tasks`: 0.8.0-alpha.1 does not have it.
 
 | Type | Hooks |
 |---|---|

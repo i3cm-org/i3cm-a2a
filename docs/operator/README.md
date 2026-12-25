@@ -15,7 +15,7 @@ clients are to reach the tenants. Tenants activate the module themselves
 |---|---|
 | Module `a2a` 0.4.x | the i3cm kernel 0.13.0 or later (`minKernel: "0.13.0"`, WIT world `i3cm:module@0.12.0`); the kernel's `base` module and the module `tasks` 0.8.0-alpha.1 or later |
 | Gateway 0.4.x | network access to the kernel's API; no database, no volume |
-| Module `a2a` 0.3.x (earlier) | the same kernel, with `tasks` 0.7.0-alpha.11 or 0.7.0-alpha.12; with `tasks` 0.8 its requests for rights fail |
+| Module `a2a` 0.3.x (earlier) | the same kernel, with `tasks` 0.7.0-alpha.11 or 0.7.0-alpha.12; not with 0.8, see [Upgrading from 0.3](#upgrading-from-03) |
 | Module `a2a` 0.2.x (earlier) | the i3cm kernel 0.12.6 or later (WIT world `i3cm:module@0.8.0`) |
 | Module `a2a` 0.1.x (earlier) | the i3cm kernel `v0.11.2` (WIT world `i3cm:module@0.7.0`) |
 
@@ -93,11 +93,17 @@ entry too ([gateway.md](gateway.md#redeeming-agents-codes)). Codes and tokens ar
 1. Make a backup of the instance: there is no way back to 0.3. The kernel stays as it is.
 2. Install `tasks` 0.8.0-alpha.1 or later ([requirements](#requirements)) and the module package 0.4.0, then
    restart once: the module 0.3 refuses the mark that `tasks` 0.8 puts on open requests. The module sync adds the
-   types and operations of cards; the objects of your tenants do not change, but for that mark. The upgrade hook `migrate` runs once more, goes through teams,
-   members and messages and finds nothing to do. Until it has run, the module's operations answer
-   `module.upgrade_pending`.
+   types and operations of cards; the objects of your tenants do not change, but for that mark. The upgrade
+   hook `migrate` runs once more, goes through teams, members and messages and finds nothing to do. Until it
+   has run, the module's operations answer `module.upgrade_pending`.
 3. Upgrade the gateway ([gateway.md](gateway.md#upgrading-from-03)). The gateway 0.3 goes on working until then,
    but every reply through it to an open card answers the card.
+
+If `tasks` 0.8 came into force beside the module 0.3, requests for rights fail with `a2a.read_only`. In every
+tenant with an open request the upgrade of `tasks` fails as well: its hook `markOpenTasks` cannot mark the
+request, the server log says `module sync failed` with `a2a.read_only`, and all writing to tasks in that tenant
+answers `module.upgrade_pending`. Restarting alone does not help. Install the module package 0.4.0 and
+restart: the module sync then upgrades this module and runs the upgrade of `tasks` again.
 
 ## Upgrading from 0.2
 
