@@ -141,7 +141,8 @@ export const pages: PageDef[] = [
 
 /** Every write to the module's objects that its carrier does not make is refused (`guard`), also one
  * by a tenant administrator through the REST API. A sent message is frozen (`@autoFreeze`), so its
- * updates, texts and deletion are refused by the kernel itself. Nobody else attaches a type to an
+ * updates and texts are refused by the kernel itself; its deletion is not, because the kernel deletes
+ * a frozen object as a whole. Nobody else attaches a type to an
  * agent or a request or takes one off, whichever module it belongs to; a decision stands, also for
  * the carrier. Nor does anybody attach anything to a delivery or freeze a delivery or a member: a
  * card could not be answered any more. What another module put on the delivery of an ordinary message
@@ -160,11 +161,13 @@ export const hooks: HookDef[] = [
   { type: "a2a:Member", on: "update", phase: "before", op: "guard" },
   { type: "a2a:Member", on: "delete", phase: "before", op: "guard" },
   { type: "a2a:Message", on: "create", phase: "before", op: "guard" },
+  { type: "a2a:Message", on: "delete", phase: "before", op: "guard" },
   { type: "a2a:Delivery", on: "create", phase: "before", op: "guard" },
   { type: "a2a:Delivery", on: "update", phase: "before", op: "guard" },
   { type: "a2a:Delivery", on: "delete", phase: "before", op: "guard" },
   { type: "a2a:Attachment", on: "create", phase: "before", op: "guard" },
   { type: "a2a:Attachment", on: "content", phase: "before", op: "guard" },
+  { type: "a2a:Attachment", on: "delete", phase: "before", op: "guard" },
   { type: "a2a:Founding", on: "create", phase: "before", op: "guard" },
   { type: "a2a:Member", on: "link", end: "team", phase: "before", op: "guard" },
   { type: "a2a:Member", on: "unlink", end: "team", phase: "before", op: "guard" },

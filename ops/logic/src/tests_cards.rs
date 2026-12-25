@@ -1415,6 +1415,8 @@ fn nobody_writes_past_the_operations() {
         json!({ "op": "create", "ref": "x", "room": "a2a", "types": { QUESTION: {} } }),
         json!({ "op": "create", "ref": "x", "room": "a2a", "types": { ANSWER: {} } }),
         json!({ "op": "attach", "id": plain["message_id"], "type": CARD, "values": {} }),
+        json!({ "op": "delete", "id": id }),
+        json!({ "op": "delete", "id": plain["message_id"] }),
     ] {
         let before = w.borrow().clone();
         for who in [&h.c.alice, &h.admin] {
@@ -1520,6 +1522,9 @@ fn the_module_declares_the_hooks_of_cards() {
         before(DELIVERY, on, None);
     }
     before("a2a:Member", "freeze", None);
+    // the kernel deletes a frozen object as a whole
+    before("a2a:Message", "delete", None);
+    before("a2a:Attachment", "delete", None);
     // every reference of these types
     for t in [CARD, QUESTION, ANSWER, DELIVERY, "a2a:Message"] {
         let class = format!("export class {} {{", t.strip_prefix("a2a:").unwrap());
