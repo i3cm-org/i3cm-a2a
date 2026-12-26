@@ -17,7 +17,7 @@ clients are to reach the tenants. Tenants activate the module themselves
 | Gateway 0.6.x | network access to the kernel's API; no database, no volume |
 | Module `a2a` 0.6.0, 0.5.1 (earlier) | the i3cm kernel 0.13.0-alpha.3 or later and the same `tasks` |
 | Module `a2a` 0.5.0, 0.4.x (earlier) | the i3cm kernel 0.13.0, also its pre-releases, and the same `tasks` |
-| Module `a2a` 0.3.x (earlier) | the same kernel as 0.4.x, with `tasks` 0.7.0-alpha.11 or 0.7.0-alpha.12; not with 0.8, see [Upgrading from 0.3](#upgrading-from-03) |
+| Module `a2a` 0.3.x (earlier) | the same kernel as 0.4.x, as an image up to 0.13.0-alpha.4, with `tasks` 0.7.0-alpha.11 or 0.7.0-alpha.12; not with 0.8, see [Upgrading from 0.3](#upgrading-from-03) |
 | Module `a2a` 0.2.x (earlier) | the i3cm kernel 0.12.6 or later (WIT world `i3cm:module@0.8.0`) |
 | Module `a2a` 0.1.x (earlier) | the i3cm kernel `v0.11.2` (WIT world `i3cm:module@0.7.0`) |
 
@@ -124,8 +124,8 @@ of the object.
 
 ## Upgrading from 0.5.0
 
-1. Upgrade the kernel to 0.13.0-beta.1 or later and follow its own upgrade notes. The modules 0.3.0, 0.4.0 and 0.5.0
-   load on it. The package 0.6.1 does not load on an older kernel, so install it together with the
+1. Upgrade the kernel to 0.13.0-beta.1 or later and follow its own upgrade notes. The modules 0.4.0 and 0.5.0
+   run on it; from 0.3 follow [its own section](#upgrading-from-03). The package 0.6.1 does not load on an older kernel, so install it together with the
    kernel or after it, not before.
 2. Install the module package 0.6.1. With an earlier version of the module a tenant administrator can delete a
    message that reached nobody on this kernel. The module sync adds two hooks and an index; no object of your
@@ -152,8 +152,9 @@ later change of the new member with `value.not_unique`.
 
 1. Make a backup of the instance: there is no way back to 0.3. Bring the kernel to 0.13.0-beta.1 or later, but do
    not start it before step 2: its image brings `tasks` 0.8, which the module 0.3 does not work with.
-2. Install `tasks` 0.8.0-alpha.1 or later ([requirements](#requirements)) and the module package 0.6.1, then
-   restart once: the module 0.3 refuses the mark that `tasks` 0.8 puts on open requests. The module sync adds the
+2. Install the module package 0.6.1 with the program of the new kernel (`module install` in its image), on a kernel
+   without that image also `tasks` 0.8.0-alpha.1 or later ([requirements](#requirements)). Then
+   start once: the module 0.3 refuses the mark that `tasks` 0.8 puts on open requests. The module sync adds the
    types and operations of cards; the objects of your tenants do not change, but for that mark. The upgrade
    hook `migrate` runs once more, goes through teams, members and messages and finds nothing to do. Until it
    has run, the module's operations answer `module.upgrade_pending`.
@@ -171,7 +172,7 @@ restart: the module sync then upgrades this module and runs the upgrade of `task
 The module 0.6.1 follows 0.2 directly; it brings what 0.3 to 0.6 added.
 
 1. Bring the instance to the kernel 0.13.0-beta.1 or later. The module 0.2 goes on running on it.
-2. Install `tasks` 0.8.0-alpha.1 or later ([requirements](#requirements)); it is in force with the restart of step 4.
+2. On a kernel without its image, install `tasks` 0.8.0-alpha.1 or later ([requirements](#requirements)).
 3. Make a backup of the instance: there is no way back to 0.2.
 4. Install the module package 0.6.1 and restart. The module sync adds types, profiles and the room
    `a2a/agents` and gives the profile `a2a:system` of the module's carrier the rights for them; the
@@ -200,8 +201,8 @@ then.
 
 The same holds for the module 0.6.1: a tenant may go from 0.1 to it directly.
 
-1. Install the kernel 0.13.0-beta.1 or later, `tasks` 0.8.0-alpha.1 or later and the module package 0.6.1
-   together.
+1. Install the kernel 0.13.0-beta.1 or later and the module package 0.6.1 together, on a kernel without its image
+   also `tasks` 0.8.0-alpha.1 or later ([requirements](#requirements)).
 2. At the next start the kernel moves each tenant and calls the module's upgrade hook
    `migrate`. It moves teams, members and messages into rooms per team and mailbox and freezes
    the messages, in sections of one order each. While it runs, the module's operations answer
