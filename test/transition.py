@@ -618,9 +618,9 @@ if MODE == "cards":
     token = lambda login: st["accounts"][login]["token"]
     detach = [{"op": "detach", "id": st["delivery"], "type": "tasks:Task"}]
     # since 0.7.0-alpha.12 `tasks` lets only whoever may write the whole object take its task off; since
-    # 0.8.0-alpha.2 it says so also to a worker, who reads nothing else of a delivery (before: object.not_found)
+    # 0.8.0-alpha.3 a worker holds `delete` on tasks only in the rooms of `tasks`, so the kernel refuses it before (rights.denied)
     s, r = call("POST", "/v1/orders", token("wes"), {"ops": detach})
-    ok(s >= 400 and r.get("error_id") == "tasks.part_reserved", "case 96: a worker does not take the task of 0.3 off the delivery (tasks.part_reserved)", r)
+    ok(s >= 400 and r.get("error_id") == "rights.denied", "case 96: a worker does not take the task of 0.3 off the delivery (rights.denied)", r)
     s, r = call("POST", "/v1/orders", ADMIN, {"ops": detach})
     ok(s == 200, "case 96: an administrator does", r)
     s, r = op(token("pat"), "requests", {"state": "open"})
