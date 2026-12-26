@@ -155,7 +155,7 @@ of the kernel arrives at the client as `500 internal-error` and is not retried.
 
 ## Upgrading from 0.5
 
-Gateway 0.6.0 belongs to module 0.6.0. It has no new settings, and either of them may be upgraded first.
+Gateway 0.6.1 belongs to module 0.6.1. It has no new settings, and either of them may be upgraded first.
 
 - New are the addresses `/cards`, `/cards/{message_id}` and `/cards/{message_id}/withdrawn`. A proxy that lets only
   known addresses through needs them.
@@ -165,19 +165,19 @@ Gateway 0.6.0 belongs to module 0.6.0. It has no new settings, and either of the
 
 ## Upgrading from 0.4
 
-Gateway 0.6.0 belongs to module 0.6.0. For its clients the same is new as [from 0.5](#upgrading-from-05). Releasing an
+Gateway 0.6.1 belongs to module 0.6.1. For its clients the same is new as [from 0.5](#upgrading-from-05). Releasing an
 account has no address here: a tenant administrator does it at the kernel.
 
 ## Upgrading from 0.3
 
-Gateway 0.6.0 belongs to module 0.6.0. It has no new settings. Upgrade the module first; the gateway 0.3.0 goes
+Gateway 0.6.1 belongs to module 0.6.1. It has no new settings. Upgrade the module first; the gateway 0.3.0 goes
 on working until you replace it. Until then a person cannot ask back about a card through it: every reply to an
 open card answers the card.
 
 ## Upgrading from 0.2
 
-Gateway 0.6.0 needs the kernel 0.13.0-alpha.3 or later. Upgrade the kernel and the module first; the gateway 0.2.0 goes
-on working with the module 0.6.0 until you replace it.
+Gateway 0.6.1 needs the kernel 0.13.0-beta.1 or later. Upgrade the kernel and the module first; the gateway 0.2.0 goes
+on working with the module 0.6.1 until you replace it.
 
 - Set `A2A_GATEWAY_TRUSTED_PROXY` if a reverse proxy stands in front, and the kernel's
   `I3CM_TRUSTED_PROXIES` ([above](#redeeming-agents-codes)).

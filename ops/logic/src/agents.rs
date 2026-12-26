@@ -31,7 +31,7 @@ const ACCOUNT_NAME_CHARS: usize = 100;
 pub struct Agent {
     pub id: String,
     pub member: String,
-    /// Gone once the account was released or deleted: the agent then has no sponsor either, and
+    /// Gone once the account was released: the agent then has no sponsor either, and
     /// counts as switched off.
     pub account: Option<String>,
     /// The agent's own room below `a2a/agents`.
@@ -120,8 +120,21 @@ pub fn is_admin(caller: &dyn Host, sys: &dyn Host) -> Result<bool, String> {
 /// account any more.
 pub fn sponsor_of(sys: &dyn Host, agent: &Agent) -> Result<Option<String>, String> {
     match &agent.account {
-        Some(a) => Ok(param_str(&sys.account_info(a)?, "sponsor").map(String::from)),
+        Some(a) => sponsor_in(sys, &sys.account_info(a)?),
         None => Ok(None),
+    }
+}
+
+/// The sponsor `account_info` names. The kernel goes on naming one whose account is deleted, and
+/// refuses every question about it: that is none.
+fn sponsor_in(sys: &dyn Host, info: &Value) -> Result<Option<String>, String> {
+    let Some(sponsor) = param_str(info, "sponsor") else {
+        return Ok(None);
+    };
+    match sys.get(sponsor) {
+        Ok(_) => Ok(Some(sponsor.to_string())),
+        Err(e) if kernel_error_id(&e).as_deref() == Some("object.not_found") => Ok(None),
+        Err(e) => Err(e),
     }
 }
 
@@ -660,7 +673,7 @@ const ACCESS: [&str; 5] = [
     "lastUsed",
 ];
 
-/// The entry of an agent whose account was released or deleted. Nothing is left to do with it; its
+/// The entry of an agent whose account was released. Nothing is left to do with it; its
 /// last sponsor reads its mail while the assignment at the mailbox lasts.
 fn released_entry(sys: &dyn Host, a: &Agent, along: &[String]) -> Result<Value, String> {
     let mut e = json!({
@@ -688,14 +701,14 @@ fn agent_entry(
 ) -> Result<Value, String> {
     let info = sys.account_info(account_id)?;
     let account = sys.get(account_id)?;
-    let sponsor = param_str(&info, "sponsor");
-    let own = sponsor == Some(me);
+    let sponsor = sponsor_in(sys, &info)?;
+    let own = sponsor.as_deref() == Some(me);
     let active = info["active"] == json!(true);
     let mut e = json!({
         "agent": a.id, "member": a.member, "account": account_id, "name": a.name, "team": a.team,
         "removed": a.removed(), "released": false, "active": active,
         "deactivatedBy": attr(&account, "base:AgentAccount", "deactivatedBy"),
-        "sponsor": sponsor_entry(sys, sponsor, &a.team)?,
+        "sponsor": sponsor_entry(sys, sponsor.as_deref(), &a.team)?,
         "openRequests": open.get(&a.id).copied().unwrap_or(0),
         "may": {
             "issueCode": own && !a.removed() && active,

@@ -14,10 +14,8 @@ use crate::requests::{APPROVED, DECISION, REQUEST, TASK};
 use crate::rooms::SPONSOR;
 use crate::{
     ACTIVE, Host, KEPT_BY_TASKS, LEFT, agents, all_ends, attr, attr_str, error, first_ref,
-    has_type, param_str, query_all, refs, requests,
+    has_type, param_str, refs, requests,
 };
-
-const ACCOUNT: &str = "base:Account";
 
 /// The refusal: ids only, because the hook's list of changes is not filtered by rights.
 pub(crate) fn inconsistent(what: &str, id: &str) -> String {
@@ -32,9 +30,6 @@ pub(crate) fn inconsistent(what: &str, id: &str) -> String {
 
 pub fn check(sys: &dyn Host, p: &Value) -> Result<Value, String> {
     let t = param_str(p, "type").unwrap_or_default();
-    if t == ACCOUNT {
-        return accounts_gone(sys, p);
-    }
     // the answers of one message belong to one card: it is read once
     let mut answered = BTreeMap::new();
     for c in p
@@ -55,37 +50,6 @@ pub fn check(sys: &dyn Host, p: &Value) -> Result<Value, String> {
             ANSWER => answer(sys, id, &mut answered)?,
             DELIVERY => delivery(sys, id, c)?,
             _ => {}
-        }
-    }
-    Ok(json!({}))
-}
-
-/// Accounts deleted in this order, whoever deleted them: no member that has not left was bound to one
-/// of them. The kernel ends the links of what it deletes, so the member is found by its slot, which
-/// names the account; one that lost another account earlier stops nothing. Who deletes an account may not
-/// know of its teams: the answer names nobody.
-fn accounts_gone(sys: &dyn Host, p: &Value) -> Result<Value, String> {
-    let changed = p.get("changed").and_then(Value::as_array);
-    let gone: BTreeSet<&str> = changed
-        .into_iter()
-        .flatten()
-        .filter(|c| c.get("deleted").and_then(Value::as_bool) == Some(true))
-        .filter_map(|c| param_str(c, "id"))
-        .collect();
-    if gone.is_empty() {
-        return Ok(json!({}));
-    }
-    let unbound = json!({ "where": "@a2a:unbound", "limit": 500 });
-    for m in query_all(sys, "a2a:Member", unbound)? {
-        let slot = attr_str(&m, "a2a:Member", "slot");
-        if slot.split(':').any(|part| gone.contains(part)) {
-            return Err(error(
-                "a2a.account_bound",
-                409,
-                "this account is a member of a team, or invited to one",
-                "Switch the account off instead of deleting it, or switch it off, let a tenant administrator release it with a2a:releaseAccount, and then delete it.",
-                json!({}),
-            ));
         }
     }
     Ok(json!({}))

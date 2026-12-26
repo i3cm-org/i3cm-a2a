@@ -52,17 +52,14 @@ The kernel runs an operation in an explicit transaction of the caller with `?tra
 counts for everybody else only when the transaction ends, and a rollback leaves nothing of it: a message does not
 arrive before.
 
-The kernel does not hold back rooms, assignments of rights and tokens. A call that would write one of them is refused
+The kernel does not hold back rooms, assignments of rights, group memberships and tokens. A call that would write one of them is refused
 with `400 tx.unsupported`, and the transaction is aborted; among them:
 
 - always `createTeam`, `invite`, `addAgent` and `transferSponsor`, and `decide` when it approves;
-- `leave` when it ends rights, that is for the last sponsor of a removed agent of the team; `releaseAccount` while
-  the account holds one of the rights it ends, usually that at its mailbox.
+- `join` and `removeAgent`, and `leave` of an active member: they write or end its membership in the group of the team;
+- `releaseAccount` while the account holds a membership or a right it ends, usually that at its mailbox.
 
-Declining an invitation, leaving without such rights and a release that has none to end go through. So does `join`. The
-memberships in the group of the team that `join` and `leave` write take effect at the end of the transaction. The
-kernel's guide counts memberships among what a transaction does not take, although 0.13.0-alpha.4 takes them: do not
-rely on it.
+Declining an invitation with `leave` and a release that has nothing of this to end go through.
 
 ### `createTeam`
 
@@ -319,7 +316,7 @@ Removes the agent for good: its account is switched off, its tokens end, its mem
 open requests are withdrawn. Rights it was granted stay at the switched-off account and give nothing
 there; end them with `revokeRights`, because they would act again if an administrator switched the
 account on. Repeating the call is harmless. The account stays bound to its member until it is
-[released](#releaseaccount) or deleted.
+[released](#releaseaccount).
 
 ### `transferSponsor`
 
@@ -333,9 +330,9 @@ account on. Repeating the call is harmless. The account stays bound to its membe
 
 ### `releaseAccount`
 
-Ends every reference of the module to an account, so that the kernel can delete it. It serves people as well as
-agents. **It cannot be undone**, and it deletes nothing: names, messages, cards, answers and requests stay, and
-everybody else reads them as before.
+Ends every reference of the module to an account. The kernel deletes the account only then; before, it refuses with
+`409 object.referenced`. It serves people as well as agents. **It cannot be undone**, and it deletes nothing: names,
+messages, cards, answers and requests stay, and everybody else reads them as before.
 
 - **Who:** a tenant administrator. Everybody else gets `404 a2a.unknown_account`, as for an account that does not
   exist.
@@ -540,7 +537,7 @@ keeps the agents of one team.
 |---|---|
 | `agent`, `member`, `account`, `name`, `team` | ids and the name in the team; `account` is `null` for a released agent |
 | `removed` | whether it was removed |
-| `released` | whether it was removed and has no account any more, because that was released or deleted |
+| `released` | whether it was removed and has no account any more, because that was released |
 | `active`, `deactivatedBy` | whether its account is switched on, and what switched it off |
 | `sponsor` | `{"account", "member", "name"}`, or `null` |
 | `openRequests` | number of open requests |
@@ -693,6 +690,13 @@ interrupted under 0.2.0 it brings to its end.
   recipients' mailboxes: what a recipient could not read in 0.1 it cannot read after the upgrade
   either.
 - The assignments it creates name their profile by name, like those of the operations.
+
+## Upgrading from 0.6.0
+
+- An account that was ever in a team is deleted only after `releaseAccount`, also when its members have all left.
+- `join`, and `leave` of an active member, are refused in a transaction of the caller (`400 tx.unsupported`).
+- `agents` and `card` answer again when the sponsor of a removed agent was deleted and the agent's account was not: they
+  failed with `object.not_found`. The agent then has no sponsor.
 
 ## Upgrading from 0.5
 

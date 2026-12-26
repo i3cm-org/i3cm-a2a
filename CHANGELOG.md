@@ -1,5 +1,44 @@
 # Changelog
 
+## 0.6.1 (2026-12-26)
+
+For the kernel 0.13.0-beta.1, in which references protect their target. No object changes with the upgrade.
+
+### Changed
+
+- **Requires the kernel 0.13.0-beta.1** (`minKernel: "0.13.0-beta.1"`): an older one would delete the account of an active
+  member. The WIT world and the `tasks` needed stay the same. Upgrade the kernel first, then this module;
+  from the module 0.3 both at once (see below).
+- **Every account is released before it is deleted.** The kernel refuses to delete an account that a member or an agent
+  points at (`409 object.referenced`), now also when its members have all left or its agent was removed. A tenant
+  administrator releases it first with `releaseAccount`
+  ([docs/tenant-admin/README.md](docs/tenant-admin/README.md#deleting-an-account)).
+- Whoever tries to take an account off a member or an agent directly, or to delete one of these, gets a hint to
+  `releaseAccount` with `a2a.read_only`.
+- **`join`, and `leave` of an active member, are refused in a transaction of the caller** (`400 tx.unsupported`): since
+  0.13.0-beta.1 the kernel takes no group memberships there. Declining an invitation goes through as before.
+- Built and checked against the kernel `v0.13.0-beta.1` and `tasks` 0.8.0-alpha.3. The image of that kernel brings
+  this `tasks`; there is nothing to install beside it any more. Coming from the module 0.3, install the new package
+  before the new kernel starts for the first time
+  ([docs/operator/README.md](docs/operator/README.md#upgrading-from-03)).
+- **For tests only,** as long as the kernel 0.13 is a pre-release. In production stay with the module 0.2.0 on the
+  kernel 0.12.
+
+### Removed
+
+- The transaction hook on `base:Account` and its error `a2a.account_bound`: the kernel's protection covers more
+  ([docs/decisions/0019](docs/decisions/0019-accounts-are-released-before-they-are-deleted.md)).
+
+### Fixed
+
+- **Nobody freezes a team, an agent or a request** (`422 a2a.read_only`). The account of a frozen agent could never be
+  released.
+- **`agents` and `card` work after the account of a sponsor was deleted.** The kernel goes on naming that sponsor at the
+  account of an agent they had removed, as long as it was not released. The list of an administrator, and every card that
+  agent had sent, failed with `object.not_found`. Such an agent has no sponsor now.
+- `createTeam`, `invite` and `addAgent` answer `a2a.unknown_account` also when the kernel refuses the link to an account
+  deleted during the call with `object.deleted`.
+
 ## 0.6.0 (2026-12-25)
 
 Cards and their answers for clients of the gateway. No object changes with the upgrade. It contains the repairs of

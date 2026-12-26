@@ -17,7 +17,7 @@ Usage:
   transition.py parted BASE_URL TENANT_JSON STATE_JSON    stock with the module 0.4, on kernel 0.13
   transition.py release BASE_URL TENANT_JSON STATE_JSON   that stock on 0.6
   transition.py sponsored BASE_URL TENANT_JSON STATE_JSON stock with the module 0.5.1, on kernel 0.13
-  transition.py reading BASE_URL TENANT_JSON STATE_JSON   that stock on 0.6.0
+  transition.py reading BASE_URL TENANT_JSON STATE_JSON   that stock on 0.6
 
 `prepare` writes STATE_JSON: accounts with their tokens, the objects, and what each account
 reads. `verify` reads the same objects again with the same tokens. `stock`, `agents`, `parted` and `sponsored` write the objects as
@@ -618,9 +618,9 @@ if MODE == "cards":
     token = lambda login: st["accounts"][login]["token"]
     detach = [{"op": "detach", "id": st["delivery"], "type": "tasks:Task"}]
     # since 0.7.0-alpha.12 `tasks` lets only whoever may write the whole object take its task off; since
-    # 0.8.0-alpha.2 it says so also to a worker, who reads nothing else of a delivery (before: object.not_found)
+    # 0.8.0-alpha.3 a worker holds `delete` on tasks only in the rooms of `tasks`, so the kernel refuses it before (rights.denied)
     s, r = call("POST", "/v1/orders", token("wes"), {"ops": detach})
-    ok(s >= 400 and r.get("error_id") == "tasks.part_reserved", "case 96: a worker does not take the task of 0.3 off the delivery (tasks.part_reserved)", r)
+    ok(s >= 400 and r.get("error_id") == "rights.denied", "case 96: a worker does not take the task of 0.3 off the delivery (rights.denied)", r)
     s, r = call("POST", "/v1/orders", ADMIN, {"ops": detach})
     ok(s == 200, "case 96: an administrator does", r)
     s, r = op(token("pat"), "requests", {"state": "open"})

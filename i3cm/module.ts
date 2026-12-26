@@ -1,6 +1,6 @@
 import type { ProfileDef, OperationDef, HookDef, CarrierDef, FilterDef, PageDef } from "@i3cm/lib";
 
-export const module = { name: "a2a", requires: ["base", "tasks"], version: "0.6.0", minKernel: "0.13.0-alpha.3" };
+export const module = { name: "a2a", requires: ["base", "tasks"], version: "0.6.1", minKernel: "0.13.0-beta.1" };
 
 /** The module's own rooms. Below `a2a` the module's carrier creates, at run time, one room per team
  * and below each team room one room per member (its mailbox); below `a2a/agents` one room per agent,
@@ -119,8 +119,8 @@ export const operations: OperationDef[] = [
 
 /** `inbox`: deliveries not yet handled. Subscribers get events only for deliveries they may read,
  * that is those in their own mailboxes: `GET /v1/filters/a2a:inbox/events`. `decisions`: requests
- * the sponsor decided, for the agent that waits. `unbound` and `released` serve the module itself: members
- * that have not left and agents, both without an account. Only a named filter may ask for a reference that
+ * the sponsor decided, for the agent that waits. `released` serves the module itself: agents without an
+ * account. `unbound` serves administrators: members that have not left and have none. Only a named filter may ask for a reference that
  * is not there; everybody sees through them what they read anyway. */
 export const filters: Record<string, FilterDef> = {
   inbox: { type: "a2a:Delivery", where: "state = 'open'" },
@@ -144,19 +144,21 @@ export const pages: PageDef[] = [
  * updates and texts are refused by the kernel itself; its deletion is not, because the kernel deletes
  * a frozen object as a whole. Nobody else attaches a type to an
  * agent or a request or takes one off, whichever module it belongs to; a decision stands, also for
- * the carrier. Nor does anybody attach anything to a delivery or freeze a delivery or a member: a
- * card could not be answered any more. What another module put on the delivery of an ordinary message
+ * the carrier. Nor does anybody attach anything to a delivery, or freeze a delivery or a member: a
+ * card could not be answered any more. Nobody freezes a team, an agent or a request either: a frozen agent
+ * would keep its account for good, and yet not protect it. What another module put on the delivery of an ordinary message
  * before may be taken off. What `tasks` itself keeps at a task, its mark `tasks:Open`, passes. The task
  * of a request or a card stays open to others at its own attributes and ends: the escalation of the
  * tasks module writes there. Placing, removing and moving run no hook (see the documentation).
  *
  * `check` runs at the end of every order that changed such an object, whoever wrote it, and
- * refuses the whole order when the objects do not fit together. At an account it runs when somebody deletes
- * one: a member that has not left keeps its account. */
+ * refuses the whole order when the objects do not fit together. That nobody deletes an account a member or an
+ * agent still points at is the kernel's own rule (`object.referenced`). */
 export const hooks: HookDef[] = [
   { type: "a2a:Team", on: "create", phase: "before", op: "guard" },
   { type: "a2a:Team", on: "update", phase: "before", op: "guard" },
   { type: "a2a:Team", on: "delete", phase: "before", op: "guard" },
+  { type: "a2a:Team", on: "freeze", phase: "before", op: "guard" },
   { type: "a2a:Member", on: "create", phase: "before", op: "guard" },
   { type: "a2a:Member", on: "update", phase: "before", op: "guard" },
   { type: "a2a:Member", on: "delete", phase: "before", op: "guard" },
@@ -220,6 +222,7 @@ export const hooks: HookDef[] = [
   { type: "a2a:Agent", on: "delete", phase: "before", op: "guard" },
   { type: "a2a:Agent", on: "attach", phase: "before", op: "guard" },
   { type: "a2a:Agent", on: "detach", phase: "before", op: "guard" },
+  { type: "a2a:Agent", on: "freeze", phase: "before", op: "guard" },
   { type: "a2a:Agent", on: "link", end: "member", phase: "before", op: "guard" },
   { type: "a2a:Agent", on: "unlink", end: "member", phase: "before", op: "guard" },
   { type: "a2a:Agent", on: "link", end: "account", phase: "before", op: "guard" },
@@ -229,6 +232,7 @@ export const hooks: HookDef[] = [
   { type: "a2a:RightsRequest", on: "delete", phase: "before", op: "guard" },
   { type: "a2a:RightsRequest", on: "attach", phase: "before", op: "guard" },
   { type: "a2a:RightsRequest", on: "detach", phase: "before", op: "guard" },
+  { type: "a2a:RightsRequest", on: "freeze", phase: "before", op: "guard" },
   { type: "a2a:RightsRequest", on: "link", end: "agent", phase: "before", op: "guard" },
   { type: "a2a:RightsRequest", on: "unlink", end: "agent", phase: "before", op: "guard" },
   { type: "a2a:Decision", on: "create", phase: "before", op: "guard" },
@@ -240,6 +244,5 @@ export const hooks: HookDef[] = [
   { type: "a2a:Message", on: ["create"], phase: "transaction", op: "check" },
   { type: "a2a:Answer", on: ["create"], phase: "transaction", op: "check" },
   { type: "a2a:Delivery", on: ["attach", "detach"], phase: "transaction", op: "check" },
-  { type: "base:Account", on: ["delete"], phase: "transaction", op: "check" },
   { on: "upgrade", op: "migrate" },
 ];

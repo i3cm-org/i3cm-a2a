@@ -45,7 +45,7 @@
 # from-0.5 (case 112): a tenant that runs the module 0.5.1 on kernel 0.13 with tasks 0.8.0-alpha.1, with two removed
 # agents, whose sponsors are one who left and one who is still there.
 # 1. the stock with the module 0.5.1 (test/transition.py sponsored; needs OUT/prev5 of prebuild.sh);
-# 2. the module 0.6.0 on the same kernel: nothing of the stock has changed, and what each sponsor still reads of
+# 2. the module 0.6 on the same kernel: nothing of the stock has changed, and what each sponsor still reads of
 #    the agents ends with a release and by leaving (test/transition.py reading).
 #
 # Each run needs a database of its own. Needs python3, curl and, for direct and interrupted, psql (see

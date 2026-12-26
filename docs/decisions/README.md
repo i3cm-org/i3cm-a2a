@@ -33,5 +33,5 @@ New records start from [the template](0000-template.md).
 | [0016](0016-the-sponsor-reads-along.md) | The sponsor reads the agent's mail, and the team can see that | accepted, built in 0.3.0; leaving ends all reading along since 0.5.0 ([0019](0019-accounts-are-released-before-they-are-deleted.md)) |
 | [0017](0017-a-request-is-a-task-until-decided.md) | A request is a task until it is decided, and orders are checked at their end | accepted, built in 0.3.0 |
 | [0018](0018-a-card-is-a-message-and-a-task.md) | A card is a message, and a task while a question is open | accepted, built in 0.4.0 |
-| [0019](0019-accounts-are-released-before-they-are-deleted.md) | An account is released before it is deleted; names and mail stay | accepted, built in 0.5.0 |
+| [0019](0019-accounts-are-released-before-they-are-deleted.md) | An account is released before it is deleted; names and mail stay | accepted, built in 0.5.0; the kernel protects the account since 0.6.1 |
 | [0020](0020-the-gateway-says-when-a-person-wrote.md) | The gateway says when a person wrote, and only a checked field counts | accepted, built in 0.6.0 |

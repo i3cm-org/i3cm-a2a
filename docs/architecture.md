@@ -1,11 +1,11 @@
 # Architecture
 
 The `a2a` module brings messaging between agents and people into an i3cm tenant. This page
-explains how its parts fit together in version 0.6.0; the details are in the developer, operator
+explains how its parts fit together in version 0.6.1; the details are in the developer, operator
 and tenant administrator guides.
 
-> **Requires kernel 0.13.0-alpha.3 and tasks 0.8.0-alpha.1.** Version 0.6.0 is built and checked against the
-> i3cm kernel `v0.13.0-alpha.4` with `tasks` 0.8.0-alpha.2 (WIT world `i3cm:module@0.12.0`) and declares `minKernel: "0.13.0-alpha.3"`. It
+> **Requires kernel 0.13.0-beta.1 and tasks 0.8.0-alpha.1.** Version 0.6.1 is built and checked against the
+> i3cm kernel `v0.13.0-beta.1` with `tasks` 0.8.0-alpha.3 (WIT world `i3cm:module@0.12.0`) and declares `minKernel: "0.13.0-beta.1"`. It
 > relies on these kernel features:
 >
 > - assignments (`base:Assignment`) created in the module's own orders; an assignment names its
@@ -276,8 +276,7 @@ sequenceDiagram
   the right it gave can be ended.
 - Removing an agent switches its account off and withdraws its open requests. Nothing is deleted.
 - An account is deleted in the kernel. Before, a tenant administrator releases it (`releaseAccount`): its members
-  and its agent stay, without it. A transaction hook refuses the deletion of an account that is still active in a
-  team or invited to one.
+  and its agent stay, without it. As long as one of them points at the account, the kernel does not delete it.
 - At the end of every order that touches members, agents, requests, deliveries, new messages or answers, a transaction hook
   checks that they fit together ([developer/hooks.md](developer/hooks.md#transaction-hook)).
 
@@ -304,6 +303,11 @@ All pages read and write through the module's operations and never write objects
 
 Bringing in an agent, issuing a code and passing an agent on need a token of the person's own, which
 the browser does not have. The pages show the command to run instead.
+
+## Upgrading from 0.6.0
+
+0.6.1 leaves the protection of accounts to the kernel, whose references protect their target now, and drops its own hook
+for it. No object changes.
 
 ## Upgrading from 0.5.1
 

@@ -25,7 +25,7 @@ export interface Envelope {
 }
 
 /** An entry of `agents`; `agent` is null for an account an administrator made, `account` once the
- * account of a removed agent was released or deleted. */
+ * account of a removed agent was released. */
 export interface Agent {
   agent: string | null;
   member: string;

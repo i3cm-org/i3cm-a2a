@@ -1,5 +1,5 @@
-"""Releasing and deleting accounts, against a running kernel: cases 98 to 107, 109 to 111, 113 and 114 (test/CASES.md) as far as a
-kernel is needed (what must be forced, such as a link the kernel ends past every hook, runs in the logic
+"""Releasing and deleting accounts, against a running kernel: cases 98 to 107, 109 to 111 and 113 to 117 (test/CASES.md) as far as a
+kernel is needed (what must be forced, such as a member that lost its account, runs in the logic
 tests).
 
 Usage: release.py BASE_URL TENANT_JSON
@@ -209,6 +209,23 @@ def delete(oid, token=ADMIN):
     return call("DELETE", f"/v1/objects/{oid}", token)
 
 
+def protected(acc, what, *holders):
+    """The kernel does not delete the account, and says which objects of the tenant point at it."""
+    r = refused(delete(acc), "object.referenced", what, total=len(holders), more_hidden=False)
+    named = sorted((b["object"], b["type"], b["field"], b["target"]) for b in r["params"]["blockers"])
+    ok(named == sorted((oid, t, field, acc) for oid, t, field in holders), f"{what}: the refusal names what points at it", r)
+    return r
+
+
+def cleared(acc, what, off=True):
+    """The way an administrator deletes the account of somebody who left: switched off, released, deleted."""
+    if off:
+        switch(acc)
+    released(acc, f"{what}: the account is released")
+    s, r = delete(acc)
+    ok(s == 200, f"{what}: and deleted", r)
+
+
 def held(acc):
     """The profiles of the module the account holds."""
     return sorted(a["profile"] for a in assignments(acc) if a["profile"].startswith("a2a:"))
@@ -285,6 +302,34 @@ def sees(oid, token):
 
 wish = denied(checker, KAY)
 
+# --- case 115: nothing of the module is cloned, by nobody
+silent = done(checker["token"], "send", {"member": checker["member"], "to": ["dan"], "subject": "s", "body": "b",
+                                         "attachments": [{"name": "the card", "message_id": asked}]}, "case 115: a message with an attachment")["message_id"]
+again = done(checker["token"], "sendCard", {"member": checker["member"], **question("dan", key="Q-2")}, "case 115: a second card")["message_id"]
+reply = done(DAN, "answer", {"card": again, "answers": [{"question": "1", "choice": "yes"}]}, "case 115: which dan answers")["message_id"]
+s, r = order(ADMIN, [{"op": "attach", "id": dan, "type": "tasks:Task", "values": {"subject": "of somebody else", "status": "open"}},
+                     {"op": "link", "reference": "tasks:Task.assignees", "from": dan, "to": dan_acc}])
+ok(s == 200, "case 115: a member carries the task of another module", r)
+things = {"a2a:Team": team, "a2a:Member": dan, "a2a:Message": silent, "a2a:Card": asked, "a2a:CardQuestion": ends(asked, "questions")[0],
+          "a2a:Answer": ends(reply, "answers")[0], "a2a:Delivery": ends(asked, "deliveries")[0], "a2a:Attachment": ends(silent, "attachments")[0],
+          "a2a:Agent": checker["agent"], "a2a:RightsRequest": wish}
+before = versions(things.values())
+for what, oid in things.items():
+    ok(what in types_of(oid), f"case 115: there is a {what}")
+    for room in ({}, {"room": root}):
+        r = refused(order(ADMIN, [{"op": "clone", "id": oid, "ref": "c", **room}]), "object.no_clone", f"case 115: an administrator clones no {what}", id=oid)
+        ok(r["params"].get("type", "").startswith("a2a:"), "case 115: because of a type of the module", r)
+refused(order(SUE, [{"op": "clone", "id": asked, "ref": "c", "room": root}]), "object.not_found", "case 115: who does not read a card learns nothing of it")
+refused(order(DAN, [{"op": "clone", "id": asked, "ref": "c", "room": root}]), "object.no_clone", "case 115: nor does its reader clone it")
+ok(versions(things.values()) == before, "case 115: nothing was written")
+s, r = order(ADMIN, [{"op": "unlink", "id": dan, "end": "assignees", "target": dan_acc}, {"op": "detach", "id": dan, "type": "tasks:Task"}])
+ok(s == 200, "case 115: the task is taken off again", r)
+
+# --- case 117: nobody freezes what must let go of an account
+for what, oid in (("a team", team), ("an agent", checker["agent"]), ("a member", checker["member"]), ("a decided request", wish)):
+    refused(order(ADMIN, [{"op": "freeze", "id": oid}]), "a2a.read_only", f"case 117: an administrator does not freeze {what}")
+    ok(not read(oid)["frozen"], f"case 117: {what} stays as it is")
+
 # --- case 98: the account of a removed agent
 refused(release(checker["account"]), "a2a.account_active", "case 98: an account that is switched on is not released")
 switch(checker["account"])
@@ -313,7 +358,7 @@ ok(e["released"] is True and e["removed"] is True and e["account"] is None and e
 r = done(DAN, "peers", {"member": dan}, "case 98: peers runs")
 ok(sorted(x["name"] for x in r["entries"]) == ["kay", "sue"], "case 98: and names those that have not left", r)
 r = done(DAN, "inbox", {"member": dan}, "case 98: dan reads the inbox")
-ok([x["sender_name"] for x in r["entries"]] == ["checker"], "case 98: with the name of the agent", r)
+ok([x["sender_name"] for x in r["entries"]] == ["checker"] * 3, "case 98: with the name of the agent at all it sent", r)
 
 # --- case 99: the last sponsor of a released agent
 e = listed(KAY)[0].get(checker["agent"])
@@ -394,33 +439,39 @@ switch(sue_acc, False)
 switch(helper["account"], False)
 
 # --- case 103: deleting without releasing
-BOUND = "this account is a member of a team, or invited to one"
-WAYS_OUT = ("Switch the account off instead of deleting it, or switch it off, let a tenant administrator release it "
-            "with a2a:releaseAccount, and then delete it.")
 x_acc, X = person("xeno")
 y_acc, Y = person("yuri")
 xeno = bring("xeno", X)
 invited = done(KAY, "invite", {"member": kay, "name": "yuri", "mission": "m", "account": "yuri"}, "yuri is invited")["member"]
-for acc, what in ((x_acc, "a member"), (y_acc, "somebody invited"), (helper["account"], "an agent")):
-    s, r = delete(acc)
-    ok(s == 409 and r["error_id"] == "a2a.account_bound", f"case 103: the account of {what} is not deleted (409 a2a.account_bound)", {"status": s, "answer": r})
-    ok(r["description"] == BOUND and r["hint"] == WAYS_OUT, "case 103: the refusal arrives whole and names both ways out", r)
-    # the kernel adds the hook; the module gives no params
-    ok(r["params"] == {"hook": "a2a:check"} and "Offers" not in json.dumps(r), "case 103: and nobody", r)
+MEMBER, AGENT = ("a2a:Member", "account"), ("a2a:Agent", "account")
+bound = ((x_acc, "a member", [(xeno, *MEMBER)]), (y_acc, "somebody invited", [(invited, *MEMBER)]),
+         (helper["account"], "an agent", [(helper["member"], *MEMBER), (helper["agent"], *AGENT)]))
+for acc, what, holders in bound:
+    r = protected(acc, f"case 103: the account of {what} is not deleted", *holders)
+    s, d = call("DELETE", f"/v1/objects/{acc}?dry_run=true", ADMIN)
+    ok(s == 409 and d["error_id"] == "object.referenced" and d["params"] == r["params"], "case 103: a dry run says the same", d)
+    s, b = call("GET", f"/v1/objects/{acc}/blockers", ADMIN)
+    ok(s == 200 and b["blockers"] == r["params"]["blockers"] and b["total"] == len(holders), "case 103: and so does the list of what is in the way", b)
     s, r = delete(acc, X if acc != x_acc else Y)
-    ok(s >= 400 and not r["error_id"].startswith("a2a."), f"case 103: who may not delete it learns nothing of the team ({r['error_id']})", r)
+    ok(s >= 400 and r["error_id"] != "object.referenced" and not r["error_id"].startswith("a2a.") and "blockers" not in json.dumps(r),
+       f"case 103: who may not delete it learns nothing of the team ({r['error_id']})", r)
 ok([ends(m, "account") for m in (xeno, invited, helper["member"], helper["agent"])] == [[x_acc], [y_acc], [helper["account"]], [helper["account"]]],
    "case 103: every member kept its account")
 for acc, m in ((x_acc, xeno), (helper["account"], helper["member"]), (helper["account"], helper["agent"])):
-    refused(order(ADMIN, [{"op": "unlink", "id": m, "end": "account"}]), "a2a.read_only", "case 103: an administrator does not take it off either")
+    r = refused(order(ADMIN, [{"op": "unlink", "id": m, "end": "account"}]), "a2a.read_only", "case 103: an administrator does not take it off either")
+    ok("a2a:releaseAccount" in r["hint"], "case 103: and learns how it is done", r)
+    r = refused(delete(m), "a2a.read_only", "case 103: nor deletes what points at it")
+    ok("a2a:releaseAccount" in r["hint"], "case 103: with the same hint", r)
 done(X, "leave", {"member": xeno}, "xeno leaves")
 r = refused(call("DELETE", f"/v1/objects/{x_acc}/types/base:PersonAccount", ADMIN), "integrity.violated", "case 103: nor does the account stop being one")
 ok("reference.type_lost" in json.dumps(r) and ends(xeno, "account") == [x_acc], "case 103: the member keeps it", r)
-s, r = delete(x_acc)
-ok(s == 200 and ends(xeno, "account") == [], "case 103: the account of somebody who left is deleted, and the member stays", r)
+protected(x_acc, "case 103: the account of somebody who left is not deleted before it is released", (xeno, *MEMBER))
+cleared(x_acc, "case 103")
+ok(ends(xeno, "account") == [] and state_of(xeno) == "left", "case 103: the member stays")
 done(SUE, "removeAgent", {"agent": helper["agent"]}, "sue removes the agent")
-s, r = delete(helper["account"])
-ok(s == 200 and ends(helper["agent"], "account") == [], "case 103: that of a removed agent as well", r)
+protected(helper["account"], "case 103: nor that of a removed agent", (helper["member"], *MEMBER), (helper["agent"], *AGENT))
+cleared(helper["account"], "case 103", off=False)
+ok(ends(helper["agent"], "account") == [], "case 103: the agent stays")
 ok(listed(SUE)[0][helper["agent"]]["released"] is True, "case 103: which reads as released")
 done(KAY, "peers", {"member": kay}, "case 103: peers runs")
 nobody_acc, _ = person("nobody")
@@ -452,6 +503,11 @@ switch(fay_acc)
 before = versions([delivery])
 released(fay_acc, "case 106: fay's account is released")
 ok(ends(delivery, "escalateTo") == [fay_acc] and versions(before) == before, "case 106: the task of the other card is left alone")
+protected(fay_acc, "case 106: which goes on protecting the account", (delivery, "tasks:Task", "escalateTo"))
+s, r = order(ADMIN, [{"op": "unlink", "id": delivery, "end": "escalateTo"}])
+ok(s == 200, "case 106: an administrator ends that at the task", r)
+s, r = delete(fay_acc)
+ok(s == 200, "case 106: and the account is deleted", r)
 
 # --- case 109: releasing somebody who has not left
 eli_acc, ELI = person("eli")
@@ -497,20 +553,33 @@ ok("a2a:sponsor" not in held(max_acc) and not any(sees(m, MAX) for m in mates), 
 gil_acc, GIL = person("gil")
 gil = bring("gil", GIL)
 done(GIL, "leave", {"member": gil}, "gil leaves")
-s, r = delete(gil_acc)
-ok(s == 200, "the account is deleted", r)
+cleared(gil_acc, "case 114")
 refused(op(KAY, "addAgent", {"member": kay, "name": "gil"}), "a2a.name_taken", "case 114: no agent gets the name of the member in this team")
 refused(op(KAY, "addAgent", {"member": kay, "name": "checker"}), "a2a.name_taken", "case 114: nor that of an agent whose account is deleted")
 for name in ("gil", "checker"):
     x = agent_of(KAY, second, name)
     ok(types_of(x["member"])["a2a:Member"]["name"] == name, f"case 114: in another team an agent is called {name}", x)
     done(KAY, "removeAgent", {"agent": x["agent"]}, "it is removed")
-    s, r = delete(x["account"])
-    ok(s == 200, "and its account deleted", r)
+    cleared(x["account"], "case 114", off=False)
 gil_acc, GIL = person("gil")
 r = done(ADMIN, "createTeam", {"name": "Gil", "memberName": "gil", "account": "gil"}, "case 114: a team is started for a new account with the login of the deleted one")
 ok(ends(r["member"], "account") == [gil_acc] and ends(gil, "account") == [], "case 114: which gets the member, and the old one stays without", r)
 done(GIL, "join", {"member": r["member"]}, "case 114: and joins")
+
+# --- case 116: a removed agent outlives the account of its sponsor
+pia_acc, PIA = person("pia")
+assign("a2a:agentHost", pia_acc, a2a_room)
+pia = bring("pia", PIA)
+orphan = agent_of(PIA, pia, "orphan")
+waiting = done(orphan["token"], "sendCard", {"member": orphan["member"], **question("dan-2")}, "her agent asks dan")["message_id"]
+done(PIA, "removeAgent", {"agent": orphan["agent"]}, "pia removes the agent")
+done(PIA, "leave", {"member": pia}, "pia leaves")
+cleared(pia_acc, "case 116")
+e = listed(ADMIN)[0][orphan["agent"]]
+ok(e["sponsor"] is None and e["released"] is False and e["may"]["releaseAccount"] is True, "case 116: an administrator still finds the agent, without a sponsor", e)
+r = done(DAN, "card", {"id": waiting}, "case 116: dan reads its card")
+ok(r["sponsor_reads"] == {"none": True}, "case 116: which nobody reads along with", r)
+cleared(orphan["account"], "case 116: its own account too", off=False)
 
 
 # --- case 113: operations in a transaction of the caller
@@ -542,7 +611,7 @@ for way, state in (("rollback", "rolledBack"), ("end", "committed")):
             ok(arrived() - before == {sent} and read(sent)["frozen"], "case 113: made valid, it has arrived and is frozen")
 r = done(KAY, "answer", {"card": sent, "answers": [{"question": "1", "choice": "yes"}]}, "case 113: kay answers that card")
 ok(r["state"] == "answered", "case 113: which is dealt with", r)
-# what makes or ends rooms or rights needs an order of its own: the kernel holds none of them back
+# what makes or ends rooms, rights or memberships needs an order of its own: the kernel holds none of them back
 tx = begun(KAY)
 _, TOM = person("tom")
 s, r = op(KAY, f"invite?transaction={tx}", {"member": kay, "name": "tom", "mission": "m", "account": "tom"})
@@ -565,13 +634,18 @@ ok(s == 200 and r["state"] == "aborted" and state_of(una) == "active" and held(u
 done(UNA, "leave", {"member": una}, "case 113: without one una leaves")
 _, VIC = person("vic")
 vic = bring("vic", VIC)
-for who, token, m, was in (("an invitation is declined", TOM, tom, "invited"), ("a member without such rights leaves", VIC, vic, "active")):
+for name, token, m, was in (("join", TOM, tom, "invited"), ("leave", VIC, vic, "active")):
     tx = begun(token)
-    s, r = op(token, f"leave?transaction={tx}", {"member": m})
-    ok(s == 200 and state_of(m) == was, f"case 113: {who} in a transaction, which nobody sees yet", r)
-    s, r = call("POST", f"/v1/transactions/{tx}/end", token, {})
-    ok(s == 200 and state_of(m) == "left", "case 113: until it ends", r)
-ok(not sees(team, VIC), "case 113: and who left reads the team no more")
+    s, r = op(token, f"{name}?transaction={tx}", {"member": m})
+    ok(s == 400 and r["error_id"] == "tx.unsupported", f"case 113: {name} writes a membership and is refused as well (tx.unsupported)", {"status": s, "answer": r})
+    s, r = call("GET", f"/v1/transactions/{tx}", token)
+    ok(s == 200 and r["state"] == "aborted" and state_of(m) == was, f"case 113: which aborts it, and the member is still {was}", r)
+ok(sees(team, VIC) and not sees(team, TOM), "case 113: nobody gained or lost the team")
+tx = begun(TOM)
+s, r = op(TOM, f"leave?transaction={tx}", {"member": tom})
+ok(s == 200 and state_of(tom) == "invited", "case 113: an invitation is declined in a transaction, which nobody sees yet", r)
+s, r = call("POST", f"/v1/transactions/{tx}/end", TOM, {})
+ok(s == 200 and state_of(tom) == "left", "case 113: until it ends", r)
 
 # --- calls at the same moment
 seen = {}
@@ -616,7 +690,8 @@ def deleted_and_invited(i, starts):
             by = f"{'deleting' if r is a[1] else 'inviting'}: {r.get('error_id')}"
             seen[by] = seen.get(by, 0) + 1
     ok((a[0] == 200) != (b[0] == 200), "case 104: of deleting and inviting one succeeds", [a, b])
-    ok(b[0] == 200 or b[1].get("error_id") != "object.not_found", "case 104: who invites learns that the account is gone, not that an object is missing", b)
+    ok(a[0] == 200 or a[1].get("error_id") == "object.referenced", "case 104: who deletes learns that something points at the account", a)
+    ok(b[0] == 200 or b[1].get("error_id") not in ("object.not_found", "object.deleted"), "case 104: who invites learns that the account is gone, not that an object is missing", b)
     if b[0] == 200:
         ok(ends(b[1]["member"], "account") == [acc], "case 104: the new member has its account", b)
         done(token, "leave", {"member": b[1]["member"]}, "case 104: it declines, so that the team does not fill up")
@@ -645,7 +720,7 @@ def released_and_invited(i):
     if new in [m["member"] for m in a[1]["members"]]:
         ok(state_of(new) == "left" and ends(new, "account") == [], "case 105: an invitation that came first ends as well", a)
     else:
-        refused(delete(acc), "a2a.account_bound", "case 105: the account is a member again")
+        protected(acc, "case 105: the account is a member again", (new, *MEMBER))
         ok(ends(new, "account") == [acc], "case 105: the new member has its account", b)
         switch(acc, False)
         done(token, "leave", {"member": new}, "case 105: it declines")
@@ -653,8 +728,9 @@ def released_and_invited(i):
 
 def released_and_deleted(i):
     acc, old, _ = parted(f"d{i}")
-    a, b = both(105, ("a2a.changed", "a2a.unknown_account", "order.retry"), lambda: later(i, lambda: release(acc)), lambda: delete(acc))
-    ok(a[0] == 200 or b[0] == 200, "case 105: of releasing and deleting at least one succeeds", [a, b])
+    # the kernel deletes the account only when the release is through, so the release always finds it
+    a, b = both(105, ("object.referenced",), lambda: later(i, lambda: release(acc)), lambda: delete(acc))
+    ok(a[0] == 200, "case 105: the release succeeds", [a, b])
     if b[0] != 200:
         s, b = delete(acc)
         ok(s == 200, "case 105: deleting again", b)
@@ -708,8 +784,7 @@ def request_and_removal(i):
     a, b = both(107, ("a2a.changed", "a2a.agent_removed", "a2a.unknown_agent", "a2a.not_allowed", "a2a.left"),
                 lambda: op(x["token"], "requestRights", {"profile": "tasks:reader", "roomId": root}), lambda: op(KAY, "removeAgent", {"agent": x["agent"]}))
     done(KAY, "removeAgent", {"agent": x["agent"]}, "case 107: removed again")
-    s, r = delete(x["account"])
-    ok(s == 200, "case 107: its account is deleted, so that the next one fits the limit", r)
+    cleared(x["account"], "case 107: so that the next one fits the limit", off=False)
 
 
 def transfer_and_leaving(i):
