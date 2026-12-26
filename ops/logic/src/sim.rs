@@ -88,6 +88,8 @@ pub struct World {
     pub admins: BTreeSet<String>,
     /// Accounts that may write every account, but no type another module attached to one.
     pub account_writers: BTreeSet<String>,
+    /// Accounts the running order deleted, which `get` goes on answering in it.
+    pub deleted_here: BTreeSet<String>,
     /// Accounts with the guardian role.
     pub guardians: BTreeSet<String>,
     /// The person who asked for the running operation, and whether through a browser session.
@@ -1364,10 +1366,13 @@ impl Host for Handle<'_> {
         self.me.clone()
     }
     fn get(&self, id: &str) -> Result<Value, String> {
-        self.w
-            .borrow()
-            .view(&self.me, id)
-            .ok_or_else(|| err("object.not_found"))
+        let w = self.w.borrow();
+        if w.deleted_here.contains(id) {
+            return Ok(
+                json!({ "id": id, "types": [{ "type": "base:PersonAccount" }], "deleted": true }),
+            );
+        }
+        w.view(&self.me, id).ok_or_else(|| err("object.not_found"))
     }
     fn query(&self, t: &str, filter: &Value) -> Result<Value, String> {
         let w = self.w.borrow();

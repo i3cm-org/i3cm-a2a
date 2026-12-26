@@ -106,7 +106,7 @@ The gateway 0.6.1 goes on working, nothing is new in 0.6.2.
 1. Upgrade the kernel to 0.13.0-beta.1 or later and follow its own upgrade notes. Install the module package 0.6.2
    together with it or after it, not before: the package does not load on an older kernel, while the module 0.6.0 goes on
    running on the new one. Restart. The module sync changes hooks; no object of your tenants changes. The image of the
-   kernel brings `tasks` 0.8.0-alpha.5 ([requirements](#requirements)); read its changelog.
+   kernel brings its own `tasks` ([requirements](#requirements)); read the changelog of that module.
 2. Upgrade the gateway to 0.6.2, before or after the module; nothing is new in it.
 3. Tell tenant administrators that every account that was ever in a team is released before it is deleted, also when its
    members have all left ([../tenant-admin/README.md](../tenant-admin/README.md#deleting-an-account)). Scripts and modules

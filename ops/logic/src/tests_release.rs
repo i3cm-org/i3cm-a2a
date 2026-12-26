@@ -154,6 +154,31 @@ fn an_agent_outlives_the_account_of_its_sponsor() {
 }
 
 #[test]
+fn an_account_the_running_order_deleted_is_gone() {
+    let h = hosted().joined();
+    let w = &h.c.w;
+    let gone = |id: &str| {
+        delete(w, &h.admin, id).unwrap();
+        w.borrow_mut().deleted_here.insert(id.to_string());
+    };
+    let dora = w.borrow_mut().person("dora");
+    gone(&dora);
+    let p = json!({ "member": h.c.m_alice, "account": dora, "name": "dora", "mission": "m" });
+    h.no(&h.c.alice, invite, p, "a2a.unknown_account");
+    // nor is it a sponsor any more
+    h.remove(&h.c.alice);
+    h.ok(&h.c.alice, leave, json!({ "member": h.c.m_alice }));
+    off(&h, &h.c.alice);
+    release(&h, &h.c.alice);
+    gone(&h.c.alice);
+    let e = h.ok(&h.admin, agents, json!({}))["entries"][0].clone();
+    assert_eq!(
+        (&e["agent"], &e["sponsor"]),
+        (&json!(h.agent), &Value::Null)
+    );
+}
+
+#[test]
 fn the_hook_keeps_members_and_agents_with_their_account() {
     let h = hosted().joined();
     let w = &h.c.w;

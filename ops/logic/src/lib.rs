@@ -611,7 +611,8 @@ fn found_team(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Value, Str
             // one answer for "no such account" and "not yours", so that the call reveals nothing
             let (id, obj) = account(sys, given).map_err(|_| not_allowed(given))?;
             // the caller's own login names the caller. The right counts at the account's own type: another
-            // module may have attached a type, such as a task, that the caller may not write
+            // module may have attached a type, such as a task, that the caller may not write. A login may
+            // name a drone, which is no account of either type
             if id != me
                 && !(is_account(&obj)
                     && caller.may(&id, &format!("write@{}", account_type(&obj)))?)
