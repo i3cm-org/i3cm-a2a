@@ -1060,6 +1060,27 @@ fn a_team_for_no_agent_or_person_account_is_not_allowed_like_an_unknown_one() {
 }
 
 #[test]
+fn a_task_at_an_account_does_not_stop_who_may_write_accounts() {
+    let mut world = World::new();
+    let (clerk, plain) = (world.person("clerk"), world.person("plain"));
+    for who in [&clerk, &plain] {
+        world.assign("a2a:founder", who);
+    }
+    world.account_writers.insert(clerk.clone());
+    for account in [world.agent("bot"), world.person("ann")] {
+        let types = &mut world.objs.get_mut(&account).unwrap().types;
+        types.push("tasks:Task".to_string());
+    }
+    let w = RefCell::new(world);
+    for login in ["bot", "ann"] {
+        let p = json!({ "name": login, "memberName": login, "account": login });
+        let e = run(&w, &plain, create_team, p.clone()).unwrap_err();
+        assert!(e.contains("a2a.not_allowed"), "{e}");
+        assert_eq!(run(&w, &clerk, create_team, p).unwrap()["state"], "invited");
+    }
+}
+
+#[test]
 fn agents_start_no_team_even_with_the_founder_profile() {
     let mut world = World::new();
     let bot = world.agent("bot");

@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.6.2 (2026-12-26)
+
+A small repair, checked against the kernel 0.13.0-beta.2. No object changes with the upgrade.
+
+### Fixed
+
+- **`createTeam` for another account asks for the right to write that account, not everything attached to it.** With a type
+  of another module at the account, such as a task, somebody who may write accounts but not that type was refused with
+  `a2a.not_allowed`. Tenant administrators were not affected.
+- An account that the running order has deleted counts as deleted, although the kernel goes on answering it there since
+  0.13.0-beta.2.
+
+### Changed
+
+- Built and checked against the kernel `v0.13.0-beta.2` and `tasks` 0.8.0-alpha.5, which its image brings. Required are
+  still the kernel 0.13.0-beta.1 and `tasks` 0.8.0-alpha.1 or later.
+- **For tests only,** as long as the kernel 0.13 is a pre-release. In production stay with the module 0.2.0 on the
+  kernel 0.12.
+
 ## 0.6.1 (2026-12-26)
 
 For the kernel 0.13.0-beta.1, in which references protect their target. No object changes with the upgrade.

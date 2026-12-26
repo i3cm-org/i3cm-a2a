@@ -509,6 +509,16 @@ ok(s == 200, "case 106: an administrator ends that at the task", r)
 s, r = delete(fay_acc)
 ok(s == 200, "case 106: and the account is deleted", r)
 
+# --- case 118: a team for an account that another module attached a task to. No profile of the kernel or of tasks
+# lets anybody write accounts and not tasks; for such a caller there is a unit test in ops/logic/src/tests_rooms.rs
+tess_acc, tim_acc = person("tess")[0], person("tim")[0]
+s, r = order(ADMIN, [{"op": "attach", "id": tess_acc, "type": "tasks:Task", "values": {"subject": "call her", "status": "open"}},
+                     {"op": "link", "reference": "tasks:Task.assignees", "from": tess_acc, "to": tim_acc}])
+ok(s == 200 and "tasks:Task" in types_of(tess_acc), "case 118: an account carries a task", r)
+start = {"name": "Tess", "memberName": "tess", "account": "tess"}
+refused(op(KAY, "createTeam", start), "a2a.not_allowed", "case 118: a founder starts no team for it")
+ok(done(ADMIN, "createTeam", start, "case 118: an administrator does")["state"] == "invited", "case 118: which invites the account")
+
 # --- case 109: releasing somebody who has not left
 eli_acc, ELI = person("eli")
 eli = bring("eli", ELI)

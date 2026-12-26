@@ -109,6 +109,7 @@ Numbers that are missing are not used by these tests; much of the rest is checke
 | 115 | Nobody clones an object of the module (`object.no_clone`), not even an administrator or when it also carries a part of another module; who does not read it learns nothing of it, and nothing is written. |
 | 116 | An agent that was removed outlives the account of its sponsor: an administrator still finds and releases it, and its cards are read, without a sponsor. |
 | 117 | An administrator freezes no team, member, agent or decided request, so that every account can be released. |
+| 118 | A team is started for an account that carries a task: by an administrator, and not by a founder without the right to write accounts. |
 
 ## The gateway (`gateway.py`)
 

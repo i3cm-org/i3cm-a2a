@@ -125,13 +125,14 @@ pub fn sponsor_of(sys: &dyn Host, agent: &Agent) -> Result<Option<String>, Strin
     }
 }
 
-/// The sponsor `account_info` names. The kernel goes on naming one whose account is deleted, and
-/// refuses every question about it: that is none.
+/// The sponsor `account_info` names. The kernel goes on naming one whose account is deleted, and refuses
+/// every question about it, or, in the order that deleted it, answers it as deleted: that is none.
 fn sponsor_in(sys: &dyn Host, info: &Value) -> Result<Option<String>, String> {
     let Some(sponsor) = param_str(info, "sponsor") else {
         return Ok(None);
     };
     match sys.get(sponsor) {
+        Ok(o) if crate::deleted(&o) => Ok(None),
         Ok(_) => Ok(Some(sponsor.to_string())),
         Err(e) if kernel_error_id(&e).as_deref() == Some("object.not_found") => Ok(None),
         Err(e) => Err(e),
