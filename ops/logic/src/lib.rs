@@ -442,7 +442,7 @@ fn account(sys: &dyn Host, given: &str) -> Result<(String, Value), String> {
     let found = if rules::looks_like_uuid(given) {
         sys.get(given)
             .ok()
-            .filter(is_account)
+            .filter(|o| is_account(o) && !deleted(o))
             .map(|o| (given.to_string(), o))
     } else if given.contains(['\'', '\\']) {
         None
@@ -475,10 +475,24 @@ fn account(sys: &dyn Host, given: &str) -> Result<(String, Value), String> {
     }
 }
 
+/// Whether the running order deleted the object: since 0.13.0-beta.2 the kernel goes on answering it there.
+fn deleted(obj: &Value) -> bool {
+    obj.get("deleted").and_then(Value::as_bool) == Some(true)
+}
+
 fn is_account(obj: &Value) -> bool {
     ["base:AgentAccount", "base:PersonAccount"]
         .iter()
         .any(|t| has_type(obj, t))
+}
+
+/// Which of the two an account is ([`is_account`]).
+fn account_type(obj: &Value) -> &'static str {
+    if has_type(obj, "base:AgentAccount") {
+        "base:AgentAccount"
+    } else {
+        "base:PersonAccount"
+    }
 }
 
 fn is_agent(obj: &Value) -> bool {
@@ -596,8 +610,12 @@ fn found_team(caller: &dyn Host, sys: &dyn Host, p: &Value) -> Result<Value, Str
         Some(given) => {
             // one answer for "no such account" and "not yours", so that the call reveals nothing
             let (id, obj) = account(sys, given).map_err(|_| not_allowed(given))?;
-            // the caller's own login names the caller
-            if id != me && !caller.may(&id, "write")? {
+            // the caller's own login names the caller. The right counts at the account's own type: another
+            // module may have attached a type, such as a task, that the caller may not write
+            if id != me
+                && !(is_account(&obj)
+                    && caller.may(&id, &format!("write@{}", account_type(&obj)))?)
+            {
                 return Err(not_allowed(given));
             }
             (id, obj)

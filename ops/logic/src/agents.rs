@@ -132,6 +132,7 @@ fn sponsor_in(sys: &dyn Host, info: &Value) -> Result<Option<String>, String> {
         return Ok(None);
     };
     match sys.get(sponsor) {
+        Ok(o) if crate::deleted(&o) => Ok(None),
         Ok(_) => Ok(Some(sponsor.to_string())),
         Err(e) if kernel_error_id(&e).as_deref() == Some("object.not_found") => Ok(None),
         Err(e) => Err(e),

@@ -86,6 +86,8 @@ pub struct World {
     pub refused: BTreeMap<String, String>,
     /// Accounts that may write every account (tenant administrators).
     pub admins: BTreeSet<String>,
+    /// Accounts that may write every account, but no type another module attached to one.
+    pub account_writers: BTreeSet<String>,
     /// Accounts with the guardian role.
     pub guardians: BTreeSet<String>,
     /// The person who asked for the running operation, and whether through a browser session.
@@ -1443,7 +1445,19 @@ impl Host for Handle<'_> {
             "create@a2a:Hosting" => id == w.a2a && w.holds(&self.me, "a2a:agentHost"),
             "create@base:GroupMembership" => id == w.root && w.admins.contains(&self.me),
             "read" => w.readable.contains(&(self.me.clone(), id.into())) || w.reads(&self.me, id),
-            "write" => w.admins.contains(&self.me) && w.objs.contains_key(id),
+            // for each type of the object, and for the one named
+            "write" => w.objs.get(id).is_some_and(|o| {
+                let account = |t: &String| is_account(t, "base:Account");
+                w.admins.contains(&self.me)
+                    || (w.account_writers.contains(&self.me) && o.types.iter().all(account))
+            }),
+            "write@base:AgentAccount" | "write@base:PersonAccount" => {
+                let named = art.trim_start_matches("write@");
+                w.objs
+                    .get(id)
+                    .is_some_and(|o| o.types.iter().any(|t| t == named))
+                    && (w.admins.contains(&self.me) || w.account_writers.contains(&self.me))
+            }
             // like the kernel, which takes no question about the right `grant`
             _ => return Err(err("module.bad_art")),
         })

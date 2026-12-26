@@ -6,7 +6,7 @@
 # Run it on a build host with git, curl, cargo (target wasm32-wasip2), node, npm and python3. It writes:
 #
 #   OUT/new/i3cm-server     the kernel at $KERNEL_REF (default: the commit of its tag
-#                           v0.13.0-beta.1)
+#                           v0.13.0-beta.2)
 #   OUT/new/i3cm            the program i3cm of that kernel
 #   OUT/new/catalog.json    the catalog of that kernel's types with the module tasks and this module
 #   OUT/new/typecat.json    "typecat check" of the same
@@ -14,7 +14,7 @@
 #   OUT/new/catalog-tasks-0.6.json
 #                           the same catalog with tasks 0.6.0, which the images up to 0.13.0-alpha.4 bundle
 #   OUT/a2a.wasm            this module's component
-#   OUT/tasks.wasm          the component of tasks 0.8.0-alpha.3, which that kernel's image bundles (the oldest this module works with is
+#   OUT/tasks.wasm          the component of tasks 0.8.0-alpha.5, which that kernel's image bundles (the oldest this module works with is
 #                           0.8.0-alpha.1)
 #   OUT/tasks-0.6.wasm      the component of tasks 0.6.0
 #   OUT/a2a-gateway         the gateway
@@ -55,7 +55,7 @@ set -eu
 
 here=$(cd "$(dirname "$0")/.." && pwd)
 out=${1:-$here/test/.work/prebuilt}
-ref=${KERNEL_REF:-b331ed393f59414ad431afbaf63e63691a972e31}
+ref=${KERNEL_REF:-dd0639037c6014cce94345495e660ac6baec34cb}
 mid_ref=${MID_KERNEL_REF:-114a680486b83d58c07979291dc8bb4e724f5611}
 old_ref=${OLD_KERNEL_REF:-18c3dc5dc4cad75951bb1e0b09d6408f28e33335}
 sa2a_ref=${SA2A_REF:-v0.1.1}
@@ -119,8 +119,8 @@ typecat_of() { # kernel checkout: installs what its type tool needs
 
 checkout https://github.com/i3cm-org/i3cm-base.git "$work/kernel" "$ref"
 checkout https://github.com/schlingensiepen/simple-a2a.git "$work/simple-a2a" "$sa2a_ref"
-package i3cm-tasks/releases/download/v0.8.0-alpha.3/tasks-0.8.0-alpha.3.tar.gz \
-  8ac35ffa7008070bb9ebfa6971aa59b7c1b97349b4658a9541a7354fbafe025e
+package i3cm-tasks/releases/download/v0.8.0-alpha.5/tasks-0.8.0-alpha.5.tar.gz \
+  2dd709f033cb72e38541da64996cb715d6dacf1c78ecf640a4c6bb896a6f2985
 tasks=$package
 package i3cm-tasks/releases/download/v0.8.0-alpha.1/tasks-0.8.0-alpha.1.tar.gz \
   a38512af2339568d29496038d4fa9569c7531e0040eedc3911ab0d8071331908

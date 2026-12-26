@@ -75,7 +75,8 @@ Declining an invitation with `leave` and a release that has nothing of this to e
   room). Assignments name their profile by name. If any step fails, nothing is written.
 - For the caller's own account the member is `active` at once and its account joins the team's
   group; for another account it is `invited` until that account calls `join`.
-- For another account the caller needs the right to write that account (a tenant administrator);
+- For another account the caller needs the right to write that account, at its type `base:AgentAccount` or
+  `base:PersonAccount` (a tenant administrator has it);
   otherwise `404 a2a.not_allowed`, the same for an unknown account and for one that is no agent
   or person account (a drone, the module's carrier).
 - An account the kernel may not give rights to (one delegated to an agent of a person) is refused
