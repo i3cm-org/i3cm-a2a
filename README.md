@@ -120,7 +120,7 @@ with the target `wasm32-wasip2`, node and npm, python3, curl and docker. With `P
 output of `test/prebuild.sh` from a build host, it compiles nothing and needs python3 and curl,
 and docker unless `DATABASE_URL` names an empty PostgreSQL database for the test.
 `test/transition.sh` builds a stock with an earlier version, moves it to 0.6 on the kernel
-`v0.13.0-alpha.4` and compares what every account reads before and after: from 0.1.0 on the kernel
+`v0.13.0-beta.1` and compares what every account reads before and after: from 0.1.0 on the kernel
 `v0.11.3` with `upgrade-012`, whose first run it cuts off; the same with that first run made by 0.2.0 on
 the kernel `v0.12.6`; from a finished 0.2.0; from 0.3.0; from 0.4.0; and from 0.5.1. For the last three `test/prebuild.sh` takes
 the packages from their releases, and checks them; for that of 0.3.0 the file `PREV_PACKAGE` and the
@@ -128,11 +128,11 @@ sum `PREV_SHA256` can stand in, and without that sum it is left out. `PARTS=new`
 `127.0.0.1` are configurable defaults. Details:
 [gateway/README.md](gateway/README.md#building-and-testing).
 
-The integration test and CI build the kernel at the commit of its tag `v0.13.0-alpha.4` by default, not a
+The integration test and CI build the kernel at the commit of its tag `v0.13.0-beta.1` by default, not a
 moving branch; `KERNEL_REF` names another.
 
 CI runs on every push: `.github/workflows/ci.yml` builds and checks the module (tests and clippy
-of `a2a-logic`, the catalog check of the kernel's type tool against `v0.13.0-alpha.4`),
+of `a2a-logic`, the catalog check of the kernel's type tool against `v0.13.0-beta.1`),
 `.github/workflows/gateway.yml` the gateway. On a
 version tag they build and publish the signed module package; the gateway image is built there but
 not published yet: build it from `gateway/Containerfile`.

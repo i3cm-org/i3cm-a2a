@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.6.1
+## 0.6.1 (2026-12-26)
 
 For the kernel 0.13.0-beta.1, in which references protect their target. No object changes with the upgrade.
 
@@ -16,6 +16,12 @@ For the kernel 0.13.0-beta.1, in which references protect their target. No objec
   `releaseAccount` with `a2a.read_only`.
 - **`join`, and `leave` of an active member, are refused in a transaction of the caller** (`400 tx.unsupported`): since
   0.13.0-beta.1 the kernel takes no group memberships there. Declining an invitation goes through as before.
+- Built and checked against the kernel `v0.13.0-beta.1` and `tasks` 0.8.0-alpha.3. The image of that kernel brings
+  this `tasks`; there is nothing to install beside it any more. Coming from the module 0.3, install the new package
+  before the new kernel starts for the first time
+  ([docs/operator/README.md](docs/operator/README.md#upgrading-from-03)).
+- **For tests only,** as long as the kernel 0.13 is a pre-release. In production stay with the module 0.2.0 on the
+  kernel 0.12.
 
 ### Removed
 

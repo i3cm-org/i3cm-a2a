@@ -21,7 +21,7 @@ clients are to reach the tenants. Tenants activate the module themselves
 | Module `a2a` 0.2.x (earlier) | the i3cm kernel 0.12.6 or later (WIT world `i3cm:module@0.8.0`) |
 | Module `a2a` 0.1.x (earlier) | the i3cm kernel `v0.11.2` (WIT world `i3cm:module@0.7.0`) |
 
-> **Requires kernel 0.13.0-beta.1.** Module 0.6.1 is built and checked against the kernel `v0.13.0-alpha.4` with `tasks` 0.8.0-alpha.2. It
+> **Requires kernel 0.13.0-beta.1.** Module 0.6.1 is built and checked against the kernel `v0.13.0-beta.1` with `tasks` 0.8.0-alpha.3. It
 > relies on agent accounts that a module makes for a person, on operations only for people and on
 > transaction hooks, and on references that protect their target, new in 0.13.0-beta.1.
 > An older kernel does not load the package: `GET /v1/modules` on the kernel 0.12 or 0.13.0-alpha.1 shows
@@ -29,15 +29,16 @@ clients are to reach the tenants. Tenants activate the module themselves
 > so the earlier module does not run there any more either, and tenants are without `a2a`; their data stays.
 > Install the earlier package again and restart, or upgrade the kernel.
 
-> **For tests only.** The kernel 0.13.0-alpha.4 has the security fixes of 0.12.10, which 0.13.0-alpha.1 lacked, but it
-> is a pre-release, and its interfaces may still change. In production stay with the module 0.2.0 on the kernel
-> 0.12. Do not go on running the kernel 0.13.0-alpha.1.
+> **For tests only.** The kernel 0.13.0-beta.1 is a pre-release, and its interfaces may still change where a fix
+> needs it. In production stay with the module 0.2.0 on the kernel 0.12. Do not go on running the kernel 0.13.0-alpha.1.
 
-> **Look at the version of `tasks`.** `tasks` comes with the kernel and is active in every tenant, but the
-> image of `v0.13.0-alpha.4` still brings 0.6.0. The kernel cannot check the version a module needs.
+> **Look at the version of `tasks`.** `tasks` comes with the kernel and is active in every tenant. The image of
+> `v0.13.0-beta.1` brings 0.8.0-alpha.3, so there is nothing to install; it replaces an older one you installed
+> yourself and keeps a newer one. A kernel you run without that image may have another version, and the kernel
+> cannot check the version a module needs.
 > With 0.6 messages work, but cards with questions, requests for rights, the list of agents, removing an agent
 > and passing it to another sponsor fail with `path.unknown_attribute` (`role` of `tasks:Task`). With 0.7 an
-> agent's card with questions fails with `object.not_found` from the hook `tasks:checkRule`. Install
+> agent's card with questions fails with `object.not_found` from the hook `tasks:checkRule`. In that case install
 > `tasks` 0.8.0-alpha.1 or later together with this module, before one restart:
 > `i3cm-server module install tasks-<version>.tar.gz`.
 
@@ -72,7 +73,7 @@ cd ops && cargo test -p a2a-logic                                   # the rules,
 
 The component is `ops/target/wasm32-wasip2/release/a2a_ops.wasm`; the catalog part comes from
 `i3cm/` through the kernel's type tool (`typecat`). `test/integration.sh` shows the whole chain:
-it builds the kernel (default: the commit of its tag `v0.13.0-alpha.4`; `KERNEL_REF` names another),
+it builds the kernel (default: the commit of its tag `v0.13.0-beta.1`; `KERNEL_REF` names another),
 the module and the gateway, starts PostgreSQL and the kernel, creates fresh tenants and runs the
 scenarios. It needs git, cargo with the target `wasm32-wasip2`, node and npm, python3, curl and
 docker.
@@ -99,8 +100,8 @@ entry too ([gateway.md](gateway.md#redeeming-agents-codes)). Codes and tokens ar
 
 1. Upgrade the kernel to 0.13.0-beta.1 or later and follow its own upgrade notes. Install the module package 0.6.1
    together with it or after it, not before: the package does not load on an older kernel, while the module 0.6.0 goes on
-   running on the new one. Restart. The module sync changes hooks; no object of your tenants changes, and `tasks` stays
-   as it is.
+   running on the new one. Restart. The module sync changes hooks; no object of your tenants changes. The image of the
+   kernel brings `tasks` 0.8.0-alpha.3 ([requirements](#requirements)); read its changelog.
 2. Upgrade the gateway to 0.6.1, before or after the module; nothing is new in it.
 3. Tell tenant administrators that every account that was ever in a team is released before it is deleted, also when its
    members have all left ([../tenant-admin/README.md](../tenant-admin/README.md#deleting-an-account)). Scripts and modules
@@ -108,7 +109,7 @@ entry too ([gateway.md](gateway.md#redeeming-agents-codes)). Codes and tokens ar
 
 ## Upgrading from 0.5.1
 
-1. Follow the steps [above](#upgrading-from-060) for the kernel and the module; `tasks` may stay at 0.8.0-alpha.1.
+1. Follow the steps [above](#upgrading-from-060) for the kernel and the module.
    The module sync adds an optional attribute to messages; no object of your tenants changes.
 2. Upgrade the gateway to 0.6.1, before or after the module ([gateway.md](gateway.md#upgrading-from-05)). It has new
    addresses for cards and puts a line before the text of a person.
@@ -118,8 +119,8 @@ entry too ([gateway.md](gateway.md#redeeming-agents-codes)). Codes and tokens ar
    still read the requests of agents they had removed there
    ([../tenant-admin/README.md](../tenant-admin/README.md#agents-with-a-sponsor)).
 
-**`tasks` 0.8.0-alpha.2** protects the tasks of requests and cards itself, also from writers who do not read the rest
-of the object. Install it when the kernel is at 0.13.0-alpha.2 or later; its changelog says what else changes.
+Since 0.8.0-alpha.2 `tasks` protects the tasks of requests and cards itself, also from writers who do not read the rest
+of the object.
 
 ## Upgrading from 0.5.0
 
@@ -140,7 +141,7 @@ later change of the new member with `value.not_unique`.
 1. Make a backup of the instance. As long as no account has been released or deleted since the upgrade, the
    package 0.4.0 can be installed again; afterwards there is **no way back**: 0.4 cannot read an agent without an
    account.
-2. Bring the kernel to 0.13.0-beta.1 or later, install the module package 0.6.1 and restart. `tasks` stays as it is. The module sync makes two
+2. Bring the kernel to 0.13.0-beta.1 or later, install the module package 0.6.1 and restart. The module sync makes two
    references optional and adds hooks, filters and the operation `releaseAccount`; no object of your tenants
    changes. The upgrade hook `migrate` runs once more and finds nothing to do.
 3. Upgrade the gateway to 0.6.1 ([gateway.md](gateway.md#upgrading-from-04)). The gateway 0.4 goes on working until then.
@@ -149,7 +150,8 @@ later change of the new member with `value.not_unique`.
 
 ## Upgrading from 0.3
 
-1. Make a backup of the instance: there is no way back to 0.3. Bring the kernel to 0.13.0-beta.1 or later.
+1. Make a backup of the instance: there is no way back to 0.3. Bring the kernel to 0.13.0-beta.1 or later, but do
+   not start it before step 2: its image brings `tasks` 0.8, which the module 0.3 does not work with.
 2. Install `tasks` 0.8.0-alpha.1 or later ([requirements](#requirements)) and the module package 0.6.1, then
    restart once: the module 0.3 refuses the mark that `tasks` 0.8 puts on open requests. The module sync adds the
    types and operations of cards; the objects of your tenants do not change, but for that mark. The upgrade

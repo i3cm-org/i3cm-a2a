@@ -666,7 +666,7 @@ as the kernel would, and cover what a real kernel cannot be made to do on demand
 `test/integration.sh`
 
 1. clones the kernel (`i3cm-org/i3cm-base`) and checks out `KERNEL_REF` (default: the commit
-   of the kernel's tag `v0.13.0-alpha.4`), and clones simple-a2a
+   of the kernel's tag `v0.13.0-beta.1`), and clones simple-a2a
    and checks out `v0.1.1`. simple-a2a is only read: the watcher is taken from its guide, the
    MCP client is run from its checkout;
 2. builds the kernel's server, the module and the gateway;
@@ -680,7 +680,7 @@ as the kernel would, and cover what a real kernel cannot be made to do on demand
 
 | Variable | Meaning | Default |
 |---|---|---|
-| `KERNEL_REF` | branch, tag or commit of the kernel | the commit of the kernel's tag `v0.13.0-alpha.4` |
+| `KERNEL_REF` | branch, tag or commit of the kernel | the commit of the kernel's tag `v0.13.0-beta.1` |
 | `PREBUILT` | the output of `test/prebuild.sh`: kernel server, catalog, type tool report, module component, gateway and simple-a2a; nothing is cloned or compiled | unset: build |
 | `DATABASE_URL` | an empty PostgreSQL database used instead of a container; the test drops nothing | unset: a container |
 | `SA2A_REF` | tag or commit of simple-a2a | `v0.1.1` |
