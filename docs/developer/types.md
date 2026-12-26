@@ -9,6 +9,9 @@ writes them ([hooks.md](hooks.md)); clients read them through the module's data 
 ([operations.md](operations.md#data-sources-read-only)) or, with the rights the module assigns
 at team and mailbox rooms, through the kernel's object API.
 
+Every type is marked `@notClonable`: a copy would be a message nobody sent or a second member of an account. The
+kernel refuses `clone` with `409 object.no_clone`.
+
 Notation: `Ref<T, "end">` is a reference to `T`; `"end"` names the opposite end on `T`.
 Cardinality is one unless stated.
 

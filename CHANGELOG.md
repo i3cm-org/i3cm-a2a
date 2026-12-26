@@ -15,6 +15,8 @@ For the kernel 0.13.0-beta.1, in which references protect their target. No objec
   ([docs/tenant-admin/README.md](docs/tenant-admin/README.md#deleting-an-account)).
 - Whoever tries to take an account off a member or an agent directly, or to delete one of these, gets a hint to
   `releaseAccount` with `a2a.read_only`.
+- **No object of this module can be cloned** (`409 object.no_clone`), also by an administrator: every type is marked
+  `@notClonable`. The kernel clones objects since 0.13.0-beta.1.
 - **`join`, and `leave` of an active member, are refused in a transaction of the caller** (`400 tx.unsupported`): since
   0.13.0-beta.1 the kernel takes no group memberships there. Declining an invitation goes through as before.
 - Built and checked against the kernel `v0.13.0-beta.1` and `tasks` 0.8.0-alpha.3. The image of that kernel brings
